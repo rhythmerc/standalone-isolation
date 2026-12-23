@@ -1,0 +1,47 @@
+#pragma once
+
+// A level of the player's install, read for drawing: docs/formats/level.md. Layout facts from CathodeLib (MIT).
+
+#include <array>
+#include <cstdint>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+namespace iso {
+
+using Bytes = std::vector<uint8_t>;
+
+struct Attribute { uint32_t stream, type, usage, index; };
+using VertexFormat = std::vector<Attribute>;
+
+struct Submesh {
+    std::string model, name;
+    float min[3], max[3], lod_min, lod_max;
+    int next_model, next_lod, material;
+    uint32_t flags;
+    uint16_t format, scale, vertices, indices;
+    Bytes data; // empty: not in this level's pak
+};
+
+struct Mesh {
+    std::vector<std::array<float, 3>> positions, normals;
+    std::vector<std::array<float, 2>> uvs;
+    std::vector<uint16_t> indices;
+};
+
+struct Renderable { int model_source, model, material_source, material, lod_first; uint8_t lod_count; };
+struct Placement { std::array<float, 16> transform; int first, count; uint32_t cull; };
+
+struct Level {
+    std::vector<VertexFormat> formats;
+    std::vector<Submesh> submeshes;
+    std::vector<Renderable> renderables;
+    std::vector<Placement> placements;
+};
+
+Bytes read_file(const std::filesystem::path& path);
+Level load_level(const std::filesystem::path& folder);
+Mesh decode(const Submesh& submesh, const VertexFormat& format);
+
+} // namespace iso

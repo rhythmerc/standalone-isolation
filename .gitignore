@@ -1,0 +1,14 @@
+build*/
+out/
+generated/
+.venv/
+__pycache__/
+# The game's files and anything derived from them never go in the repository
+*.pak
+*.PAK
+*.bin
+*.BIN
+*.mvr
+*.hkx*
+AlienIsolation
+AI.exe
