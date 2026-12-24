@@ -116,8 +116,32 @@ open-ac had to leave out foveation, whose density map is made for the whole pict
 of the picture (`Temporal::part`), so the map stays about where the eyes look, only wider for what is drawn: a smaller part
 gets less foveation. What is shown and the history are at the top left, as the compositor and the filter want them.
 
-`--part 1` in a 1.3 picture and a plain 1.0 one are the same in every pixel (`--made-head`, the simulated headset, 30
-frames, with sharpening and without). `iso_tests` has the controller's tests.
+Drawing a part adds next to nothing of its own: `--part 0.7` in a whole picture against a plain 0.7 one differs by 0.03 of
+255 on average, a few edge pixels by up to 45 (`--made-head`, the simulated headset, which caps the eyes at 100%).
+`iso_tests` has the controller's tests.
+
+## Temporal upscaling
+
+On by default (`--upscale`; the panel's box beside TAA). What is shown and the history stay at the resolution chosen, and only
+what is drawn gets smaller. Each pixel shown takes the frame's five samples around it, where the jitter put them (the idea is
+open-ac's `temporal_upscale.frag`), and the new frame counts for less the farther its nearest sample is. The jitter has 16
+places or more, about 8 for each pixel shown, and the pictures are read finer by the enlargement. Off, the smaller picture is
+shown as it is and the compositor stretches it.
+
+`--check-shimmer 1 --part p` compares the two at the size shown. Tech hub, two places; the range over still, looking about,
+walking and turning (error against the true picture, of 255; detail kept, percent; crawl):
+
+| Drawn, of a side | stretched: error | detail | crawl | upscaled: error | detail | crawl |
+|---|---|---|---|---|---|---|
+| 92% | 2.3-3.4 | 73-85 | 0.7-2.9 | 1.6-2.8 | 84-93 | 0.9-3.3 |
+| 85% | 2.7-3.8 | 69-82 | 0.7-3.0 | 1.7-2.9 | 83-92 | 0.9-3.3 |
+| 75% | 3.1-4.3 | 64-79 | 0.7-3.0 | 1.9-3.1 | 80-90 | 0.9-3.3 |
+| whole | | | | 1.4-2.6 | 86-95 | 1.0-3.2 |
+
+It crawls more than the stretched picture, whose blur hides it, and as much as one drawn whole. On the Quest (GPU work a
+frame, million cycles; RCAS on, foveation high): 130% whole 16.6, 100% shown at 130% 14.8, 85% shown at 130% 13.4, 85%
+stretched 10.0. So the pass costs about 3.4 more than the stretched picture's; for the same time about 92% stretched or 85%
+upscaled can be had, and the second is better by every figure but crawl. Nine samples in place of five looked the same.
 
 ## Space warp
 

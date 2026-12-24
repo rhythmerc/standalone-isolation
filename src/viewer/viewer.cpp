@@ -26,7 +26,7 @@ using namespace iso;
 namespace {
 constexpr const char* kKept = "display.txt"; // (the Quest app's, in its files)
 
-struct Options { std::filesystem::path level; std::string shot; gr::Vec3 at; float heading = 0, pitch = 0; int width = 1600, height = 900, msaa = 4, frames = 0, foveation = 0; float eye_scale = 1; int check = 0; bool xr = false, half_rate = true; bool taa = false, space_warp = false, check_shimmer = false, panel = false, check_display = false, dynamic = false, check_dynamic = false, made_head = false; float dynamic_least = 0.85f, part = 0; Sharpening sharpening = Sharpening::Off; float rcas = 0.5f; bool qsr_quality = true; TemporalOptions temporal; Culling culling; Look look; };
+struct Options { std::filesystem::path level; std::string shot; gr::Vec3 at; float heading = 0, pitch = 0; int width = 1600, height = 900, msaa = 4, frames = 0, foveation = 0; float eye_scale = 1; int check = 0; bool xr = false, half_rate = true; bool taa = false, space_warp = false, check_shimmer = false, panel = false, check_display = false, dynamic = false, check_dynamic = false, made_head = false; bool upscale = false; float dynamic_least = 0.85f, part = 0; Sharpening sharpening = Sharpening::Off; float rcas = 0.5f; bool qsr_quality = true; TemporalOptions temporal; Culling culling; Look look; };
 
 Options read_options(int argc, char** argv) {
     Options o;
@@ -51,6 +51,9 @@ Options read_options(int argc, char** argv) {
         else if (a == "--no-taa") o.taa = false;
         else if (a == "--space-warp") o.space_warp = true;
         else if (a == "--no-space-warp") o.space_warp = false;
+        else if (a == "--upscale") o.upscale = true;
+        else if (a == "--no-upscale") o.upscale = false;
+        else if (a == "--up-near") o.temporal.up_near = std::strtof(next(), nullptr);
         else if (a == "--taa-blend") o.temporal.blend = std::strtof(next(), nullptr);
         else if (a == "--taa-moving") o.temporal.moving = std::strtof(next(), nullptr);
         else if (a == "--taa-speed") o.temporal.speed = std::strtof(next(), nullptr);
@@ -85,7 +88,7 @@ Options read_options(int argc, char** argv) {
         else if (a[0] == '-') throw std::runtime_error("unknown option " + a);
         else o.level = a;
     }
-    if (o.level.empty()) throw std::runtime_error("viewer <level folder> [--at x,y,z] [--heading d] [--pitch d] [--exposure e] [--ambient a] [--albedo] [--shot out.ppm] [--no-occlusion] [--no-lods] [--no-face-culling] [--lod-scale s] [--check-culling spots] [--taa] [--taa-blend share] [--taa-fall f] [--sharpen off|rcas|qsr] [--rcas strength] [--check-shimmer spots] [--xr [--full-rate] [--eye-scale s] [--foveation 0..3] [--space-warp] [--dynamic] [--dynamic-least scale] [--part scale] [--check-dynamic] [--panel] [--check-display]]");
+    if (o.level.empty()) throw std::runtime_error("viewer <level folder> [--at x,y,z] [--heading d] [--pitch d] [--exposure e] [--ambient a] [--albedo] [--shot out.ppm] [--no-occlusion] [--no-lods] [--no-face-culling] [--lod-scale s] [--check-culling spots] [--taa] [--taa-blend share] [--taa-fall f] [--sharpen off|rcas|qsr] [--rcas strength] [--check-shimmer spots] [--xr [--full-rate] [--eye-scale s] [--foveation 0..3] [--space-warp] [--upscale] [--dynamic] [--dynamic-least scale] [--part scale] [--check-dynamic] [--panel] [--check-display]]");
     if (o.sharpening == Sharpening::Rcas) o.temporal.sharpen = o.rcas;
     return o;
 }
@@ -119,7 +122,7 @@ struct Target {
     }
 };
 
-DrawStats draw(SDL_GPUCommandBuffer* cmd, LevelRenderer& level, const Target& t, const Views& views, const Look& look, SDL_GPUTexture* into = nullptr) {
+DrawStats draw(SDL_GPUCommandBuffer* cmd, LevelRenderer& level, const Target& t, const Views& views, const Look& look, SDL_GPUTexture* into = nullptr, const SDL_Rect* part = nullptr) {
     if (!into) into = t.color;
     level.prepare(cmd, views);
     SDL_GPUColorTargetInfo c{};
@@ -136,6 +139,11 @@ DrawStats draw(SDL_GPUCommandBuffer* cmd, LevelRenderer& level, const Target& t,
     d.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
     SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &c, 1, &d);
     if (!pass) throw std::runtime_error(SDL_GetError());
+    if (part) {
+        const SDL_GPUViewport view{float(part->x), float(part->y), float(part->w), float(part->h), 0, 1};
+        SDL_SetGPUViewport(pass, &view);
+        SDL_SetGPUScissor(pass, part);
+    }
     const DrawStats stats = level.draw(cmd, pass, views, look);
     SDL_EndGPURenderPass(pass);
     return stats;
@@ -199,7 +207,7 @@ int run_headset(Options& o) {
     o.look.srgb_target = o.look.depth_in_alpha = true;
     o.look.bias = o.temporal.bias;
     Display display, wanted;
-    wanted.msaa = o.msaa, wanted.taa = o.taa, wanted.fall = o.temporal.fall, wanted.blend = o.temporal.blend, wanted.scale = o.eye_scale, wanted.dynamic = o.dynamic, wanted.least = o.dynamic_least;
+    wanted.msaa = o.msaa, wanted.taa = o.taa, wanted.fall = o.temporal.fall, wanted.blend = o.temporal.blend, wanted.scale = o.eye_scale, wanted.upscale = o.upscale, wanted.dynamic = o.dynamic, wanted.least = o.dynamic_least;
     wanted.sharpening = o.sharpening, wanted.rcas = o.rcas, wanted.qsr_quality = o.qsr_quality, wanted.space_warp = o.space_warp, wanted.foveation = o.foveation;
     wanted.msaa = gpu->msaa();
     DebugPanel::Facts facts;
@@ -310,8 +318,10 @@ int run_headset(Options& o) {
             if (display.dynamic && dynamic.size() != before_size) std::printf("eyes %.3f to %.3f: %s\n", double(before_size), double(dynamic.size()), dynamic.why());
             facts.now = o.check_dynamic ? full * (1 - 0.05f * float(drawn / 8 % 8)) : o.part > 0 ? std::min(o.part, full) : display.dynamic ? full * share : full;
             const int pw = std::min(int(float(facts.width) * facts.now / 8 + 0.01f) * 8, w), ph = std::min(int(float(facts.height) * facts.now / 8 + 0.01f) * 8, h);
-            temporal->set_part(pw, ph);
-            session->set_eye_array_area(pw, ph);
+            const bool upscale = display.upscale && display.taa;
+            temporal->set_part(pw, ph, upscale ? w : 0, upscale ? h : 0);
+            session->set_eye_array_area(temporal->shown_width(), temporal->shown_height());
+            o.look.bias = temporal->bias(o.temporal);
         }
         auto stick = [&](SDL_GamepadAxis a) { // the one pushed farthest
             float most = 0;
@@ -441,7 +451,7 @@ int run_headset(Options& o) {
     std::printf("%d frames, %zu draws and %zu triangles a frame, recording %.2f ms (culling %.2f)\n", drawn, drawn ? draws / size_t(drawn) : 0, drawn ? triangles / size_t(drawn) : 0, drawn ? record_ms / drawn : 0, drawn ? cull_ms / drawn : 0);
     if (shot) for (int eye = 0; eye < 2; eye++) {
         Target t;
-        t.color = shot; t.w = temporal->part().w; t.h = temporal->part().h;
+        t.color = shot; t.w = temporal->shown_width(); t.h = temporal->shown_height();
         write_picture(*gpu, t, o.shot + (eye ? ".right.ppm" : ".left.ppm"), Uint32(eye), format == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB || format == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM);
     }
     release();
@@ -510,13 +520,17 @@ void check_culling(gr::GpuContext& gpu, LevelRenderer& level, const Target& targ
 // where its surface was, so that a steady blur is not counted; worst: its 99.9th percentile. Sharp: how much of the true
 // picture's detail (its differences between neighbors) is there, percent; shimmer adds to it.
 void check_shimmer(gr::GpuContext& gpu, LevelRenderer& level, const Target& target, Temporal& temporal, const Options& o) {
-    struct Mode { const char* name; TemporalOptions options; bool on; };
+    struct Mode { const char* name; TemporalOptions options; bool on; bool part = false, upscale = false; };
     std::vector<Mode> modes;
     TemporalOptions plain;
     plain.bias = 0;
     modes.push_back({"no temporal", plain, false});
     modes.push_back({"steady, soft", plain, false}); // the true picture blurred a little: what the meter itself finds
     modes.push_back({"as asked", o.temporal, true});
+    if (o.part > 0) { // (--part: a share of a side)
+        modes.push_back({"part, stretched", o.temporal, true, true, false});
+        modes.push_back({"part, upscaled", o.temporal, true, true, true});
+    }
     modes.push_back({"true picture", plain, false});
     const std::vector<Spot> spots = load_spots(o.level);
     if (spots.empty()) throw std::runtime_error("nowhere to stand");
@@ -529,9 +543,12 @@ void check_shimmer(gr::GpuContext& gpu, LevelRenderer& level, const Target& targ
     auto render = [&](const Views& views, const Mode& m) {
         Look look = o.look;
         look.ambient = std::max(look.ambient, 0.05f);
-        look.bias = m.options.bias;
+        const int pw = m.part ? int(float(w) * o.part / 8 + 0.01f) * 8 : w, ph = m.part ? int(float(h) * o.part / 8 + 0.01f) * 8 : h;
+        temporal.set_part(pw, ph, m.upscale ? w : 0, m.upscale ? h : 0);
+        const SDL_Rect at = temporal.part();
+        look.bias = temporal.bias(m.options);
         SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(gpu.device());
-        draw(cmd, level, target, m.on ? temporal.jittered(views, m.options) : views, look, temporal.color());
+        draw(cmd, level, target, m.on ? temporal.jittered(views, m.options) : views, look, temporal.color(), &at);
         temporal.resolve(cmd, views, target.color, m.options);
         SDL_SubmitGPUCommandBuffer(cmd);
     };
@@ -603,6 +620,17 @@ void check_shimmer(gr::GpuContext& gpu, LevelRenderer& level, const Target& targ
                     if (f < kWarm) continue;
                     std::vector<Uint8> px = read_picture(gpu, target);
                     const size_t n = size_t(f - kWarm);
+                    if (modes[m].part && !modes[m].upscale) { // as a compositor would: between the four pixels around
+                        const std::vector<Uint8> small = px;
+                        const int sw = temporal.shown_width(), sh = temporal.shown_height();
+                        for (int y = 0; y < h; y++)
+                            for (int x = 0; x < w; x++) {
+                                const float sx = std::clamp((float(x) + 0.5f) * float(sw) / float(w) - 0.5f, 0.0f, float(sw) - 1.001f), sy = std::clamp((float(y) + 0.5f) * float(sh) / float(h) - 0.5f, 0.0f, float(sh) - 1.001f);
+                                const size_t p = (size_t(sy) * size_t(w) + size_t(sx)) * 4 + 1, row = size_t(w) * 4;
+                                const float fx = sx - std::floor(sx), fy = sy - std::floor(sy);
+                                px[(size_t(y) * size_t(w) + size_t(x)) * 4 + 1] = Uint8((float(small[p]) * (1 - fx) + float(small[p + 4]) * fx) * (1 - fy) + (float(small[p + row]) * (1 - fx) + float(small[p + row + 4]) * fx) * fy + 0.5f);
+                            }
+                    }
                     if (modes[m].name == std::string("true picture"))
                         for (size_t v = 0; v < pixels; v++) px[v * 4 + 1] = Uint8(truth[n][v] + 0.5f);
                     if (m == 1)
@@ -654,12 +682,12 @@ void check_shimmer(gr::GpuContext& gpu, LevelRenderer& level, const Target& targ
                 s.sharp += 100 * found_detail / true_detail;
             }
         }
-    std::printf("%-16s", "crawl shimmer");
-    for (const char* m : motions) std::printf(" | %21s", m);
+    std::printf("%-16s", "error crawl shimmer");
+    for (const char* m : motions) std::printf(" | %26s", m);
     std::printf("\n%-16s", "worst sharp");
     for (size_t m = 0; m < modes.size(); m++) {
         std::printf("\n%-16s", modes[m].name);
-        for (const Sum& s : sums[m]) std::printf(" | %5.2f %5.2f %4.1f %4.0f", s.crawl / o.check, s.shimmer / o.check, s.worst / o.check, s.sharp / o.check);
+        for (const Sum& s : sums[m]) std::printf(" | %4.2f %5.2f %5.2f %4.1f %4.0f", s.error / o.check, s.crawl / o.check, s.shimmer / o.check, s.worst / o.check, s.sharp / o.check);
     }
     std::printf("\n");
 }

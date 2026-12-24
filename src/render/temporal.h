@@ -21,6 +21,7 @@ struct TemporalOptions {
     // How fast a sample's weight falls with its distance from the pixel's middle: higher is sharper. Low enough that an
     // edge does not step from pixel to pixel as the head moves, which a headset's lenses show.
     float fall = 6;
+    float up_near = 4;    // enlarging: the new frame counts for less the farther its nearest sample is (as `fall`, the frame's pixels)
     float sharpen = 0;    // what is shown (not the history), after AMD's RCAS: its strength, 0..1
     float bias = 0;   // the pictures' mip level
     bool sharp = true;    // the history read with a Catmull-Rom filter, else bilinear
@@ -38,8 +39,14 @@ public:
     SDL_GPUTexture* color() const { return color_; } // the frame is drawn into this (a layer a view), Look::depth_in_alpha
     // The part of the pictures drawn from here on, `width` x `height`, the history carried over: with dynamic resolution
     // nothing is made again. In color() it is in the middle (part()), so that a density map made for all of it stays about
-    // where the eyes look; in the target and the history at the top left.
-    void set_part(int width, int height);
+    // where the eyes look; in the target and the history at the top left. `shown_w` x `shown_h`: what the target and the history
+    // hold then (0: as much as is drawn): larger, and the frames of some time fill it between them (temporal upscaling).
+    void set_part(int width, int height, int shown_w = 0, int shown_h = 0);
+    bool upscales() const { return shown_w_ != part_w_ || shown_h_ != part_h_; }
+    int shown_width() const { return shown_w_; }
+    int shown_height() const { return shown_h_; }
+    // The pictures' mip level for what is shown: finer than the frame's own when it is enlarged.
+    float bias(const TemporalOptions& options) const;
     SDL_Rect part() const { return {(w_ - part_w_) / 4 * 2, (h_ - part_h_) / 4 * 2, part_w_, part_h_}; }
     Views jittered(const Views& views, const TemporalOptions& options);
     // color() blended into the history (or, after restart(), taken as it is) and written to `target`. `views`: the frame's, without the jitter.
@@ -55,8 +62,9 @@ private:
     gr::GpuContext& gpu_;
     bool srgb_;
     int views_, w_, h_, last_ = 0;
-    int part_w_, part_h_, before_w_, before_h_; // drawn, and by the last frame
-    SDL_GPUGraphicsPipeline *pipeline_ = nullptr, *history_alone_ = nullptr, *sharpen_ = nullptr, *motion_ = nullptr;
+    int part_w_, part_h_, shown_w_, shown_h_, before_w_, before_h_; // drawn, shown, and shown by the last frame
+    SDL_GPUGraphicsPipeline *pipeline_[2] = {}, *history_alone_[2] = {}; // (as large as drawn; enlarged)
+    SDL_GPUGraphicsPipeline *sharpen_ = nullptr, *motion_ = nullptr;
     SDL_GPUSampler *point_ = nullptr, *linear_ = nullptr;
     SDL_GPUTexture *color_ = nullptr, *history_[2] = {};
     Views before_;

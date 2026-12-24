@@ -7,7 +7,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 SHADERS = [("level_vert", "level.vert", []), ("level_vert_multiview", "level.vert", ["MULTIVIEW"]),
            ("level_frag", "level.frag", []), ("level_frag_multiview", "level.frag", ["MULTIVIEW"]),
            ("level_frag_cutout", "level.frag", ["CUTOUT"]), ("level_frag_cutout_multiview", "level.frag", ["CUTOUT", "MULTIVIEW"]),
-           ("temporal_vert", "temporal.vert", []), ("temporal_vert_multiview", "temporal.vert", ["MULTIVIEW"]), ("temporal_frag", "temporal.frag", []), ("temporal_frag_history", "temporal.frag", ["HISTORY_ALONE"]), ("temporal_sharpen_frag", "temporal_sharpen.frag", []), ("temporal_motion_frag", "temporal_motion.frag", [])]
+           ("temporal_vert", "temporal.vert", []), ("temporal_vert_multiview", "temporal.vert", ["MULTIVIEW"]), ("temporal_frag", "temporal.frag", []), ("temporal_frag_history", "temporal.frag", ["HISTORY_ALONE"]), ("temporal_upscale_frag", "temporal.frag", ["UPSCALE"]), ("temporal_upscale_frag_history", "temporal.frag", ["UPSCALE", "HISTORY_ALONE"]), ("temporal_sharpen_frag", "temporal_sharpen.frag", []), ("temporal_motion_frag", "temporal_motion.frag", [])]
 
 with tempfile.TemporaryDirectory() as tmp:
     for name, source, defines in SHADERS:

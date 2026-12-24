@@ -9,7 +9,7 @@
 namespace iso {
 
 std::vector<std::string> Display::options() const {
-    return {"--msaa", std::to_string(msaa), taa ? "--taa" : "--no-taa", "--taa-fall", std::to_string(fall), "--taa-blend", std::to_string(blend), "--eye-scale", std::to_string(scale), dynamic ? "--dynamic" : "--no-dynamic", "--dynamic-least", std::to_string(least),
+    return {"--msaa", std::to_string(msaa), taa ? "--taa" : "--no-taa", upscale ? "--upscale" : "--no-upscale", "--taa-fall", std::to_string(fall), "--taa-blend", std::to_string(blend), "--eye-scale", std::to_string(scale), dynamic ? "--dynamic" : "--no-dynamic", "--dynamic-least", std::to_string(least),
             "--sharpen", sharpening == Sharpening::Rcas ? "rcas" : sharpening == Sharpening::Qsr ? "qsr" : "off", "--rcas", std::to_string(rcas), qsr_quality ? "--qsr-quality" : "--qsr-fast",
             space_warp ? "--space-warp" : "--no-space-warp", "--foveation", std::to_string(foveation)};
 }
@@ -71,6 +71,7 @@ bool DebugPanel::draw(Display& d, const Facts& facts, const Pointer& pointer, in
     row("TAA");
     ImGui::Checkbox("##taa", &d.taa);
     ImGui::BeginDisabled(!d.taa);
+    ImGui::SameLine(0, 36), ImGui::Checkbox("Upscale to the resolution below", &d.upscale);
     row("  Sharpness");
     ImGui::SliderFloat("##fall", &d.fall, 0.5f, 12, "%.1f", ImGuiSliderFlags_AlwaysClamp);
     row("  New frame");

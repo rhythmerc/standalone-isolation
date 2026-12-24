@@ -31,6 +31,7 @@ int main() {
         frame(0, 700, false);
         expect("MSAA 4x", [](Display& w) { w.msaa = 4; }, [&] { click(518, 76); });
         expect("MSAA off", [](Display& w) { w.msaa = 1; }, [&] { click(279, 76); });
+        expect("upscale off", [](Display& w) { w.upscale = false; }, [&] { click(350, 121); });
         expect("TAA off", [](Display& w) { w.taa = false; }, [&] { click(279, 121); });
         expect("TAA's sharpness, disabled", [](Display&) {}, [&] { click(700, 166); });
         expect("TAA on", [](Display& w) { w.taa = true; }, [&] { click(279, 121); });

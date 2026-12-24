@@ -84,5 +84,5 @@ The chosen setup by resolution (tech_hub, the view above, one short run each). T
 
 A drawn frame has 27.8 ms at 36 a second.
 
-With dynamic resolution the same view moves between 115% and 130%, at 36 a second and the GPU 94% busy. 100% drawn as a
-part of 130% costs what a plain 100% does.
+With dynamic resolution the same view moves between 115% and 130%, at 36 a second and the GPU 94% busy.
+Smaller frames are upscaled to the size chosen (RENDERER.md, Temporal upscaling).

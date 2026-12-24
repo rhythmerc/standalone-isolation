@@ -2,6 +2,8 @@
 // Temporal antialiasing (render/temporal.h), after open-ac's (MIT): the new frame blended into the last ones, each pixel's
 // history from where its depth says it was. Worked in about the display's space (square roots). Colors in half precision,
 // places and depths in full.
+// UPSCALE: the history and what is shown are larger than the frame. Each of their pixels takes the frame's samples around it,
+// where the jitter put them, and the new frame counts for less the farther its nearest sample is.
 layout(location = 0) flat in int v_layer;
 layout(location = 1) in vec2 v_ndc;
 
@@ -18,6 +20,7 @@ layout(set = 3, binding = 0) uniform Temporal {
     vec4 part;   // where in u_color the frame was drawn: its top left, its bottom right pixel
     vec4 before; // the part of u_history the last frame filled, and one over all of it
     vec4 near, far, corners; // the samples' weights: own, above, below, right; left; the corners
+    vec4 up;                 // UPSCALE: the jitter, the frame's pixels; how fast a sample's weight falls; and the new frame's share
 };
 #ifdef HISTORY_ALONE // (temporal_sharpen.frag then writes the target)
 layout(location = 0) out highp vec4 o_history;
@@ -56,8 +59,15 @@ mediump vec3 seen(vec3 c) { return to_ycc(sqrt(max(c, vec3(0.0)))); }
 
 void main() {
     const vec2 uv = gl_FragCoord.xy * size.zw;
+#ifdef UPSCALE
+    const highp vec2 from = uv * (part.zw - part.xy + 1.0) + up.xy;
+    const ivec2 nearby = ivec2(floor(from)), here = nearby + ivec2(part.xy);
+    const mediump vec2 off_by = vec2(nearby) + 0.5 - from; // the nearest sample from here
+    const vec4 own = LOOK(0, 0);
+#else
     const ivec2 here = ivec2(gl_FragCoord.xy) + ivec2(part.xy);
     const vec4 own = texelFetch(u_color, ivec3(here, v_layer), 0);
+#endif
     mediump vec3 y = seen(own.rgb), c = max(from_ycc(y), vec3(0.0));
     float depth = own.a;
     if (share.z > 0.5) {
@@ -67,8 +77,16 @@ void main() {
         const mediump vec3 dy = y - mean, dn = yn - mean, ds = ys - mean, de = ye - mean, dw = yw - mean;
         const mediump vec3 deviation = sqrt((dy * dy + dn * dn + ds * ds + de * de + dw * dw) * 0.2);
         // The samples around weighed by how far from this pixel's middle each was really taken.
+#ifdef UPSCALE
+        // (The five: the corners would cost four looks more of what is most of the pass, and add little.)
+        const mediump vec4 g = exp(-up.z) * exp(-2.0 * up.z * vec4(-off_by.y, off_by.y, off_by.x, -off_by.x)); // over the nearest one's
+        y = (y + yn * g.x + ys * g.y + ye * g.z + yw * g.w) / (1.0 + g.x + g.y + g.z + g.w);
+        const mediump float counts = exp(-up.w * dot(off_by, off_by));
+#else
         y = y * near.x + yn * near.y + ys * near.z + ye * near.w + yw * far.x + seen(LOOK(-1, -1).rgb) * corners.x + seen(LOOK(1, -1).rgb) * corners.y +
             seen(LOOK(-1, 1).rgb) * corners.z + seen(LOOK(1, 1).rgb) * corners.w;
+        const mediump float counts = 1.0;
+#endif
         c = max(from_ycc(y), vec3(0.0));
         // At an edge the nearest around: its history moves with what is in front. (Only there: along a floor the nearest
         // is always the same neighbor, and its little too much motion would add up over the frames blended.)
@@ -85,7 +103,7 @@ void main() {
             const mediump float moving = min(length((was - uv) * size.xy) * motion.y, 1.0), still = same * mix(1.0, motion.w, moving);
             const mediump vec3 most = deviation * mix(reach.y, reach.x, still) + reach.z * still;
             const mediump vec3 held = clamp(to_ycc(history_at(was)), mean - most, mean + most);
-            c = max(from_ycc(mix(held, y, mix(share.y, mix(share.x, motion.x, moving), same))), vec3(0.0));
+            c = max(from_ycc(mix(held, y, mix(share.y, mix(share.x * counts, motion.x, moving), same))), vec3(0.0));
         }
     }
 #ifndef HISTORY_ALONE

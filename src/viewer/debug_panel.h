@@ -18,6 +18,7 @@ struct Display {
     float fall = 6, blend = 0.1f; // TemporalOptions'
     float scale = 1.3f;              // of the size the headset recommends, a side; with dynamic, at most
     bool dynamic = true;             // smaller when the GPU is short of time (render/dynamic_resolution.h)
+    bool upscale = true;             // what is shown stays that size then, TAA filling it from the smaller frames (else it is stretched)
     float least = 0.85f;             // never below this
     Sharpening sharpening = Sharpening::Rcas;
     float rcas = 0.5f;       // its strength, 0..1
