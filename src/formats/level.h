@@ -29,7 +29,7 @@ struct Mesh {
     std::vector<std::array<float, 3>> positions, normals, tangents;
     std::vector<float> sides; // the bitangent is cross(tangent, normal) times this
     std::vector<std::array<float, 4>> colors;
-    std::vector<std::array<float, 2>> uvs;
+    std::vector<std::array<float, 2>> uvs, lightmap; // the second: formats/bounce.h
     std::vector<std::array<uint8_t, 4>> bones, weights; // a skinned one's: the skeleton's bones, weights that add up to 255
     std::vector<uint16_t> indices;
 };
@@ -39,6 +39,7 @@ struct Placement {
     std::array<float, 16> transform;
     std::array<uint8_t, 180> constants; // by what it draws: a light's (formats/lights.h), a surface's tints
     int first, count;
+    uint32_t number; // its own, by which other files name it
     uint32_t cull;
 };
 

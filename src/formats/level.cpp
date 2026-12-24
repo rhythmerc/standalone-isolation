@@ -164,7 +164,8 @@ Level load_level(const std::filesystem::path& folder) {
         m.at = 32 + i * 320 + 244;
         x.first = m.get<int32_t>();
         x.count = m.get<int32_t>();
-        m.skip(16);
+        x.number = m.get<uint32_t>();
+        m.skip(12);
         x.cull = m.get<uint32_t>();
     }
     return level;
@@ -231,6 +232,7 @@ Mesh decode(const Submesh& s, const VertexFormat& format) {
                 if (a.usage == 7 && a.index == 0) mesh.tangents.push_back({c[0], c[1], c[2]});
                 if (a.usage == 10 && a.index == 0) mesh.colors.push_back({c[0], c[1], c[2], c[3]});
                 if (a.usage == 6 && a.index == 0) mesh.uvs.push_back({c[0] * 16, c[1] * 16});
+                if (a.usage == 6 && a.index == 2) mesh.lightmap.push_back({c[0], c[1]});
             }
         in.at = (in.at + 15) & ~size_t(15);
     }
