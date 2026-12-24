@@ -49,13 +49,13 @@ static const Binary* holding(uint64_t to) {
 }
 
 // ---- a thread ----
-enum { STACK = 8 << 20, TLS = 0x710, MISSING = 0x10000 };
+enum { STACK = GUEST_STACK, TLS = 0x710, MISSING = 0x10000 };
 SHARED __thread uint64_t guest_thread; // what fs:0 is; the game's thread-local variables end there
 SHARED __thread uint16_t guest_x87_control = 0x37F;
-static __thread uint64_t stack_free; // the game's stack, below which nothing is used
+// A thread's own, above what the game keeps at fs:0. `free`: the game's stack, below which nothing is used.
+typedef struct { uint64_t free, last_calls[8]; unsigned last_call; } Thread;
+static inline Thread* thread_of(uint64_t rsp) { return (Thread*)(uintptr_t)((rsp | (STACK - 1)) + 1 - GUEST_TOP + 1024); }
 static __thread uint32_t csr = 0x1f80;
-static __thread uint64_t last_calls[8];
-static __thread unsigned last_call;
 static pthread_key_t ends;
 
 static void thread_end(void* block) { // The game's own ends of a thread may come after this one: its stack goes in the last round.
@@ -65,13 +65,16 @@ static void thread_end(void* block) { // The game's own ends of a thread may com
     guest_thread = 0;
 }
 static void thread_start(void) {
-    uint8_t* const block = mmap(NULL, STACK, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
-    if (block == MAP_FAILED) abort();
+    uint8_t* const twice = mmap(NULL, 2 * STACK, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    if (twice == MAP_FAILED) abort();
+    uint8_t* const block = (uint8_t*)(((uintptr_t)twice + STACK - 1) & ~(uintptr_t)(STACK - 1)); // (and what is around it given back)
+    if (block > twice) munmap(twice, (size_t)(block - twice));
+    munmap(block + STACK, (size_t)(twice + STACK - block));
     mprotect(block, 4096, PROT_NONE);
-    guest_thread = (uint64_t)(uintptr_t)block + STACK - 4096;
+    guest_thread = (uint64_t)(uintptr_t)block + STACK - GUEST_TOP;
     *(uint64_t*)guest_thread = *(uint64_t*)(guest_thread + 16) = guest_thread;
     *(uint64_t*)(guest_thread + 40) = 0x5bd1e995a7c3f100; // the stack protector's
-    stack_free = guest_thread - 4096;
+    thread_of(guest_thread)->free = guest_thread - 4096;
     pthread_setspecific(ends, block);
 }
 
@@ -125,28 +128,30 @@ static void name_call(const CPU* c, uint64_t to) {
 }
 static void out(CPU* c, uint64_t to) {
     if (__builtin_expect(calls_named, 0)) name_call(c, to);
-    last_calls[last_call++ % 8] = to;
-    const uint64_t was = stack_free;
-    stack_free = c->rsp;
+    Thread* const me = thread_of(c->rsp);
+    me->last_calls[me->last_call++ % 8] = to;
+    const uint64_t was = me->free;
+    me->free = c->rsp;
     iso_call_native(c, to);
-    stack_free = was;
+    me->free = was;
 }
 
 __attribute__((used)) void iso_enter_c(uint64_t* saved, uint64_t to, const uint64_t* stacked) {
     if (!guest_thread) thread_start();
+    Thread* const me = thread_of(guest_thread);
     CPU c;
     memset(&c, 0, sizeof c);
     c.rdi = saved[0], c.rsi = saved[1], c.rdx = saved[2], c.rcx = saved[3], c.r8 = saved[4], c.r9 = saved[5], c.rax = 8;
     memcpy(c.xmm, saved + 10, 8 * 16);
     c.mxcsr = csr;
-    uint64_t* const top = (uint64_t*)(uintptr_t)((stack_free - 128) & ~15ull) - 10; // (below what the caller may use under its rsp)
+    uint64_t* const top = (uint64_t*)(uintptr_t)((me->free - 128) & ~15ull) - 10; // (below what the caller may use under its rsp)
     top[0] = saved[6], top[1] = saved[7];
     memcpy(top + 2, stacked, 64);
     top[-1] = 0; // where it would return to
     c.rsp = (uint64_t)(uintptr_t)(top - 1);
-    const uint64_t was = stack_free;
+    const uint64_t was = me->free;
     dispatch(&c, to);
-    stack_free = was;
+    me->free = was;
     saved[0] = c.rax, saved[1] = c.rdx;
     memcpy(saved + 10, c.xmm, 2 * 16);
 }
@@ -171,14 +176,16 @@ static void trail(void) {
     char name[32] = "";
     pthread_getname_np(pthread_self(), name, sizeof name);
     dprintf(2, "thread %d, %s\n", gettid(), name);
-    for (unsigned i = 0; i < 8 && i < last_call; i++) {
+    if (!guest_thread) return;
+    const Thread* const me = thread_of(guest_thread);
+    for (unsigned i = 0; i < 8 && i < me->last_call; i++) {
         Dl_info d = {0};
-        dladdr((void*)(uintptr_t)last_calls[(last_call - 1 - i) % 8], &d);
+        dladdr((void*)(uintptr_t)me->last_calls[(me->last_call - 1 - i) % 8], &d);
         dprintf(2, "%s %s", i ? "," : "last calls out:", d.dli_sname ? d.dli_sname : "?");
     }
     // The game's own stack, from where it last called out: what looks like a place to return to (a call is before it).
     dprintf(2, "\ngame's stack:");
-    const uint64_t* at = (const uint64_t*)(uintptr_t)(stack_free & ~7ull);
+    const uint64_t* at = (const uint64_t*)(uintptr_t)(me->free & ~7ull);
     for (int i = 0, n = 0; at && i < 600 && n < 24 && ((uintptr_t)(at + i) & 0xfffff) ; i++) {
         const Binary* const b = holding(at[i]);
         if (!b || at[i] < b->text + 8) continue;

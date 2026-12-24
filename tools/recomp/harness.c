@@ -30,7 +30,8 @@ __thread uint16_t guest_x87_control = 0x37F; // (runtime/x87.h)
 static sigjmp_buf escape;
 static void on_signal(int s, siginfo_t* info, void* context) {
 #ifdef __aarch64__
-    if (s == SIGBUS && finish_unaligned(info, context)) return;
+    const uint64_t was = ((ucontext_t*)context)->uc_mcontext.pc;
+    if (s == SIGBUS && finish_unaligned(info, context)) { settle_unaligned(was); return; }
 #endif
     (void)info, (void)context;
     siglongjmp(escape, s);

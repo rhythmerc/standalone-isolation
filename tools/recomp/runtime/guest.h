@@ -7,6 +7,7 @@
 #include <string.h>
 #define inline inline __attribute__((always_inline))
 #include "memory.h"
+#include "vectors.h"
 #undef inline
 #define g_image_delta 0
 #include "x87.h"
@@ -27,14 +28,17 @@ static __attribute__((always_inline)) inline void guest_rdtsc(CPU* c) {
 #endif
     c->rax = (uint32_t)t, c->rdx = t >> 32;
 }
-static __attribute__((always_inline)) inline uint64_t guest_fs(void) {
+// Each thread's stack for the game's code is at a multiple of its size, on the headset, and what fs:0 is a page below its end:
+// found from the stack pointer, as thread-local variables are slow to find on Android.
+enum { GUEST_STACK = 8 << 20, GUEST_TOP = 4096 };
+static __attribute__((always_inline)) inline uint64_t guest_fs(const CPU* c) {
 #ifdef __x86_64__
     uint64_t v;
     __asm__("mov %%fs:0, %0" : "=r"(v));
+    (void)c;
     return v;
 #else
-    extern __thread uint64_t guest_thread;
-    return guest_thread;
+    return (c->rsp | (GUEST_STACK - 1)) + 1 - GUEST_TOP;
 #endif
 }
 // setjmp's place in lifted code is the C function's own: the jump comes back into it with the registers as they were.

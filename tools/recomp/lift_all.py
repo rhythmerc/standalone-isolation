@@ -76,7 +76,7 @@ def write(k):
 def compile_one(k):
     source, to = os.path.join(a.out, 'src', 'part%04d.c' % k), os.path.join(a.out, 'obj', 'part%04d.o' % k)
     with open(source) as f: text = f.read()
-    includes = ['guest.h', 'memory.h'] + ['x87.h'] * ('X87 ' in text or 'guest_x87' in text) + ['mmx.h'] * ('"mmx.h"' in text)
+    includes = ['guest.h', 'memory.h', 'vectors.h'] + ['x87.h'] * ('X87 ' in text or 'guest_x87' in text) + ['mmx.h'] * ('"mmx.h"' in text)
     newest = max(os.path.getmtime(p) for p in [source, *(os.path.join(HERE, 'runtime', h) for h in includes)])
     if os.path.exists(to) and os.path.getmtime(to) > newest: return 0
     print('.', end='', flush=True)

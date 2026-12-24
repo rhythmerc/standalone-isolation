@@ -15,6 +15,9 @@ PLAIN_HELPERS = re.compile(r'^(flags_\w+|op_(shl|shr|sar|rol|ror|inc|dec|neg|bsf
 
 MMX = set(re.findall(r'(?:LANES\(|mmx_)(p\w+)', open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'runtime', 'mmx.h')).read()))
 
+VECTORS = set(re.findall(r'\bV_(?:TWO|ONE|MIX)\((\w+),', VECTORS_H := open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'runtime', 'vectors.h')).read()))
+VECTORS |= {name + p for name in re.findall(r'V_TWO\((\w+)##p,', VECTORS_H) for p in ('ps', 'pd')}
+
 class Unsupported(Exception):
     pass
 
@@ -33,7 +36,7 @@ class GameLifter(Lifter):
 
     def addr_expr(self, insn, op):
         at = super().addr_expr(insn, op)
-        return '(guest_fs() + (uint64_t)(%s))' % at if op.mem.segment == X86_REG_FS else at
+        return '(guest_fs(c) + (uint64_t)(%s))' % at if op.mem.segment == X86_REG_FS else at
 
     def atomic(self, insn):
         """Read, change and write in one step: what has a lock prefix, and xchg with memory. xadd and cmpxchg are pcrecomp's."""
@@ -147,6 +150,13 @@ class GameLifter(Lifter):
             return ['{ XMM _s = %s; int32_t _a = sse_cvtt_i32(_s.f64[0]), _b = sse_cvtt_i32(_s.f64[1]);'
                     ' c->xmm[%d].i32[0] = _a; c->xmm[%d].i32[1] = _b; c->xmm[%d].u64[1] = 0; }' % (self._xm(insn, ops[1]), k, k, k)]
         if m == 'emms' or any(self.is_mm(insn, o) for o in ops): return self.mmx(insn)
+        if m in VECTORS and len(ops) == 2 and self._is_xmm(ops[0]):
+            k = self._xi(ops[0])
+            return ['c->xmm[%d] = v_%s(c->xmm[%d], %s);' % (k, m, k, self._xm(insn, ops[1]))]
+        if m in ('shufps', 'shufpd', 'pshufd') and self._is_xmm(ops[0]):
+            k = self._xi(ops[0])
+            return ['c->xmm[%d] = v_%s(c->xmm[%d], %s, %d);' % (k, m, k, self._xm(insn, ops[1]), ops[2].imm & 255)]
+        if m in ('movmskps', 'movmskpd') and self._is_xmm(ops[1]): return [self.dst_write(insn, ops[0], 'v_%s(c->xmm[%d])' % (m, self._xi(ops[1])))]
         if m in ('psadbw', 'palignr', 'mpsadbw'):
             k, how = self._xi(ops[0]), ', %d' % (ops[2].imm & 255) if len(ops) > 2 else ''
             return ['c->xmm[%d] = sse_%s(c->xmm[%d], %s%s);' % (k, m, k, self._xm(insn, ops[1]), how)]
@@ -282,6 +292,7 @@ PRELUDE = '''#include <math.h>
 #include <string.h>
 #define inline inline __attribute__((always_inline))
 #include "memory.h"
+#include "vectors.h"
 #define g_image_delta 0
 #include "x87.h"
 #include "mmx.h"

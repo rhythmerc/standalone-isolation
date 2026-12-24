@@ -159,19 +159,27 @@ loads the first level (`bsp_torrens`, about 5 s) and runs it, with keys pressed 
 From a shell, no limit on the frame rate, not in a headset session, so its clocks may differ from an app's. One run, 5 s at a time,
 after the opening film. No picture to say what is on the screen, so it may not be the same moment as the PC's table above.
 
-| ms a frame | before the change to accesses | after |
-|---|---|---|
-| Main thread | 18 to 23 | 15 to 19 |
-| OpenGL's thread (goes with our renderer) | 14 to 18 | 12 to 14 |
-| Busiest worker | 4 to 8 | 2 |
-| Frames a second | 41 to 54 | 51 to 64 |
+| ms a frame | at first | accesses settled | vectors, and no thread-local lookups |
+|---|---|---|---|
+| Main thread | 18 to 23 | 15 to 19 | 11.5 to 12.8 |
+| OpenGL's thread (goes with our renderer) | 14 to 18 | 12 to 14 | 9.7 to 10.7 |
+| Busiest worker | 4 to 8 | 2 | 1.3 to 1.5 |
+| Frames a second | 41 to 54 | 51 to 64 | 74 to 82 |
 
-A frame at 36 fps has 27.8 ms. The main thread is above the forecast's 9 to 17 at times. On the PC three workers share this load,
-here one takes a little; saying there are 12 processors changes nothing (`ISO_CPUS`). Why is not known yet.
+The first two were timed for longer than the last, whose first 20 s in the level had 14.6 to 16.3 ms before the change. A frame at 36 fps has 27.8 ms.
+
+- **Vectors** (`runtime/vectors.h`): SSE's operations on whole registers are the compiler's vectors, NEON on the Quest, in place
+  of four single ones each. The game's test of what is in view alone had been 29% of the main thread's samples.
+- **A thread's own values** are found from the game's stack pointer: its stack is at a multiple of its size. Android finds a
+  library's thread-local variables by a call each time, three for each call out of the game.
+- Sampled functions against the original after both: 5,000 on the PC and 1,499 on the Quest, 0 differ. The whole game on the PC
+  has not been built again since.
+- On the PC three workers share this load, here one takes a little. Saying there are 12 processors changes nothing
+  (`ISO_CPUS`); why is not known yet.
 
 ## Next
 
-1. What the main thread does in its 15 to 19 ms on the Quest, and why the workers do so little.
+1. Why the workers do so little on the Quest.
 2. The game's scene to our renderer: what to draw, from where, with what.
 3. C++ exceptions: throwing through lifted functions is not done yet.
 4. An app in place of the shell; libvpx's own ARM code for the films.
