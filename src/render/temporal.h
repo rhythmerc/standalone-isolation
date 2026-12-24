@@ -69,8 +69,9 @@ private:
     SDL_GPUGraphicsPipeline *sharpen_ = nullptr, *motion_ = nullptr;
     SDL_GPUSampler *point_ = nullptr, *linear_ = nullptr;
     SDL_GPUTexture *color_ = nullptr, *history_[2] = {};
-    SDL_GPUTexture *moved_ = nullptr, *moved_depth_ = nullptr;
+    SDL_GPUTexture *moved_[2] = {}, *moved_depth_ = nullptr;
     float moved_size_[4] = {}; // of the part drawn, and one over all; 0: nothing moved
+    float moved_before_[4] = {}; // and the last frame's
     Views before_;
     bool valid_ = false;
     float jitter_[2] = {}; // pixels

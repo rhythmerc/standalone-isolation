@@ -11,6 +11,7 @@ layout(location = 1) in vec2 v_ndc;
 layout(set = 2, binding = 0) uniform highp sampler2DArray u_color;   // linear; alpha: the depth (reversed: 0 nothing drawn)
 layout(set = 2, binding = 1) uniform highp sampler2DArray u_history; // square roots; alpha: its depth
 layout(set = 2, binding = 2) uniform highp sampler2DArray u_movers;  // what moved by itself (movers.frag)
+layout(set = 2, binding = 3) uniform highp sampler2DArray u_left;    // and in the last frame
 #include "movers.glsl"
 
 layout(set = 3, binding = 0) uniform Temporal {
@@ -25,6 +26,7 @@ layout(set = 3, binding = 0) uniform Temporal {
     vec4 near, far, corners; // the samples' weights: own, above, below, right; left; the corners
     vec4 up;                 // UPSCALE: the jitter, the frame's pixels; how fast a sample's weight falls; and the new frame's share
     vec4 movers;             // the size of u_movers and one over it; 0: nothing moved
+    vec4 left;               // u_left's
 };
 #ifdef HISTORY_ALONE // (temporal_sharpen.frag then writes the target)
 layout(location = 0) out highp vec4 o_history;
@@ -95,21 +97,30 @@ void main() {
         // At an edge the nearest around: its history moves with what is in front. (Only there: along a floor the nearest
         // is always the same neighbor, and its little too much motion would add up over the frames blended.)
         const float nearest = max(max(n.a, s.a), max(e.a, w.a));
-        if (nearest > depth * 1.1) depth = nearest;
+        vec2 beside = vec2(0.0); // (and what moves is looked up there: here its picture may have nothing yet)
+        if (nearest > depth * 1.1) depth = nearest, beside = n.a == nearest ? vec2(0, -1) : s.a == nearest ? vec2(0, 1) : e.a == nearest ? vec2(1, 0) : vec2(-1, 0);
         const vec4 last = was_at[v_layer] * vec4(v_ndc, depth, 1.0);
         vec3 there = last.xyz / last.w;
-        if (movers.x > 0.0) there = moved_from(u_movers, movers, uv, float(v_layer), vec3(v_ndc, depth), there);
+        const vec3 stood = there;
+        if (movers.x > 0.0) there = moved_from(u_movers, movers, uv + beside / (part.zw - part.xy + 1.0), float(v_layer), vec3(v_ndc, depth), there);
         const vec2 was = vec2(there.x, -there.y) * 0.5 + 0.5;
         if (last.w > 0.0 && all(greaterThanEqual(was, vec2(0.0))) && all(lessThanEqual(was, vec2(1.0)))) {
             // The same surface when one of the four depths there is what this one's was.
             const float expected = there.z;
             const vec4 off = abs(textureGather(u_history, vec3(clamp(was * before.xy, vec2(1.0), before.xy - 1.0) * before.zw, float(v_layer)), 3) - expected);
             const mediump float apart = min(min(off.x, off.y), min(off.z, off.w)) / max(expected, 1e-5);
-            const mediump float same = depth > 0.0 ? 1.0 - smoothstep(0.02, 0.06, apart) : 0.0;
+            mediump float same = depth > 0.0 ? 1.0 - smoothstep(0.02, 0.06, apart) : 0.0, fresh = share.y;
+            if (there != stood) same = 1.0 - smoothstep(0.004, 0.015, apart); // (what moves passes close before itself: an arm, a lapel)
+            else if (left.x > 0.0) {
+                // What a mover was in front of in the last frame: next to nothing of the history there is this surface's, though one
+                // of the four depths may be. Only by movers: elsewhere all is as it was.
+                const vec4 before_it = textureGather(u_left, vec3(clamp(was * left.xy, vec2(1.0), left.xy - 1.0) * left.zw, float(v_layer)), 3);
+                if (any(greaterThan(before_it, vec4(1.02 * expected)))) same = 0.0, fresh = 0.8;
+            }
             const mediump float moving = min(length((was - uv) * size.xy) * motion.y, 1.0), still = same * mix(1.0, motion.w, moving);
             const mediump vec3 most = deviation * mix(reach.y, reach.x, still) + reach.z * still;
             const mediump vec3 held = clamp(to_ycc(history_at(was)), mean - most, mean + most);
-            c = max(from_ycc(mix(held, y, mix(share.y, mix(share.x * counts, motion.x, moving), same))), vec3(0.0));
+            c = max(from_ycc(mix(held, y, mix(fresh, mix(share.x * counts, motion.x, moving), same))), vec3(0.0));
         }
     }
 #ifndef HISTORY_ALONE

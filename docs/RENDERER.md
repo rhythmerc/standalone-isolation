@@ -199,6 +199,20 @@ The default since is fall 12 with no RCAS, chosen in the headset; it is not in t
 The check has no foveation and no space warp. Tried without gain: highlights widened by the normal's turning, cut-outs by
 coverage, sharpening, a 3 x 3 box for the clamp, keeping thin things a frame's samples missed.
 
+### What moves, and no trails
+
+Trails came from places where a mover's pixel did not find its motion and was taken to stand still, and from what a mover had just left:
+
+- An edge's pixel takes the depth of the nearest around it, and looks in the movers' picture where that one is, not where it is itself.
+- A point there is known by its depth within 3% (1% missed slanted sides: that picture is half as large and has no jitter).
+- The last frame's picture of movers is kept. Where one was in front of a pixel that stands still, the history is not this surface's: the new
+  frame counts for 0.8. A mover's own history must be as deep within about 1%: an arm passes close before a coat.
+
+All of it only where something moves or just did; a still view is as before (5 of 1.2 million pixels one step of 255 off). Tried, and
+worse: motion for characters' see-through parts (hair, badges: larger than what they show, so they drag along what is behind).
+In a made-up test, a character before a wall in the first room, pixels off by more than 12 of 255 from the same moment held still: walking
+1536 to 879, slowly 954 to 383, turning 2221 to 1510. Things seen through (glass, some small ones) still have no motion.
+
 ## Dynamic resolution
 
 `render/dynamic_resolution.*` and `gpu_timer.*` are open-ac's: each frame's own time on the GPU says how large the next may
