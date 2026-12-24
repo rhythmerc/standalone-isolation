@@ -109,7 +109,23 @@ come to the waking in the pod. Every shader the lifted game had made in 20 s was
   library, the graphics driver too. The stubs' own pages, which have nothing else, may now be run. The first loading screen: 65 s
   before, 13 s after.
 - `runtime/frames.c` (`ISO_FRAMES=1`): CPU time a frame by thread, pictures, and a sampling profiler that `profile.py` adds up.
-- CPU time a frame in the level: not measured yet side by side.
+- Both reach the first room with the player in control, and walk there. No crash in 182 s.
+- CPU time a frame there, standing still (Ryzen 5 5600X, one version at a time, one run each, no limit on the frame rate):
+
+| ms a frame | original | lifted | |
+|---|---|---|---|
+| Main thread | 1.86 | 5.25 | 2.8x |
+| Three workers, each | 0.98 | 3.15 | 3.2x |
+| OpenGL's two threads | 5.23 | 7.99 | 1.5x |
+| All threads | 10.4 | 23.3 | 2.2x |
+| Frames a second | 305 | 135 | |
+
+- About two fifths of the samples in the main thread and the workers are at the way in (`on_fault`, `iso_enter`): libraries calling
+  back into the game's code, a fault each time. That is this PC harness's cost; the ARM64 build has no such faults. Without
+  it the game's own threads would be near 1.9x the original (from the samples, not measured).
+- For the Quest, a rough forecast: at 3 to 6 times the PC original, the main thread and then a worker take 9 to 17 ms of the
+  27.8 ms a frame has at 36 fps. OpenGL's threads go, as the renderer is ours, and its own time comes on top. This room is a small
+  one, with no other characters; heavier levels are not measured.
 
 ## Next
 
