@@ -1,0 +1,38 @@
+#version 450
+// Light that goes round, 3 of 3: what reaches each texel of the level's small lightmap from the clusters it sees, and the way
+// most of it comes from (as the game sums it: w is how much it comes from everywhere).
+layout(local_size_x = 64) in;
+struct Texel { vec3 at; uint place; }; // place: x, y above it
+layout(std430, set = 0, binding = 0) readonly buffer Texels { Texel texels[]; };
+layout(std430, set = 0, binding = 1) readonly buffer Seen { uint seen[]; }; // 32 a texel, the most first: a cluster of its part, how much of it in the upper 16 bits
+struct Cluster { vec3 at; uint members; };
+layout(std430, set = 0, binding = 2) readonly buffer Clusters { Cluster clusters[]; };
+layout(std430, set = 0, binding = 3) readonly buffer Sources { uvec2 sources[]; };
+layout(set = 1, binding = 0, rgba16f) uniform writeonly image2D o_light;
+layout(set = 1, binding = 1, rgba8_snorm) uniform writeonly image2D o_way;
+layout(std430, set = 1, binding = 2) writeonly buffer Reached { uvec4 reached[]; }; // the same, by x + 512 y: bounce_things.comp's
+layout(set = 2, binding = 0) uniform Part { vec4 grid_origin; ivec4 grid_size; uint first, count, fresh, spare; };
+layout(std430, set = 0, binding = 4) readonly buffer Bases { uint bases[]; }; // by texel: where its part's clusters begin
+
+void main() {
+    if (gl_GlobalInvocationID.x >= count) return;
+    const uint id = first + gl_GlobalInvocationID.x, base = bases[id];
+    const Texel t = texels[id];
+    vec3 sum = vec3(0.0);
+    vec4 way = vec4(0.0);
+    for (uint i = id * 32u; i < id * 32u + 32u; ++i) {
+        const uint s = seen[i];
+        if (s >> 16 == 0u) break;
+        const uint c = base + (s & 0xffffu);
+        const uvec2 g = sources[c];
+        const vec3 light = vec3(unpackHalf2x16(g.x), unpackHalf2x16(g.y).x) * (float(s >> 16) / 65535.0);
+        const vec3 off = clusters[c].at - t.at;
+        sum += light;
+        way += vec4(off * inversesqrt(max(dot(off, off), 1e-6)) * 0.488603, 0.282095) * dot(light, vec3(0.21, 0.71, 0.08));
+    }
+    const ivec2 at = ivec2(t.place & 0xffffu, t.place >> 16);
+    imageStore(o_light, at, vec4(sum, 1.0));
+    way /= max(way.w + length(way.xyz), 1e-9);
+    imageStore(o_way, at, way);
+    reached[at.x + 512 * at.y] = uvec4(packHalf2x16(sum.rg), packHalf2x16(vec2(sum.b, 0.0)), packSnorm4x8(way), 0u);
+}

@@ -12,7 +12,8 @@ SHADERS = [("level_vert", "level.vert", []), ("level_vert_multiview", "level.ver
            ("level_frag_whole_cutout", "level.frag", ["WHOLE", "CUTOUT"]), ("level_frag_whole_cutout_multiview", "level.frag", ["WHOLE", "CUTOUT", "MULTIVIEW"]),
            ("temporal_vert", "temporal.vert", []), ("temporal_vert_multiview", "temporal.vert", ["MULTIVIEW"]), ("temporal_frag", "temporal.frag", []), ("temporal_frag_history", "temporal.frag", ["HISTORY_ALONE"]), ("temporal_upscale_frag", "temporal.frag", ["UPSCALE"]), ("temporal_upscale_frag_history", "temporal.frag", ["UPSCALE", "HISTORY_ALONE"]), ("temporal_sharpen_frag", "temporal_sharpen.frag", []), ("temporal_motion_frag", "temporal_motion.frag", []),
            ("movers_vert", "movers.vert", []), ("movers_vert_multiview", "movers.vert", ["MULTIVIEW"]), ("movers_vert_skinned", "movers.vert", ["SKINNED"]),
-           ("movers_vert_skinned_multiview", "movers.vert", ["SKINNED", "MULTIVIEW"]), ("movers_frag", "movers.frag", [])]
+           ("movers_vert_skinned_multiview", "movers.vert", ["SKINNED", "MULTIVIEW"]), ("movers_frag", "movers.frag", []),
+           ("bounce_patches_comp", "bounce_patches.comp", []), ("bounce_clusters_comp", "bounce_clusters.comp", []), ("bounce_texels_comp", "bounce_texels.comp", []), ("bounce_things_comp", "bounce_things.comp", [])]
 
 with tempfile.TemporaryDirectory() as tmp:
     for name, source, defines in SHADERS:

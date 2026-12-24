@@ -12,7 +12,7 @@ std::vector<std::string> Display::options() const {
     return {"--msaa", std::to_string(msaa), taa ? "--taa" : "--no-taa", upscale ? "--upscale" : "--no-upscale", "--taa-fall", std::to_string(fall), "--taa-blend", std::to_string(blend), "--eye-scale", std::to_string(scale), dynamic ? "--dynamic" : "--no-dynamic", "--dynamic-least", std::to_string(least),
             "--sharpen", sharpening == Sharpening::Rcas ? "rcas" : sharpening == Sharpening::Qsr ? "qsr" : "off", "--rcas", std::to_string(rcas), qsr_quality ? "--qsr-quality" : "--qsr-fast",
             space_warp ? "--space-warp" : "--no-space-warp", "--foveation", std::to_string(foveation), "--reflections", reflections == 0 ? "off" : reflections == 1 ? "game" : "room",
-            "--turn", comfort.snap ? "snap" : "smooth", "--turn-step", std::to_string(comfort.step), "--turn-speed", std::to_string(comfort.turn_speed), comfort.body ? "--body" : "--no-body"};
+            "--bounce", bounce ? "1" : "0", "--turn", comfort.snap ? "snap" : "smooth", "--turn-step", std::to_string(comfort.step), "--turn-speed", std::to_string(comfort.turn_speed), comfort.body ? "--body" : "--no-body"};
 }
 
 DebugPanel::DebugPanel(SDL_Renderer* renderer) : renderer_(renderer) {
@@ -119,6 +119,7 @@ bool DebugPanel::draw(Display& d, const Facts& facts, const Pointer& pointer, in
 
     row("Space warp");
     ImGui::Checkbox("##warp", &d.space_warp);
+    ImGui::SameLine(at + 90), ImGui::TextUnformatted("Bounce light"), ImGui::SameLine(0, 30), ImGui::Checkbox("##bounce", &d.bounce);
     row("Foveation");
     ImGui::PushID("foveation");
     for (int n = 0; n < 4; n++) if (choice(n == 0 ? "Off" : n == 1 ? "Low" : n == 2 ? "Medium" : "High", d.foveation == n)) d.foveation = n;

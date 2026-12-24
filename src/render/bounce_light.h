@@ -1,0 +1,85 @@
+#pragma once
+
+// Light that goes round a level (formats/bounce.h), worked out on the GPU a part of the level at a time: the patches lit, their
+// clusters' means, and what reaches each texel of its lightmaps, all in one picture. docs/RENDERER.md "Light that goes round".
+
+#include "formats/bounce.h"
+#include "render/gpu_context.h"
+#include "render/math3d.h"
+
+#include <unordered_map>
+
+namespace iso {
+
+namespace gr = gt3r::render;
+
+class BounceLight {
+public:
+    static constexpr int kAcross = 4, kSide = BounceSlice::kSide * kAcross, kHigh = kSide + 64; // slices beside one another; the picture's size, with the things' rows below
+
+    BounceLight(gr::GpuContext& gpu, const Bounce& bounce); // of a level that has some
+    ~BounceLight();
+    BounceLight(const BounceLight&) = delete;
+    BounceLight& operator=(const BounceLight&) = delete;
+
+    // From a mesh's lightmap coordinates to the picture's, 0 to 1: scale, offset. Below 0: it is in none.
+    static std::array<float, 4> place(const Bounce::Place& of);
+
+    // The same for a thing that is in no lightmap: a texel of its own, by what is around it. For good, or (follow) while it moves
+    // about, by a name of its own; forget what was not followed since the last time.
+    std::array<float, 4> thing(gr::Vec3 at);
+    std::array<float, 4> follow(uint64_t name, gr::Vec3 at, bool passing);
+    void forget();
+
+    struct Lights { SDL_GPUBuffer *records, *cells, *lists; SDL_GPUTexture* gobos; const float* grid; const Sint32* size; }; // level.frag's
+    // How much of its light each placement that glows gives now (its tint; 0: off). Only what changed costs something.
+    template <class Tint> void glow(SDL_GPUCommandBuffer* cmd, Tint tint) {
+        bool changed = false;
+        for (size_t i = 0; i < objects_.size(); i++) {
+            const std::array<float, 3> now = tint(objects_[i].placement);
+            if (now != objects_[i].tint) objects_[i].tint = now, changed = true;
+        }
+        if (changed) send_glows(cmd);
+    }
+    // The next part, `parts` of them for all; the first time all of it, a few times over.
+    void update(SDL_GPUCommandBuffer* cmd, const Lights& lights, int parts);
+
+    SDL_GPUTexture* light() const { return light_; }
+    SDL_GPUTexture* way() const { return way_; }
+    std::string summary() const;
+
+private:
+    void send_glows(SDL_GPUCommandBuffer* cmd);
+    void run(SDL_GPUCommandBuffer* cmd, const Lights& lights, int part, int parts, bool fresh);
+    gr::GpuContext& gpu_;
+    SDL_GPUTexture *light_ = nullptr, *way_ = nullptr;
+    SDL_GPUBuffer *patches_ = nullptr, *given_ = nullptr, *clusters_ = nullptr, *members_ = nullptr, *sources_ = nullptr, *texels_ = nullptr, *seen_ = nullptr, *bases_ = nullptr;
+    static constexpr Uint32 kMoving = 4096, kThings = kSide * (kHigh - kSide); // of the things, the first are those that move
+    using Around = std::array<Uint32, 16>;
+    Around look_around(gr::Vec3 at) const;
+    struct Near { gr::Vec3 at, normal; Uint32 texel; };
+    static constexpr float kNear = 2.5f;
+    std::unordered_map<uint64_t, std::vector<Near>> near_; // by cell of kNear
+    struct Follower { Uint32 slot; gr::Vec3 at; bool passing, seen; };
+    std::unordered_map<uint64_t, Follower> followers_;
+    std::vector<Uint32> free_;
+    std::vector<Around> moving_, still_; // the things' records; still_ are sent once
+    size_t sent_ = 0;                    // of still_
+    bool moved_ = false;
+    SDL_GPUBuffer *around_ = nullptr, *reached_ = nullptr;
+    SDL_GPUTransferBuffer* around_staging_ = nullptr;
+    void send_things(SDL_GPUCommandBuffer* cmd);
+    struct Object { int placement; std::array<float, 3> tint; };
+    struct Glow { Uint32 patch, object; std::array<float, 3> color; }; // patch: of glows_
+    std::vector<Object> objects_;
+    std::vector<Glow> glowing_;
+    std::vector<std::array<float, 4>> given_off_;
+    SDL_GPUBuffer* glows_ = nullptr;
+    SDL_GPUTransferBuffer* glow_staging_ = nullptr;
+    SDL_GPUComputePipeline* steps_[4] = {};
+    Uint32 counts_[3] = {}; // patches, clusters, texels
+    int next_ = 0;
+    bool fresh_ = true;
+};
+
+} // namespace iso

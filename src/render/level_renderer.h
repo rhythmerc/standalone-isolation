@@ -7,6 +7,7 @@
 #include "formats/materials.h"
 #include "formats/lights.h"
 #include "formats/rooms.h"
+#include "render/bounce_light.h"
 #include "render/gpu_context.h"
 #include "render/math3d.h"
 #include "render/occlusion.h"
@@ -25,7 +26,7 @@ struct Views {
 };
 
 enum class Reflections { Off, AsGame, InRoom }; // the rooms' cubes: none, as if far away (the game's way), as if on the room's walls
-struct Look { float exposure = 3, ambient = 0.02f; bool srgb_target = false, albedo = false, depth_in_alpha = false; float bias = 0; Reflections reflections = Reflections::InRoom; }; // (the last two: temporal.h's)
+struct Look { float exposure = 3, ambient = 0.02f; bool srgb_target = false, albedo = false, depth_in_alpha = false; float bias = 0; Reflections reflections = Reflections::InRoom; float bounce = 1, bounce_ambient = 0; }; // (depth_in_alpha, bias: temporal.h's; bounce: how strong the light that goes round is, 0 none; the ambient beside it)
 
 struct Culling { bool occlusion = true, lods = true, faces = true; float lod_scale = 1; };
 
@@ -60,11 +61,12 @@ public:
     void set_samples(SDL_GPUSampleCount samples);
     std::string summary() const { return summary_; }
     Culling culling;
+    int bounce_parts = 8; // the light that goes round is worked out in so many frames; 0: left as it is
     bool own_body = true; // the running game's player: her own body drawn, too
 
 private:
     enum Kind { Solid, Cutout, Blended, Kinds };
-    struct Instance { float rows[12], vertex_scale[4], diffuse_scale[4], atlas[4]; Sint32 room = -1; }; // room: whose cube it reflects (-1: its material's own)
+    struct Instance { float rows[12], vertex_scale[4], diffuse_scale[4], atlas[4]; Sint32 room = -1; std::array<float, 4> lightmap{0, 0, -1, -1}; }; // room: whose cube it reflects (-1: its material's own); lightmap: BounceLight::place
     struct Part { Instance instance; gr::Vec3 center, half[3]; float radius, from, to; int group, cell, geometry, place, renderable, other = -1; }; // drawn from .. to metres from its LOD group (-1: always); other: the surface a script gave it
     struct Geometry { Uint32 first_index = 0, index_count = 0; Sint32 vertex = 0; gr::Vec3 center, half; float radius = 0; bool ready = false, skinned = false; };
     struct Surface { float tint[4], shine[4], numbers[4], emission[4], glass[4], dirt[4], shade[4]; Uint32 flags[4]; SDL_GPUTexture* textures[6]; Kind kind; bool two_sided; }; // (the shader's Material first)
@@ -73,7 +75,7 @@ private:
 
     struct Mover { float now[12], was[12]; };                                   // rows (a character's: first bones)
     struct Moved { int geometry; bool skinned; };                               // of movers_, one each
-    struct Place { int first, count; float rows[12]; uint64_t owner = 0; bool shown = true; std::vector<int> parts, groups; }; // a placement of the level
+    struct Place { int first, count; float rows[12]; uint64_t owner = 0; bool shown = true; std::vector<int> parts, groups; bool loose = false; }; // a placement of the level; loose: some of it is in no lightmap
     struct FigurePart { int geometry, renderable; float from, to, reach; }; // reach: how far from the character's own place it may be
     struct Figure { LiveObject object; std::vector<FigurePart> parts; };  // one of the running game's characters' parts
     void put(Part& part) const; // its bounds, from where its instance is
@@ -105,6 +107,7 @@ private:
     std::map<std::pair<int, int>, int> cube_at_; // a material's own: where from and which -> its place there
     SDL_GPUTexture* gobos_ = nullptr;   // the pictures in the spotlights' beams, 8 x 8 of them
     std::map<std::pair<int, int>, int> gobo_at_; // where from and which -> its place there
+    std::unique_ptr<BounceLight> bounce_; // none: the level has no table for it
     std::vector<SDL_GPUTexture*> textures_;
     std::vector<Geometry> geometry_;
     std::vector<Surface> surfaces_;
@@ -118,6 +121,7 @@ private:
     std::unordered_multimap<int, int> parts_of_; // renderable -> of parts_ (live)
     std::vector<int> others_;           // of parts_: those with another surface
     std::vector<Part> parts_;
+    std::vector<int> batch_surface_;    // by part: its own surface
     std::vector<Batch> batches_;
     std::vector<Drawn> drawn_;
     std::vector<gr::Vec3> groups_, group_middles_; // in the world; in the model

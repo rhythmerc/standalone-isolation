@@ -44,6 +44,7 @@ int main() {
         expect("QSR", [](Display& w) { w.sharpening = Sharpening::Qsr; }, [&] { click(548, 346); });
         expect("QSR fast", [](Display& w) { w.qsr_quality = false; }, [&] { click(279, 391); });
         expect("space warp off", [](Display& w) { w.space_warp = false; }, [&] { click(279, 436); });
+        expect("bounce light off", [](Display& w) { w.bounce = false; }, [&] { click(565, 436); });
         expect("foveation medium", [](Display& w) { w.foveation = 2; }, [&] { click(533, 481); });
         expect("reflections, the game's", [](Display& w) { w.reflections = 1; }, [&] { click(692, 625); });
         expect("resolution, held: not yet", [](Display&) {}, [&] { for (int i = 0; i < 12; i++) frame(650 - float(i) * 40, 256, i >= 3); });

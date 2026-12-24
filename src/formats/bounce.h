@@ -18,7 +18,11 @@ struct BounceSlice {
     };
     struct Cluster { std::array<float, 3> at{}; uint32_t first = 0, count = 0; }; // the light of the patches members[first...], their mean
 
+    // A placement that glows, on one of the patches it lies on: its color there, how much of the patch it is taken in.
+    struct Glow { uint16_t patch = 0; int placement = -1; std::array<float, 3> color{}; };
+
     std::vector<Patch> patches;
+    std::vector<Glow> glows;            // by placement
     std::vector<Cluster> clusters;      // what receivers see
     std::vector<uint16_t> members;      // patches
     std::vector<std::array<float, 3>> receivers;

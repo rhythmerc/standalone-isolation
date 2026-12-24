@@ -109,6 +109,29 @@ The surfaces' shader (`level.frag`) is held by registers and memory on the Quest
 | Balls in the lists | 22.6 | 13.5 |
 | Normals in full again | 23.7 | 14.3 |
 
+What half precision broke, seen only on the headset: a normal that arrives in half shows as bands on polished glass; a number that
+overflows is not to be made at all, holding it down afterwards is not enough; and one over more than 16,384 is 0 (the tone curve's lower
+half at a color of 100: red spots in white highlights. It ends at 50 now).
+
+## Light that goes round
+
+From the game's own table (docs/formats/bounce.md), worked out on the GPU in four small steps (`src/render/bounce_light.*`,
+`bounce_*.comp`), an eighth of the level a frame (`--bounce-parts`), all of it four times over when a level starts:
+
+1. **Patches**: each lit by the lights of its cell (the same grid as the surfaces'), and by the lightmap at its texel as it was; times its
+   color. What glows adds its own, times its placement's tint now: a lamp that a script turns off lights nothing.
+2. **Clusters**: the mean of their patches.
+3. **Texels**: their 32 clusters by weight: a color, and the way most of it comes from. 512 x 512, up to 16 slices.
+4. **Things** in no lightmap (loose ones, what moves, characters): a texel each in 64 rows below, the mean of up to 16 texels near, not those of
+   surfaces that face away from it. Ours: the game has small cubes for these.
+
+A surface reads both pictures once: diffuse `mix(sat(n.d), 0.4 n.d + 0.6, w)`, a highlight at 0.85 of its gloss and 0.12 all around, as the
+game's shader has it. Then there is no flat ambient (`--bounce-ambient` adds some); `--bounce 0` or the panel's switch brings it back.
+Patches farther than the lights' grid stay as they were. Not done: the game's blur over neighbors, its own cubes, ambient occlusion on it.
+
+Quest 3 at 1.5, all of the frame at 640 MHz, million cycles: the corridor 15.0 to 15.6, the hub 22.5 to 23.8 (0.5 and 0.7 of that the
+surfaces', the rest the steps). In the running game's first room: 36 frames/s at 1.3, 83% busy.
+
 ## Culling
 
 Done on the CPU in `LevelRenderer::prepare`, for all views at once; a part is drawn if any eye may see it.
@@ -222,7 +245,7 @@ with what is behind it.
 
 ## Not done yet
 
-The game's indirect light (`radiosity_runtime.bin`; a flat ambient stands in), light shadows, diffuse bias and
+Light shadows, diffuse bias and
 area lights, true mirrors (feature 11: the first room's floor), occlusion maps (feature 32), second layers (features 16, 20, 24), parallax, fog, terrain and its blends (family 52), particles, the characters' shaders' own rules,
 the game's exposure and tone curve.
 

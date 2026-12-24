@@ -32,7 +32,7 @@ using namespace iso;
 namespace {
 constexpr const char* kKept = "display.txt"; // (the Quest app's, in its files)
 
-struct Options { std::filesystem::path level; std::string shot, live, game, player; std::vector<std::string> game_settings; std::string press, go, orders; int live_at = 0, live_run = 0; bool movers = true; gr::Vec3 at; float heading = 0, pitch = 0; int width = 1600, height = 900, msaa = 4, frames = 0, foveation = 0; float eye_scale = 1; int check = 0; bool xr = false, half_rate = true; bool taa = false, space_warp = false, check_shimmer = false, panel = false, check_display = false, dynamic = false, check_dynamic = false, made_head = false; bool upscale = false; float dynamic_least = 0.85f, part = 0; Sharpening sharpening = Sharpening::Off; float rcas = 0.5f; bool qsr_quality = true; std::string trace; Comfort comfort; TemporalOptions temporal; Culling culling; Look look; };
+struct Options { std::filesystem::path level; std::string shot, live, game, player; std::vector<std::string> game_settings; std::string press, go, orders; int live_at = 0, live_run = 0; bool movers = true; gr::Vec3 at; float heading = 0, pitch = 0; int width = 1600, height = 900, msaa = 4, frames = 0, foveation = 0; float eye_scale = 1; int check = 0; bool xr = false, half_rate = true; bool taa = false, space_warp = false, check_shimmer = false, panel = false, check_display = false, dynamic = false, check_dynamic = false, made_head = false; bool upscale = false; float dynamic_least = 0.85f, part = 0; Sharpening sharpening = Sharpening::Off; float rcas = 0.5f; bool qsr_quality = true; std::string trace; Comfort comfort; TemporalOptions temporal; Culling culling; int bounce_parts = 8; Look look; };
 
 Options read_options(int argc, char** argv) {
     Options o;
@@ -106,6 +106,9 @@ Options read_options(int argc, char** argv) {
         else if (a == "--body") o.comfort.body = true;
         else if (a == "--no-body") o.comfort.body = false;
         else if (a == "--albedo") o.look.albedo = true;
+        else if (a == "--bounce") o.look.bounce = std::strtof(next(), nullptr);
+        else if (a == "--bounce-ambient") o.look.bounce_ambient = std::strtof(next(), nullptr);
+        else if (a == "--bounce-parts") o.bounce_parts = std::atoi(next());
         else if (a == "--reflections") {
             const std::string how = next();
             if (how != "off" && how != "game" && how != "room") throw std::runtime_error("--reflections off, game or room");
@@ -114,7 +117,7 @@ Options read_options(int argc, char** argv) {
         else if (a[0] == '-') throw std::runtime_error("unknown option " + a);
         else o.level = a;
     }
-    if (o.level.empty() && o.game.empty()) throw std::runtime_error("viewer <level folder> [--at x,y,z] [--heading d] [--pitch d] [--exposure e] [--ambient a] [--albedo] [--reflections off|game|room] [--shot out.ppm] [--no-occlusion] [--no-lods] [--no-face-culling] [--lod-scale s] [--check-culling spots] [--taa] [--taa-blend share] [--taa-fall f] [--sharpen off|rcas|qsr] [--rcas strength] [--check-shimmer spots] [--xr [--full-rate] [--eye-scale s] [--foveation 0..3] [--turn snap|smooth] [--turn-step degrees] [--turn-speed degrees] [--body] [--space-warp] [--upscale] [--dynamic] [--dynamic-least scale] [--part scale] [--check-dynamic] [--panel] [--check-display]]");
+    if (o.level.empty() && o.game.empty()) throw std::runtime_error("viewer <level folder> [--at x,y,z] [--heading d] [--pitch d] [--exposure e] [--ambient a] [--albedo] [--reflections off|game|room] [--bounce strength] [--bounce-ambient a] [--bounce-parts frames] [--shot out.ppm] [--no-occlusion] [--no-lods] [--no-face-culling] [--lod-scale s] [--check-culling spots] [--taa] [--taa-blend share] [--taa-fall f] [--sharpen off|rcas|qsr] [--rcas strength] [--check-shimmer spots] [--xr [--full-rate] [--eye-scale s] [--foveation 0..3] [--turn snap|smooth] [--turn-step degrees] [--turn-speed degrees] [--body] [--space-warp] [--upscale] [--dynamic] [--dynamic-least scale] [--part scale] [--check-dynamic] [--panel] [--check-display]]");
     if (o.sharpening == Sharpening::Rcas) o.temporal.sharpen = o.rcas;
     return o;
 }
@@ -304,7 +307,7 @@ int run_headset(Options& o) {
     o.look.bias = o.temporal.bias;
     Display display, wanted;
     wanted.msaa = o.msaa, wanted.taa = o.taa, wanted.fall = o.temporal.fall, wanted.blend = o.temporal.blend, wanted.scale = o.eye_scale, wanted.upscale = o.upscale, wanted.dynamic = o.dynamic, wanted.least = o.dynamic_least;
-    wanted.sharpening = o.sharpening, wanted.rcas = o.rcas, wanted.qsr_quality = o.qsr_quality, wanted.space_warp = o.space_warp, wanted.foveation = o.foveation, wanted.reflections = int(o.look.reflections), wanted.comfort = o.comfort;
+    wanted.sharpening = o.sharpening, wanted.rcas = o.rcas, wanted.qsr_quality = o.qsr_quality, wanted.space_warp = o.space_warp, wanted.foveation = o.foveation, wanted.reflections = int(o.look.reflections), wanted.bounce = o.look.bounce > 0, wanted.comfort = o.comfort;
     wanted.msaa = gpu->msaa();
     DebugPanel::Facts facts;
     facts.width = session->eye(0).width, facts.height = session->eye(0).height, facts.msaa = gpu->msaa_levels(), facts.qsr = session->can_sharpen();
@@ -313,7 +316,7 @@ int run_headset(Options& o) {
         const Uint64 began = SDL_GetTicksNS();
         level.reset();
         level = std::make_unique<LevelRenderer>(*gpu, folder, Temporal::kColor, gpu->depth_format(), gpu->sample_count(), 2, session->foveated(), !o.game.empty());
-        level->culling = o.culling;
+        level->culling = o.culling;  level->bounce_parts = o.look.bounce > 0 ? o.bounce_parts : 0;
         std::printf("%s in %.1f s: %s\n", folder.filename().c_str(), double(SDL_GetTicksNS() - began) / 1e9, level->summary().c_str());
     };
     std::printf("%s; eyes %d x %d\n", session->runtime_name().c_str(), facts.width, facts.height);
@@ -386,6 +389,8 @@ int run_headset(Options& o) {
         settings.sharpening = display.sharpening == Sharpening::Qsr ? display.qsr_quality ? 2 : 1 : 0;
         settings.space_warp = display.space_warp, settings.foveation = display.foveation;
         o.look.reflections = Reflections(display.reflections);
+        o.look.bounce = display.bounce ? o.look.bounce > 0 ? o.look.bounce : 1 : 0;
+        if (level) level->bounce_parts = display.bounce ? o.bounce_parts : 0;
         session->set_settings(settings);
         std::printf("display: %d x %d", w, h);
         for (const std::string& option : display.options()) std::printf(" %s", option.c_str());
@@ -1025,7 +1030,7 @@ int main(int argc, char** argv) try {
         const auto level_held = std::make_unique<LevelRenderer>(*gpu, o.level, drawn_format, gpu->depth_format(), gpu->sample_count(), 1, false, !o.live.empty()); // (large: not for a thread's stack)
         LevelRenderer& level = *level_held;
         std::printf("read in %.1f s: %s\n", double(SDL_GetTicksNS() - began) / 1e9, level.summary().c_str());
-        level.culling = o.culling;
+        level.culling = o.culling;  level.bounce_parts = o.look.bounce > 0 ? o.bounce_parts : 0;
         Target target;
         std::unique_ptr<Temporal> temporal;
         auto size_to = [&](int w, int h) {

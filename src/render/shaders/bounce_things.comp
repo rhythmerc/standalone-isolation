@@ -1,0 +1,27 @@
+#version 450
+// Light that goes round, beside the lightmaps: what is in none (loose things, characters) gets a texel of its own, a mean of
+// those around it.
+layout(local_size_x = 64) in;
+layout(std430, set = 0, binding = 0) readonly buffer Around { uint around[]; }; // 16 a thing, the most first: the texel (x + 512 y), how much of it in the upper 14 bits
+layout(std430, set = 0, binding = 1) readonly buffer Reached { uvec4 reached[]; };
+layout(set = 1, binding = 0, rgba16f) uniform writeonly image2D o_light;
+layout(set = 1, binding = 1, rgba8_snorm) uniform writeonly image2D o_way;
+layout(set = 2, binding = 0) uniform Part { vec4 grid_origin; ivec4 grid_size; uint first, count, fresh, spare; };
+
+void main() {
+    if (gl_GlobalInvocationID.x >= count) return;
+    const uint id = first + gl_GlobalInvocationID.x;
+    vec3 sum = vec3(0.0);
+    vec4 way = vec4(0.0);
+    for (uint i = id * 16u; i < id * 16u + 16u; ++i) {
+        const uint a = around[i];
+        if (a >> 18 == 0u) break;
+        const uvec4 r = reached[a & 0x3ffffu];
+        const vec3 light = vec3(unpackHalf2x16(r.x), unpackHalf2x16(r.y).x) * (float(a >> 18) / 16383.0);
+        sum += light;
+        way += unpackSnorm4x8(r.z) * dot(light, vec3(0.21, 0.71, 0.08));
+    }
+    const ivec2 at = ivec2(id & 511u, 512u + (id >> 9));
+    imageStore(o_light, at, vec4(sum, 1.0));
+    imageStore(o_way, at, way / max(way.w + length(way.xyz), 1e-9));
+}

@@ -19,6 +19,7 @@ push)
            "production/$3/renderable/level_models.mtl" "production/$3/renderable/level_models.cst" \
            "production/$3/renderable/level_shaders_dx11.pak" "production/$3/renderable/level_texture_headers.all.bin" \
            "production/$3/renderable/level_textures.all.pak" "production/$3/world/reds.bin" "production/$3/world/models.mvr" \
+           "production/$3/renderable/radiosity_runtime.bin" "production/$3/renderable/radiosity_instance_map.txt" \
            "production/$3/world/occluder_triangle_bvh.bin" "production/$3/world/state_0/nav_mesh"; do
     size=$(stat -c %s "$2/$f")
     [ "$(adb shell "stat -c %s '$DIR/env/$f' 2>/dev/null" | tr -d '\r')" = "$size" ] && continue # there already

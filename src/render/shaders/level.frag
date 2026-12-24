@@ -14,13 +14,14 @@ precision highp float;
 #define half3 mediump vec3
 #define half4 mediump vec4
 layout(location = 0) in vec3 v_pos;
-layout(location = 1) in mediump vec3 v_normal;
+layout(location = 1) in vec3 v_normal; // (in full: polished glass showed its steps in half)
 layout(location = 2) in mediump vec4 v_tangent;
 layout(location = 3) in vec2 v_uv;
 layout(location = 4) in mediump vec4 v_color;
 layout(location = 5) in mediump vec4 v_scale;
 layout(location = 6) in mediump vec2 v_weight;
 layout(location = 7) flat in int v_room;
+layout(location = 8) in vec2 v_lightmap; // below 0: none
 layout(location = 0) out vec4 o_color;
 
 layout(set = 2, binding = 0) uniform mediump sampler2D t_diffuse;
@@ -31,6 +32,8 @@ layout(set = 2, binding = 4) uniform mediump sampler2D t_dirt;
 layout(set = 2, binding = 5) uniform mediump sampler2D t_noise; // breaks the dirt's edge up
 layout(set = 2, binding = 6) uniform mediump sampler2D t_gobos; // the pictures in spotlights' beams, 8 x 8 of 128 texels
 layout(set = 2, binding = 7) uniform mediump samplerCubeArray t_cubes; // the rooms', then the materials' own
+layout(set = 2, binding = 8) uniform mediump sampler2D t_bounce; // what light the other surfaces pass on to here (bounce_texels.comp)
+layout(set = 2, binding = 9) uniform mediump sampler2D t_way;    // where from; w: how much of it from everywhere
 
 struct Light {
     vec4 place;             // position, how far it reaches
@@ -41,17 +44,18 @@ struct Light {
     vec4 across;            // a spot's: with `up`, -1 to 1 over its beam a metre ahead; its picture's number from 1, or none
     mediump vec4 up;        // and how near it begins
 };
-layout(std430, set = 2, binding = 8) readonly buffer Lights { Light lights[]; };
-layout(std430, set = 2, binding = 9) readonly buffer Cells { uvec2 cells[]; }; // first, count
-layout(std430, set = 2, binding = 10) readonly buffer Lists { uvec4 lists[]; }; // a cell's lights: the ball that holds all it lights (its radius in half precision, the lower 16 bits of w), the light's number above
+layout(std430, set = 2, binding = 10) readonly buffer Lights { Light lights[]; };
+layout(std430, set = 2, binding = 11) readonly buffer Cells { uvec2 cells[]; }; // first, count
+layout(std430, set = 2, binding = 12) readonly buffer Lists { uvec4 lists[]; }; // a cell's lights: the ball that holds all it lights (its radius in half precision, the lower 16 bits of w), the light's number above
 struct Room { vec4 at, low, high; mediump vec4 color; }; // where its cube was taken (w: its walls are known), its walls, its color and glow
-layout(std430, set = 2, binding = 11) readonly buffer Rooms { Room rooms[]; }; // as in t_cubes
+layout(std430, set = 2, binding = 13) readonly buffer Rooms { Room rooms[]; }; // as in t_cubes
 
 layout(set = 3, binding = 0) uniform Frame {
     vec4 eye[2]; // w: the pictures' mip bias; 1: the depth goes into the alpha of what is not blended
     vec4 grid_origin; // and a cell's size
     ivec4 grid_size; // and reflections: 0 none, 1 as if far away, 2 as if on the room's walls
     mediump vec4 look; // exposure, ambient, 1: the target encodes sRGB itself, 1: albedo alone
+    mediump vec4 round; // the light that goes round: how strong (0: none, the ambient instead), the ambient beside it
 };
 layout(set = 3, binding = 1) uniform Material {
     vec4 tint;     // and the diffuse UV scale
@@ -76,7 +80,9 @@ float lobe(float n_h, half gloss) {
     return a2 / squared(n_h * n_h * (a2 - 1.0) + 1.0);
 }
 
-half held(half x) { return x; } // (what is given is made half precision)
+// One light's highlight: worked out in full and held down before it is half precision. An infinite number is not to be made
+// at all: the Quest's GPU keeps no promise of what becomes of it (holding it down afterwards left red spots).
+half3 shine_of(vec3 light, float much) { return min(light * min(much, 5000.0), vec3(2000.0)); }
 
 float fall_off(float d, float begin, vec2 more) {
     const float past = max(d - begin, 0.0);
@@ -172,8 +178,15 @@ void main() {
     half3 diffuse = mix(albedo * (1.0 - mirror), hue * 0.03125, fourth(metal));
     const half3 reflected = mix(vec3(1.0), hue, metal) * mirror;
 
-    half3 lit = vec3(look.y) * (0.75 + 0.25 * n.y);
-    half3 gleam = vec3(0.0);
+    half3 lit, gleam = vec3(0.0);
+    if (round.x > 0.0 && v_lightmap.x >= 0.0) { // as the game has it: as if from one way, softer the more ways it comes from
+        const half3 around = textureLod(t_bounce, v_lightmap, 0.0).rgb * round.x;
+        const half4 way = textureLod(t_way, v_lightmap, 0.0);
+        const half3 w = unit(way.xyz);
+        const half n_w = dot(n, w), facing = clamp(n_w, 0.0, 1.0);
+        lit = around * mix(facing, 0.4 * n_w + 0.6, way.w) + round.y;
+        gleam = shine_of(around, lobe(dot(n, unit(vec3(w) + to_eye)), 0.85 * gloss) * facing * facing + 0.12);
+    } else lit = vec3(look.y) * (0.75 + 0.25 * n.y);
     const ivec3 cell = ivec3(floor((v_pos - grid_origin.xyz) / grid_origin.w));
     if (look.w < 0.5 && all(greaterThanEqual(cell, ivec3(0))) && all(lessThan(cell, grid_size.xyz))) {
         const uvec2 list = cells[cell.x + grid_size.x * (cell.y + grid_size.y * cell.z)];
@@ -208,11 +221,12 @@ void main() {
                 const half3 light = min(color.rgb * (fall_off(d, color.w, more) * facing), vec3(5000.0));
                 lit += light;
                 if (shape.w > 0.0) {
-                    const half3 r = reflect(-to_eye, n);
-                    const half a_r = dot(a, r);
-                    const half best = clamp((dot(out_way + a * along, r) * a_r - along) / max(1.0 - a_r * a_r, 1e-3), from, to);
-                    const half3 w = unit(out_way + a * (along + best));
-                    gleam += light * held(min(lobe(dot(n, normalize(vec3(w) + to_eye)), gloss_here) * max(dot(n, w), 0.0), 5000.0));
+                    // (In full: on polished glass half precision drew it as bands.)
+                    const vec3 r = reflect(-to_eye, n), line = direction.xyz;
+                    const float a_r = dot(line, r);
+                    const float best = clamp((dot(way, r) * a_r - dot(way, line)) / max(1.0 - a_r * a_r, 1e-3), from, to);
+                    const vec3 w = unit(way + line * best);
+                    gleam += shine_of(light, lobe(dot(n, normalize(w + to_eye)), gloss_here) * max(dot(n, w), 0.0));
                 }
                 continue;
             }
@@ -251,7 +265,7 @@ void main() {
                 facing = k * exp(shape.z * (1.0 - 1.0 / k));
             }
             lit += color * facing;
-            if (shape.w > 0.0 && n_l > 0.0) gleam += color * held(min(n_l * lobe(dot(n, normalize(vec3(w) + to_eye)), gloss_here), 5000.0));
+            if (shape.w > 0.0 && n_l > 0.0) gleam += shine_of(color, n_l * lobe(dot(n, normalize(vec3(w) + to_eye)), gloss_here));
         }
     }
     // The room in it, from the cube taken there. As the game has it this is a part of the surface's own color: it is lit, or
@@ -272,6 +286,7 @@ void main() {
         glow = room * color.a * uintBitsToFloat(flags.z);
     }
     if ((has & (GLASS | BLENDED)) != (GLASS | BLENDED)) diffuse += room;
+    lit = min(lit, vec3(20000.0)), gleam = min(gleam, vec3(20000.0)); // (times the exposure they still have to fit)
     half cover = 1.0;
     if ((has & GLASS) != 0u && (has & BLENDED) != 0u) {
         // A pane: what comes through it is tinted and dimmed, dirt covers it. (Its color comes ready for its cover.)
@@ -288,7 +303,7 @@ void main() {
     }
     half3 color = (diffuse * lit + reflected * gleam + glow) * look.x;
     if ((has & EMISSIVE) != 0u) color += diffuse * emission.rgb * (alpha * look.x);
-    color = min(color, vec3(100.0)); // (its square has to fit)
+    color = min(color, vec3(50.0)); // (white long before; one over the curve's lower half has to be a number in half precision, too: at 100 it was 0)
     if (look.w > 0.5) color = albedo * cover;
     else color = color * (2.51 * color + 0.03) / (color * (2.43 * color + 0.59) + 0.14);
     if (look.z < 0.5) color = pow(clamp(color, 0.0, 1.0), vec3(1.0 / 2.2));

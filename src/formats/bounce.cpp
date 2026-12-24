@@ -5,6 +5,7 @@
 #include <cmath>
 #include <fstream>
 #include <map>
+#include <unordered_map>
 
 namespace iso {
 namespace {
@@ -15,7 +16,7 @@ float half(uint16_t h) {
     return h & 0x8000 ? -v : v;
 }
 
-BounceSlice load_slice(const Bytes& file, size_t start) {
+BounceSlice load_slice(const Bytes& file, size_t start, const std::unordered_map<uint32_t, int>& placements) {
     constexpr size_t kSize = BounceSlice::kSize, kSources = BounceSlice::kSources;
     Reader head{file, start};
     if (head.get<uint32_t>() != 0x73647272 || head.get<uint32_t>() != 10003) throw std::runtime_error("radiosity_runtime.bin: a slice is not rrds 10003");
@@ -68,6 +69,25 @@ BounceSlice load_slice(const Bytes& file, size_t start) {
         if (cluster >= kSize || patch >= kSize || filled[cluster] >= s.clusters[cluster].count) throw std::runtime_error("radiosity_runtime.bin: a cluster has more patches than it says");
         s.members[s.clusters[cluster].first + filled[cluster]++] = patch;
     }
+    // What glows: by placement's number a stretch of the records of patches.
+    Reader glowing{file, lists[18]}, records{file, lists[11]};
+    const uint32_t objects = glowing.get<uint32_t>(), all = records.get<uint32_t>();
+    for (uint32_t i = 0; i < objects; i++) {
+        const uint32_t first = glowing.get<uint32_t>(), number = glowing.get<uint32_t>(), count = glowing.get<uint32_t>() & 0xFFFF;
+        const auto of = placements.find(number);
+        if (of == placements.end()) continue;
+        if (first > all || count > all - first) throw std::runtime_error("radiosity_runtime.bin: what glows is not in its list");
+        Reader r{file, lists[11] + 4 + size_t(first) * 16};
+        for (uint32_t k = 0; k < count; k++) {
+            const uint32_t patch = r.get<uint32_t>() & 0xFFFF;
+            const auto c = r.get<std::array<uint8_t, 4>>(); // the root of its material's tint; its strength in sixteenths
+            const float much = float(c[3] + 1) / 16 * float(std::min(r.get<uint32_t>(), 255u)) / 255;
+            r.skip(4); // (white: a tint)
+            if (patch >= kSize) throw std::runtime_error("radiosity_runtime.bin: what glows is on no patch");
+            auto share = [&](size_t k2) { return float(c[k2]) * float(c[k2]) / 65025 * much; };
+            s.glows.push_back({uint16_t(patch), of->second, {share(0), share(1), share(2)}});
+        }
+    }
     return s;
 }
 
@@ -90,7 +110,9 @@ Bounce load_bounce(const std::filesystem::path& folder, const Level& level) {
         return v;
     };
     const std::vector<uint32_t> slices = numbers(), slice_of = numbers();
-    for (const uint32_t at : slices) out.slices.push_back(load_slice(file, at));
+    std::unordered_map<uint32_t, int> placements; // by their own numbers
+    for (size_t i = 0; i < level.placements.size(); i++) placements.emplace(level.placements[i].number, int(i));
+    for (const uint32_t at : slices) out.slices.push_back(load_slice(file, at, placements));
 
     std::map<uint32_t, uint32_t> instances; // by the placement's own number
     std::ifstream map(folder / "renderable/radiosity_instance_map.txt");

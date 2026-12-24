@@ -28,6 +28,7 @@ struct Display {
     bool space_warp = true;
     int foveation = 3;
     int reflections = 2;             // none, as the game has them, as if on the room's walls (render/level_renderer.h)
+    bool bounce = true;              // light that goes round (render/bounce_light.h)
     Comfort comfort;         // turning, in the running game
     std::vector<std::string> options() const; // the viewer's options that give this
     bool operator==(const Display&) const = default;

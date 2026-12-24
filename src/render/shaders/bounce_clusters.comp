@@ -1,0 +1,21 @@
+#version 450
+// Light that goes round, 2 of 3: a cluster's light is the mean of its patches'.
+layout(local_size_x = 64) in;
+struct Cluster { vec3 at; uint members; }; // the first one, and how many in the upper 10 bits
+layout(std430, set = 0, binding = 0) readonly buffer Clusters { Cluster clusters[]; };
+layout(std430, set = 0, binding = 1) readonly buffer Members { uint members[]; };
+layout(std430, set = 0, binding = 2) readonly buffer Given { uvec2 given[]; };
+layout(std430, set = 1, binding = 0) writeonly buffer Sources { uvec2 sources[]; };
+layout(set = 2, binding = 0) uniform Part { vec4 grid_origin; ivec4 grid_size; uint first, count, fresh, spare; };
+
+void main() {
+    if (gl_GlobalInvocationID.x >= count) return;
+    const uint id = first + gl_GlobalInvocationID.x, from = clusters[id].members & 0x3fffffu, many = clusters[id].members >> 22;
+    vec3 sum = vec3(0.0);
+    for (uint i = 0u; i < many; ++i) {
+        const uvec2 g = given[members[from + i]];
+        sum += vec3(unpackHalf2x16(g.x), unpackHalf2x16(g.y).x);
+    }
+    sum /= float(max(many, 1u));
+    sources[id] = uvec2(packHalf2x16(sum.rg), packHalf2x16(vec2(sum.b, 0.0)));
+}

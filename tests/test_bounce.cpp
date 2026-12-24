@@ -21,7 +21,7 @@ struct File {
 constexpr uint32_t kSize = 16384;
 constexpr uint16_t kOne = 0x3C00, kTwo = 0x4000, kHalf = 0x3800; // half floats
 
-// One slice: receiver 5 sees cluster 300, of patches 7 and 8; texel (3, 2) is receiver 5's, and where patch 7 lies.
+// One slice: receiver 5 sees cluster 300, of patches 7 and 8, on the first of which the second placement glows; texel (3, 2) is receiver 5's, and where patch 7 lies.
 File made() {
     File f;
     f.put(0, 0x74647272u), f.put(4, 44u), f.put(8, 1u); // one of the 64 bytes not known
@@ -30,9 +30,9 @@ File made() {
     f.put(84, 2u), f.put(88, 0u), f.put(92, 0u);        // two instances, both in it
     f.put(head, 0x73647272u), f.put(head + 4, 10003u);
     size_t at = head + 8 + 22 * 4, where[22] = {};
-    const size_t bytes[15] = {kSize * 64, kSize * 32, kSize * 16, kSize * 8, kSize * 4, kSize * 4, kSize * 8, 8, 0, 0, 0, 0, 0, 0, kSize * 4};
-    const uint32_t counts[15] = {kSize * 16, kSize * 8, kSize, kSize, kSize, kSize, kSize, 2, 0, 0, 0, 0, 0, 0, kSize};
-    for (size_t i = 0; i < 15; i++) {
+    const size_t bytes[19] = {kSize * 64, kSize * 32, kSize * 16, kSize * 8, kSize * 4, kSize * 4, kSize * 8, 8, 0, 0, 0, 32, 0, 0, kSize * 4, 0, 0, 0, 24};
+    const uint32_t counts[19] = {kSize * 16, kSize * 8, kSize, kSize, kSize, kSize, kSize, 2, 0, 0, 0, 2, 0, 0, kSize, 0, 0, 0, 2};
+    for (size_t i = 0; i < 19; i++) {
         f.put(head + 8 + i * 4, uint32_t(at)), f.put(at, counts[i]);
         where[i] = at + 4, at += 4 + bytes[i];
     }
@@ -47,6 +47,9 @@ File made() {
     }
     f.put(where[6] + 300 * 8 + 2, kTwo), f.put(where[6] + 300 * 8 + 6, kTwo);
     f.put(where[7], uint16_t(300)), f.put(where[7] + 2, uint16_t(8)), f.put(where[7] + 4, uint16_t(300)), f.put(where[7] + 6, uint16_t(7));
+    f.put(where[11] + 16, 0x00040007u), f.put(where[11] + 20, 0x0F0080FFu), f.put(where[11] + 24, 51u), f.put(where[11] + 28, 0x00FFFFFFu);
+    f.put(where[18], 1u), f.put(where[18] + 4, 41u), f.put(where[18] + 8, 0x00020001u); // (more in the count's upper half)
+    f.put(where[18] + 12, 0u), f.put(where[18] + 16, 99u), f.put(where[18] + 20, 1u);   // a placement that is not there
     const size_t texel = 3 + 128 * 2;
     for (size_t i = 0; i < kSize; i++) f.put(where[14] + i * 4, uint32_t(0x3FFF00FF)); // nothing there, no patch
     f.put(where[14] + texel * 4, uint8_t(5)), f.put(where[14] + 7 * 4 + 2, uint8_t(3)), f.put(where[14] + 7 * 4 + 3, uint8_t(2));
@@ -83,6 +86,8 @@ TEST(bounce_read) {
     CHECK(s.patches[7].at[0] == 1 && s.patches[7].size == 0.5f && s.patches[7].texel == 3 + 128 * 2);
     CHECK(s.patches[8].texel == BounceSlice::kNone && s.patches[0].size == 0);
     CHECK(s.patches[7].normal[2] == 1 && s.patches[7].normal[0] == 0 && std::abs(s.patches[7].color[1] - 0.2f) < 1e-4f);
+    CHECK(s.glows.size() == 1 && s.glows[0].patch == 7 && s.glows[0].placement == 1);
+    CHECK(std::abs(s.glows[0].color[0] - 0.2f) < 1e-4f && std::abs(s.glows[0].color[1] - 0.0504f) < 1e-3f && s.glows[0].color[2] == 0);
     CHECK(s.clusters[300].count == 2 && s.clusters[300].at[1] == 2);
     CHECK(s.members[s.clusters[300].first] == 8 && s.members[s.clusters[300].first + 1] == 7);
 }
