@@ -131,7 +131,8 @@ come to the waking in the pod. Every shader the lifted game had made in 20 s was
 
 `build_quest.sh` lifts and builds all of it for ARM64: 947 files, about 5 minutes with 11 jobs on a Ryzen 5 5600X. Run from a shell so far:
 `quest_run <folder with what it built> <the player's folder> [arguments]`, with `ISO_GO_ON=1` to go on past missing imports.
-All 1,134 constructors of the game's globals run, in 83 ms, and `main` starts; it then waits for an event from SDL, which is not there yet.
+All 1,134 constructors of the game's globals run, in 83 ms, then `main`. On the headset it now plays its opening films, goes through its menu,
+loads the first level (`bsp_torrens`, about 5 s) and runs it, with keys pressed by themselves (`ISO_KEYS`). Nothing is drawn yet.
 
 - **The original's code addresses** (`runtime/quest.c`): the binary is mapped where it wants to be, for its data. Its x86 code is
   never run: an ARM jump is written over the start of each function, so a callback out of a library comes to the lifted function
@@ -143,11 +144,35 @@ All 1,134 constructors of the game's globals run, in 83 ms, and `main` starts; i
 - **Libraries**: the C++ library is GCC's 4.9 for ARM64, as the NDK had it until r17: the same names and layouts as the game was
   built with. The game's copies of its data are made the library's own. Core Foundation and ICU 51, which come with the game,
   are lifted like the game. What differs between glibc and Android's C library is in `runtime/quest_run.c`.
-- **Still missing**: 193 imports, nearly all of SDL 2, SDL_image, FreeType, Fontconfig, curl, libjpeg, PCRE and Vorbis. All have source.
+- **Open libraries**: Vorbis, FreeType, libjpeg (version 8's layout) and PCRE from their releases, checked by hash
+  (`libraries.sh`): 8 s to build. `runtime/quest_sdl.c` stands in for SDL 2, SDL_image, Fontconfig, curl and OpenGL: a window
+  in front, Android's font, no network, and a graphics card that takes every call and draws nothing.
+- **What had to be told apart** between x86-64 glibc and Android, beyond names: numbers of system calls, asynchronous reads
+  (Android has none), `regex_t`, the type of a mutex made by an initialiser, tags in the top byte of heap pointers (turned off).
+- **Accesses across 16 bytes** cost a signal each, 21 million in three minutes. The first one now turns its instruction into a
+  jump to the same access beside a barrier (`runtime/unaligned.h`): 1,900 signals. Tested with six threads on the same instructions
+  while they change: 0 wrong of 21.6 million. The film decoder is lifted without order (`lift.py`, `UNORDERED`).
+- **To follow a run**: `ISO_CALLS=1` (each call out of the game), `ISO_FILES=1`, `ISO_EXIT=1`, `ISO_FAULTS=1`, `ISO_GL=1`.
+
+### The first level's CPU time on the Quest 3
+
+From a shell, no limit on the frame rate, not in a headset session, so its clocks may differ from an app's. One run, 5 s at a time,
+after the opening film. No picture to say what is on the screen, so it may not be the same moment as the PC's table above.
+
+| ms a frame | before the change to accesses | after |
+|---|---|---|
+| Main thread | 18 to 23 | 15 to 19 |
+| OpenGL's thread (goes with our renderer) | 14 to 18 | 12 to 14 |
+| Busiest worker | 4 to 8 | 2 |
+| Frames a second | 41 to 54 | 51 to 64 |
+
+A frame at 36 fps has 27.8 ms. The main thread is above the forecast's 9 to 17 at times. On the PC three workers share this load,
+here one takes a little; saying there are 12 processors changes nothing (`ISO_CPUS`). Why is not known yet.
 
 ## Next
 
-1. SDL and the other libraries for Android; then a window, or something that stands for one.
-2. C++ exceptions: throwing through lifted functions is not done yet.
-3. A frame of the game timed on the Quest.
-4. On the PC, the same jumps in place of faults at the way in.
+1. What the main thread does in its 15 to 19 ms on the Quest, and why the workers do so little.
+2. The game's scene to our renderer: what to draw, from where, with what.
+3. C++ exceptions: throwing through lifted functions is not done yet.
+4. An app in place of the shell; libvpx's own ARM code for the films.
+5. On the PC, the same jumps in place of faults at the way in.

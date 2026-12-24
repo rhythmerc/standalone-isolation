@@ -58,7 +58,12 @@ static __thread uint64_t last_calls[8];
 static __thread unsigned last_call;
 static pthread_key_t ends;
 
-static void thread_end(void* block) { munmap(block, STACK); }
+static void thread_end(void* block) { // The game's own ends of a thread may come after this one: its stack goes in the last round.
+    static __thread int rounds;
+    if (++rounds < PTHREAD_DESTRUCTOR_ITERATIONS && !pthread_setspecific(ends, block)) return;
+    munmap(block, STACK);
+    guest_thread = 0;
+}
 static void thread_start(void) {
     uint8_t* const block = mmap(NULL, STACK, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
     if (block == MAP_FAILED) abort();
@@ -95,7 +100,31 @@ __asm__(
 " ldp x0, x1, [sp, #16]\n ldp q0, q1, [sp, #96]\n ldp x29, x30, [sp], #240\n ret\n");
 void iso_enter(void);
 
+// ISO_CALLS=1: each call out, its thread, where it returns to, and its first two arguments, as text where they look like it.
+static int calls_named;
+static const char* text_at(uint64_t at, char* to, int room) {
+    unsigned char page;
+    if (at < 0x10000 || at >> 47 || mincore((void*)(uintptr_t)(at & ~4095ull), 4096, &page)) return "";
+    const char* const from = (const char*)(uintptr_t)at;
+    int n = 0;
+    while (n < room - 1 && ((at + (uint64_t)n) & 4095 || !n) && from[n] >= 32 && from[n] < 127) to[n] = from[n], n++;
+    to[n] = 0;
+    return n > 2 ? to : "";
+}
+static void name_call(const CPU* c, uint64_t to) {
+    static uint64_t dull[4]; // called too often to be worth a line
+    static const char* const names[] = {"pthread_mutex_lock", "pthread_mutex_unlock", "free", "malloc"};
+    Dl_info d = {0};
+    dladdr((void*)(uintptr_t)to, &d);
+    if (d.dli_sname) for (int i = 0; i < 4; i++) if (dull[i] == to || !strcmp(d.dli_sname, names[i])) { dull[i] = to; return; }
+    if (!d.dli_sname && d.dli_fname && strstr(d.dli_fname, "/libc.so")) return; // (copies and comparisons, by the kind of processor)
+    if (d.dli_sname && (!strncmp(d.dli_sname, "_Zn", 3) || !strncmp(d.dli_sname, "_Zd", 3) || !strncmp(d.dli_sname, "mem", 3) || !strncmp(d.dli_sname, "str", 3))) return;
+    char a[72], b[72];
+    dprintf(2, "%d %lx %s+%lx (%lx \"%s\", %lx \"%s\", %lx)\n", gettid(), (unsigned long)*(const uint64_t*)(uintptr_t)c->rsp, d.dli_sname ? d.dli_sname : d.dli_fname ? d.dli_fname : "?",
+            (unsigned long)(to - (uint64_t)(uintptr_t)(d.dli_sname ? d.dli_saddr : d.dli_fbase)), (unsigned long)c->rdi, text_at(c->rdi, a, sizeof a), (unsigned long)c->rsi, text_at(c->rsi, b, sizeof b), (unsigned long)c->rdx);
+}
 static void out(CPU* c, uint64_t to) {
+    if (__builtin_expect(calls_named, 0)) name_call(c, to);
     last_calls[last_call++ % 8] = to;
     const uint64_t was = stack_free;
     stack_free = c->rsp;
@@ -137,10 +166,24 @@ static _Unwind_Reason_Code each(struct _Unwind_Context* at, void* left) {
     return --*(int*)left ? _URC_NO_REASON : _URC_END_OF_STACK;
 }
 static void trail(void) {
+    static int telling;
+    if (__atomic_exchange_n(&telling, 1, __ATOMIC_SEQ_CST)) pause(); // (another thread is telling, and then ends it all)
+    char name[32] = "";
+    pthread_getname_np(pthread_self(), name, sizeof name);
+    dprintf(2, "thread %d, %s\n", gettid(), name);
     for (unsigned i = 0; i < 8 && i < last_call; i++) {
         Dl_info d = {0};
         dladdr((void*)(uintptr_t)last_calls[(last_call - 1 - i) % 8], &d);
         dprintf(2, "%s %s", i ? "," : "last calls out:", d.dli_sname ? d.dli_sname : "?");
+    }
+    // The game's own stack, from where it last called out: what looks like a place to return to (a call is before it).
+    dprintf(2, "\ngame's stack:");
+    const uint64_t* at = (const uint64_t*)(uintptr_t)(stack_free & ~7ull);
+    for (int i = 0, n = 0; at && i < 600 && n < 24 && ((uintptr_t)(at + i) & 0xfffff) ; i++) {
+        const Binary* const b = holding(at[i]);
+        if (!b || at[i] < b->text + 8) continue;
+        const uint8_t* const p = (const uint8_t*)(uintptr_t)at[i];
+        if (p[-5] == 0xe8 || p[-6] == 0xff || p[-3] == 0xff || p[-2] == 0xff) dprintf(2, " %lx", (unsigned long)at[i]), n++;
     }
     int left = 48;
     dprintf(2, "\ntrail:");
@@ -165,7 +208,7 @@ void dispatch(CPU* c, uint64_t to) {
     if (b) {
         const int k = find(b, to);
         if (__builtin_expect(k >= 0, 1)) b->lifted[k](c);
-        else if (to >= b->plt[0] && to < b->plt[1]) call_import(c, GUEST_SLOT(to));
+        else if (to >= b->plt[0] && to < b->plt[1]) dispatch(c, *(const uint64_t*)(uintptr_t)(to + 8)); // (as guest_link leaves a stub)
         else stop(c, "no function starts", to);
         return;
     }
@@ -231,8 +274,28 @@ void guest_longjmp(void* buffer, int value) {
 }
 
 // ---- the start ----
+// ISO_FAULTS=1: which instructions make an access across 16 bytes, each of which costs a signal (runtime/unaligned.h).
+enum { PLACES = 1 << 15 };
+static struct { uint64_t pc; uint32_t times; } places[PLACES];
+static int faults_counted, settles = 1; // (ISO_FAULTS=2: every one of them, none settled)
+static void count_fault(uint64_t pc) {
+    for (uint32_t i = (uint32_t)(pc >> 2) * 2654435761u >> 17, n = 0; n < 64; n++, i = (i + 1) % PLACES) {
+        uint64_t was = 0;
+        if (places[i].pc == pc || __atomic_compare_exchange_n(&places[i].pc, &was, pc, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED) || was == pc) { __atomic_fetch_add(&places[i].times, 1, __ATOMIC_RELAXED); return; }
+    }
+}
+static void name_faults(void) {
+    Dl_info d = {0};
+    dladdr((void*)(uintptr_t)name_faults, &d);
+    for (int i = 0; i < PLACES; i++) if (places[i].times) dprintf(2, "fault %u %#lx\n", places[i].times, (unsigned long)(places[i].pc - (uint64_t)(uintptr_t)d.dli_fbase));
+}
 static void on_fault(int s, siginfo_t* info, void* context) {
-    if (s == SIGBUS && finish_unaligned(info, context)) return;
+    const uint64_t was = ((ucontext_t*)context)->uc_mcontext.pc;
+    if (s == SIGBUS && finish_unaligned(info, context)) {
+        if (faults_counted) count_fault(was);
+        if (settles) settle_unaligned(was);
+        return;
+    }
     const mcontext_t* const m = &((ucontext_t*)context)->uc_mcontext;
     static __thread int again;
     if (again++) _exit(139);
@@ -242,6 +305,7 @@ static void on_fault(int s, siginfo_t* info, void* context) {
     Dl_info d = {0};
     dladdr((void*)(uintptr_t)m->pc, &d);
     SAY("signal %d at %#lx (%s+%#lx), address %p\n", s, (unsigned long)m->pc, d.dli_fname ? d.dli_fname : "?", (unsigned long)(m->pc - (uint64_t)(uintptr_t)d.dli_fbase), info->si_addr);
+    if (faults_counted) name_faults();
     trail();
     _exit(139);
 }
@@ -368,7 +432,15 @@ int guest_link(uint64_t (*resolve)(const char*, uint64_t, uint64_t), int keep_go
             at[0] = 0x10000010;
             at[1] = 0x14000000 | (uint32_t)(((b->high - (starts[i] + 4)) / 4) & 0x3FFFFFF);
         }
-        const uint64_t lo = b->text & ~4095ull, hi = (b->text + b->size + 4095) & ~4095ull;
+        // An import's stub may be what ARM code was given to call: it goes straight to what it stands for, which is kept after it.
+        for (uint64_t stub = b->plt[0]; stub && stub + 16 <= b->plt[1]; stub += 16) {
+            const uint64_t to = *(const uint64_t*)(uintptr_t)GUEST_SLOT(stub);
+            uint32_t* const at = (uint32_t*)(uintptr_t)stub;
+            at[0] = 0x58000050; // ldr x16, 8 on; then br x16, or for what is missing b there
+            at[1] = to - MISSING < MOST ? 0x14000000 | (uint32_t)(((b->high - (stub + 4)) / 4) & 0x3FFFFFF) : 0xd61f0200;
+            *(uint64_t*)(at + 2) = to;
+        }
+        const uint64_t lo = (b->plt[0] && b->plt[0] < b->text ? b->plt[0] : b->text) & ~4095ull, hi = (b->text + b->size + 4095) & ~4095ull;
         __builtin___clear_cache((char*)(uintptr_t)lo, (char*)(uintptr_t)hi);
         __builtin___clear_cache((char*)there, (char*)there + 16);
         if (mprotect(there, 4096, PROT_READ | PROT_EXEC) || mprotect((void*)(uintptr_t)lo, hi - lo, PROT_READ | PROT_EXEC)) return SAY("its code cannot be made to run\n"), 0;
@@ -378,6 +450,8 @@ int guest_link(uint64_t (*resolve)(const char*, uint64_t, uint64_t), int keep_go
     const stack_t other = {.ss_sp = alternate, .ss_size = sizeof alternate};
     sigaltstack(&other, NULL);
     struct sigaction a = {.sa_sigaction = on_fault, .sa_flags = SA_SIGINFO | SA_NODEFER | SA_ONSTACK};
+    calls_named = getenv("ISO_CALLS") != NULL, faults_counted = getenv("ISO_FAULTS") != NULL;
+    settles = !faults_counted || *getenv("ISO_FAULTS") != '2';
     const int caught[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGTRAP, SIGABRT};
     for (unsigned i = 0; i < sizeof caught / sizeof *caught; i++) sigaction(caught[i], &a, NULL);
     SAY("%u functions, %u without a jump; %d imports missing\n", all, plain, missing_count);

@@ -19,6 +19,10 @@ class Unsupported(Exception):
     pass
 
 
+# Code whose reads and writes need no order between threads: the game's film decoder (libvpx), which has one thread, given its
+# work through locks. It reads across 16 bytes all the time, and there an ordered read costs a signal on the headset (unaligned.h).
+UNORDERED = [(0x224CE90, 0x22C0000)]
+
 class GameLifter(Lifter):
     def __init__(self, image):
         super().__init__(image.high - image.low, image.read, image.low)
@@ -223,7 +227,8 @@ class GameLifter(Lifter):
         if any('mm64[' in line for line in out): out.insert(0, '    uint64_t mm64[8] = {0};')
         if any('x87' in line for line in out): out.insert(0, '    X87 x87 = {0};')
         never_written = max(va + size for va, size, _, _, flags in self.image.segments if not flags & 2)
-        text = re.sub(r'\b([rw])[dr](8|16|32|64)\((?=\(*c->rsp\b)', r'\1s\2(', '\n'.join(out))
+        everywhere = any(lo <= va < hi for lo, hi in UNORDERED) and not self.image.base
+        text = re.sub(r'\b([rw])[dr](8|16|32|64)\((?=\(*c->rsp\b)' if not everywhere else r'\b([rw])[dr](8|16|32|64)\(', r'\1s\2(', '\n'.join(out))
         return re.sub(r'\brd(8|16|32|64)\((?=\(*GVA\(0x([0-9A-F]+)\)\)*[,;)])', lambda m: m[0] if int(m[2], 16) >= never_written else 'rs%s(' % m[1], text)
 
     def plain(self, va, body):

@@ -3,6 +3,9 @@
 // Android's own. Here is only what differs between glibc on x86-64 and Android's C library on ARM: layouts, numbers, checked forms.
 //
 //   ISO_GO_ON=1    an import that is missing gives 0, and is named once
+//   ISO_EXIT=1     where it ends itself, says from where
+//   ISO_FILES=1    names each file it opens
+//   ISO_CPUS=8     says there are so many processors
 //   ISO_INIT=1     only the constructors of the game's globals
 #define _GNU_SOURCE
 #include "quest.h"
@@ -13,22 +16,27 @@
 #include <fcntl.h>
 #include <link.h>
 #include <locale.h>
+#include <malloc.h>
 #include <math.h>
+#include <pthread.h>
+#include <regex.h>
 #include <sched.h>
 #include <semaphore.h>
 #include <signal.h>
 #include <stdarg.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
 #include <wchar.h>
 #define SAY(...) dprintf(2, "lifted: " __VA_ARGS__)
 static __typeof__(guest_call)* call;
-static void* cxx;
+static void *cxx, *others[2];
 
 // ---- lists of arguments: x86-64's, as ARM's over the same memory ----
 typedef struct { uint32_t gp, fp; uint8_t *stacked, *saved; } GuestList;
@@ -81,11 +89,16 @@ static int flags(int v) { // these four have other numbers on ARM
     const int is = v & ~(0x4000 | 0x8000 | 0x10000 | 0x20000);
     return is | (v & 0x4000 ? O_DIRECT : 0) | (v & 0x10000 ? O_DIRECTORY : 0) | (v & 0x20000 ? O_NOFOLLOW : 0);
 }
-static int my_open(const char* path, int how, unsigned mode) { return open(path, flags(how), mode); }
+static int files_named;
+static void (*player_opened)(const char*);
+static void name_file(const char* path) { if (player_opened) player_opened(path); if (files_named) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); SAY("%ld.%ld opens %s\n", (long)t.tv_sec % 10000, t.tv_nsec / 100000000, path); } }
+static FILE* my_fopen(const char* path, const char* how) { name_file(path); return fopen(path, how); }
+static int my_open(const char* path, int how, unsigned mode) { name_file(path); return open(path, flags(how), mode); }
 static int my_open_2(const char* path, int how) { return open(path, flags(how), 0); }
 
 // ---- numbers that name something ----
 static long my_sysconf(int what) {
+    if ((what == 83 || what == 84) && getenv("ISO_CPUS")) return atoi(getenv("ISO_CPUS"));
     switch (what) {
     case 2: return sysconf(_SC_CLK_TCK);
     case 4: return sysconf(_SC_OPEN_MAX);
@@ -97,6 +110,17 @@ static long my_sysconf(int what) {
     }
     SAY("sysconf(%d) is not known here\n", what);
     errno = EINVAL;
+    return -1;
+}
+static long my_syscall(long which, long a, long b, long c, long d, long e, long f) { // x86-64's numbers
+    switch (which) {
+    case 39: return getpid();
+    case 186: return gettid();
+    case 202: return syscall(SYS_futex, a, b, c, d, e, f);
+    case 234: return syscall(SYS_tgkill, a, b, c);
+    }
+    SAY("system call %ld is not known here\n", which);
+    errno = ENOSYS;
     return -1;
 }
 static size_t my_confstr(int what, char* to, size_t room) { (void)what; if (room) *to = 0; return 0; }
@@ -127,6 +151,93 @@ SHARED int pthread_create(pthread_t* to, const pthread_attr_t* how, void* (*func
     pthread_attr_destroy(&a);
     return r;
 }
+// One made by glibc's initialiser has its type at 16, where Android's keeps nothing; Android's has it in its first two bytes.
+static inline pthread_mutex_t* typed(pthread_mutex_t* m) {
+    const int type = ((const int*)m)[4];
+    uint16_t was = 0;
+    if (__builtin_expect(type == 1 || type == 2, 0)) __atomic_compare_exchange_n((uint16_t*)m, &was, (uint16_t)(type << 14), 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED);
+    return m;
+}
+static int my_mutex_lock(pthread_mutex_t* m) { return pthread_mutex_lock(typed(m)); }
+static int my_mutex_trylock(pthread_mutex_t* m) { return pthread_mutex_trylock(typed(m)); }
+
+// ---- reads and writes in the background: Android has none; one thread does them in order ----
+typedef struct Aio { int fd, op, priority, pad; void* at; size_t size; uint64_t value; int signal, notify; uint64_t function, attributes, unused[4]; struct Aio* next; int absolute, policy, error, pad2; ssize_t result; int64_t offset; } Aio;
+_Static_assert(offsetof(Aio, error) == 112 && offsetof(Aio, result) == 120 && offsetof(Aio, offset) == 128, "glibc's struct aiocb");
+static Aio *aio_first, **aio_last = &aio_first;
+static pthread_mutex_t aio_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t aio_some = PTHREAD_COND_INITIALIZER, aio_done = PTHREAD_COND_INITIALIZER;
+static void* aio_worker(void* none) {
+    pthread_mutex_lock(&aio_lock);
+    for (;;) {
+        while (!aio_first) pthread_cond_wait(&aio_some, &aio_lock);
+        Aio* const a = aio_first;
+        if (!(aio_first = a->next)) aio_last = &aio_first;
+        pthread_mutex_unlock(&aio_lock);
+        const ssize_t n = a->op ? pwrite(a->fd, a->at, a->size, a->offset) : pread(a->fd, a->at, a->size, a->offset);
+        const int error = n < 0 ? errno : 0, notify = a->notify; // (once it is told, the game may free it)
+        const uint64_t function = a->function, value = a->value;
+        pthread_mutex_lock(&aio_lock);
+        a->result = n;
+        __atomic_store_n(&a->error, error, __ATOMIC_RELEASE);
+        pthread_cond_broadcast(&aio_done);
+        if (notify == SIGEV_THREAD) { pthread_mutex_unlock(&aio_lock); call(function, value, 0, 0); pthread_mutex_lock(&aio_lock); }
+        else if (notify == SIGEV_SIGNAL) SAY("a signal for a finished read is not given\n");
+    }
+    return none;
+}
+static int aio_give(Aio* a, int op) {
+    static int started;
+    pthread_t t;
+    a->op = op, a->next = NULL, a->error = EINPROGRESS;
+    pthread_mutex_lock(&aio_lock);
+    *aio_last = a, aio_last = &a->next;
+    if (!started) started = !pthread_create(&t, NULL, aio_worker, NULL);
+    pthread_cond_signal(&aio_some);
+    pthread_mutex_unlock(&aio_lock);
+    return 0;
+}
+static int my_aio_read(Aio* a) { return aio_give(a, 0); }
+static int my_aio_write(Aio* a) { return aio_give(a, 1); }
+static int my_aio_error(const Aio* a) { return __atomic_load_n(&a->error, __ATOMIC_ACQUIRE); }
+static ssize_t my_aio_return(Aio* a) { return a->result; }
+static int my_aio_suspend(const Aio* const* all, int count, const struct timespec* most) {
+    struct timespec until;
+    clock_gettime(CLOCK_REALTIME, &until);
+    if (most) until.tv_sec += most->tv_sec, until.tv_nsec += most->tv_nsec;
+    if (until.tv_nsec >= 1000000000) until.tv_nsec -= 1000000000, until.tv_sec++;
+    int r = 0;
+    pthread_mutex_lock(&aio_lock);
+    for (;;) {
+        int any = 0;
+        for (int i = 0; i < count; i++) any |= all[i] && all[i]->error != EINPROGRESS;
+        if (any) break;
+        if (most ? pthread_cond_timedwait(&aio_done, &aio_lock, &until) : pthread_cond_wait(&aio_done, &aio_lock)) { errno = EAGAIN, r = -1; break; }
+    }
+    pthread_mutex_unlock(&aio_lock);
+    return r;
+}
+
+// ---- patterns: glibc's regex_t is 64 bytes, its places 4 each; ours is kept where its buffer was ----
+typedef struct { regex_t* ours; uint64_t unused[5]; size_t groups; uint64_t more; } GuestRegex;
+_Static_assert(sizeof(GuestRegex) == 64 && offsetof(GuestRegex, groups) == 48, "glibc's regex_t");
+static int my_regcomp(GuestRegex* to, const char* pattern, int how) {
+    memset(to, 0, sizeof *to);
+    to->ours = malloc(sizeof *to->ours);
+    const int r = regcomp(to->ours, pattern, (how & 3) | (how & 4 ? REG_NEWLINE : 0) | (how & 8 ? REG_NOSUB : 0));
+    if (r) free(to->ours), to->ours = NULL;
+    else to->groups = to->ours->re_nsub;
+    return r;
+}
+static int my_regexec(const GuestRegex* in, const char* text, size_t n, int32_t (*to)[2], int how) {
+    regmatch_t found[32];
+    const size_t have = n < 32 ? n : 32;
+    const int r = regexec(in->ours, text, have, found, how & 3);
+    for (size_t i = 0; !r && to && i < n; i++) to[i][0] = i < have ? (int32_t)found[i].rm_so : -1, to[i][1] = i < have ? (int32_t)found[i].rm_eo : -1;
+    return r;
+}
+static void my_regfree(GuestRegex* r) { if (r->ours) regfree(r->ours), free(r->ours); r->ours = NULL; }
+static int my_getaddrinfo(void) { return -2; } // no such name: it is offline
 typedef struct { uint64_t to, with; } Start;
 static void* thread(void* given) { const Start s = *(Start*)given; free(given); return (void*)(uintptr_t)call(s.to, s.with, 0, 0); }
 static int my_thread(pthread_t* to, const pthread_attr_t* how, uint64_t function, uint64_t with) {
@@ -163,8 +274,29 @@ static void* my_rawmemchr(const void* from, int c) { return memchr(from, c, SIZE
 static int my_ftime(struct { time_t t; uint16_t ms; int16_t zone, dst; }* to) { struct timespec n; clock_gettime(CLOCK_REALTIME, &n); to->t = n.tv_sec, to->ms = (uint16_t)(n.tv_nsec / 1000000), to->zone = to->dst = 0; return 0; }
 static char* my_gcvt(double v, int digits, char* to) { sprintf(to, "%.*g", digits, v); return to; }
 static int my_popcount(uint64_t v) { return __builtin_popcountll(v); }
-static void* my_dlopen(const char* name, int how) { SAY("dlopen %s\n", name ? name : "itself"); (void)how; return NULL; }
-static void my_exit(int code) { SAY("exit(%d)\n", code); _exit(code); }
+static char folder[400], game[400];
+static void* my_dlopen(const char* name, int how) { // Steam's: the stand-in for it (tools/steam/standin.c)
+    char path[512];
+    snprintf(path, sizeof path, "%s/libsteam_api.so", folder);
+    void* const found = name && strstr(name, "libsteam_api.so") ? dlopen(path, how & 3 ? how & 3 : RTLD_NOW) : NULL;
+    SAY("dlopen %s: %s\n", name ? name : "itself", found ? "here" : "no");
+    return found;
+}
+// The program is the game's, whoever asks.
+static ssize_t my_readlink(const char* path, char* to, size_t room) {
+    if (strcmp(path, "/proc/self/exe")) return readlink(path, to, room);
+    char is[512];
+    const size_t n = (size_t)snprintf(is, sizeof is, "%s/bin/AlienIsolation", game);
+    memcpy(to, is, n < room ? n : room);
+    return (ssize_t)(n < room ? n : room);
+}
+static char* my_realpath(const char* path, char* to) {
+    if (strcmp(path, "/proc/self/exe")) return realpath(path, to);
+    if (!to) to = malloc(4096);
+    to[my_readlink(path, to, 4095)] = 0;
+    return to;
+}
+static void my_exit(int code) { SAY("exit(%d)\n", code); if (getenv("ISO_EXIT")) abort(); _exit(code); }
 
 static const struct { const char* name; void* here; } ours[] = {
 #define F(name, here) {name, (void*)(here)}
@@ -173,12 +305,15 @@ static const struct { const char* name; void* here; } ours[] = {
     F("__fprintf_chk", my_fprintf_chk), F("__printf_chk", my_printf_chk), F("__dprintf_chk", my_dprintf_chk), F("__memcpy_chk", my_memcpy_chk), F("__memset_chk", my_memset_chk),
     F("__strcpy_chk", my_strcpy_chk), F("__stpcpy_chk", my_stpcpy_chk), F("__strcat_chk", my_strcat_chk), F("__strncpy_chk", my_strncpy_chk), F("__strncat_chk", my_strncat_chk),
     F("__fdelt_chk", my_fdelt_chk), F("__assert_fail", my_assert_fail), F("__atan2f_finite", atan2f), F("__powf_finite", powf),
-    F("__xstat", my_xstat), F("__xstat64", my_xstat), F("__lxstat64", my_lxstat), F("__fxstat64", my_fxstat), F("open", my_open), F("open64", my_open), F("__open64_2", my_open_2),
-    F("sysconf", my_sysconf), F("confstr", my_confstr), F("__errno_location", __errno), F("ftime", my_ftime), F("gcvt", my_gcvt), F("__popcountdi2", my_popcount),
+    F("__xstat", my_xstat), F("__xstat64", my_xstat), F("__lxstat64", my_lxstat), F("__fxstat64", my_fxstat), F("fopen", my_fopen), F("fopen64", my_fopen), F("open", my_open), F("open64", my_open), F("__open64_2", my_open_2),
+    F("sysconf", my_sysconf), F("syscall", my_syscall), F("confstr", my_confstr), F("__errno_location", __errno), F("ftime", my_ftime), F("gcvt", my_gcvt), F("__popcountdi2", my_popcount),
     F("pthread_mutexattr_init", my_mutexattr_init), F("pthread_mutexattr_settype", my_mutexattr_settype), F("pthread_mutexattr_destroy", my_attr_none),
     F("pthread_condattr_init", my_condattr_init), F("pthread_condattr_destroy", my_attr_none), F("pthread_mutex_init", my_mutex_init), F("pthread_cond_init", my_cond_init),
+    F("pthread_mutex_lock", my_mutex_lock), F("pthread_mutex_trylock", my_mutex_trylock),
+    F("aio_read64", my_aio_read), F("aio_write64", my_aio_write), F("aio_error64", my_aio_error), F("aio_return64", my_aio_return), F("aio_suspend64", my_aio_suspend),
+    F("regcomp", my_regcomp), F("regexec", my_regexec), F("regfree", my_regfree), F("getaddrinfo", my_getaddrinfo),
     F("pthread_create", my_thread), F("__pthread_key_create", pthread_key_create), F("__tls_get_addr", my_tls), F("__once_proxy", my_once_proxy),
-    F("__ctype_b_loc", my_ctype_b), F("__ctype_tolower_loc", my_ctype_lower), F("__ctype_toupper_loc", my_ctype_upper), F("dlopen", my_dlopen), F("exit", my_exit),
+    F("__ctype_b_loc", my_ctype_b), F("__ctype_tolower_loc", my_ctype_lower), F("__ctype_toupper_loc", my_ctype_upper), F("dlopen", my_dlopen), F("readlink", my_readlink), F("realpath", my_realpath), F("exit", my_exit),
     F("uuid_generate_random", my_uuid), F("uuid_generate_time", my_uuid), F("__rawmemchr", my_rawmemchr), F("__fxstat", my_fxstat),
     F("__timezone", &timezone), F("__tzname", tzname), F("sigaction", nothing), F("signal", nothing), // (its handler for faults would take ours away)
 };
@@ -216,6 +351,7 @@ static uint64_t resolve(const char* name, uint64_t data, uint64_t bytes) {
     if (data && !strcmp(name, "stdout")) return (uint64_t)(uintptr_t)&standard[1];
     if (data && !strcmp(name, "stderr")) return (uint64_t)(uintptr_t)&standard[2];
     void* at = dlsym(cxx, name); // (its own and, after it, what it needs: Android's libc and libm)
+    for (int i = 0; i < 2 && !at; i++) if (others[i]) at = dlsym(others[i], name);
     if (!at) at = dlsym(RTLD_DEFAULT, name);
     const size_t n = strlen(name);
     if (!at && n > 2 && !strcmp(name + n - 2, "64")) { // off_t is 64 bits in both
@@ -230,15 +366,24 @@ static uint64_t resolve(const char* name, uint64_t data, uint64_t bytes) {
 int main(int count, char** given) {
     if (count < 3) return dprintf(2, "quest_run <folder> <binary> [arguments]\n"), 2;
     setvbuf(stdout, NULL, _IOLBF, 0);
+    mallopt(M_BIONIC_SET_HEAP_TAGGING_LEVEL, M_HEAP_TAGGING_LEVEL_NONE); // x86-64 code may use the top byte itself
     char path[512];
     snprintf(path, sizeof path, "%s/libgnustl_shared.so", given[1]);
     if (!(cxx = dlopen(path, RTLD_NOW | RTLD_GLOBAL))) return SAY("%s\n", dlerror()), 1;
+    if (!realpath(given[1], folder) || !realpath(given[2], game)) return SAY("no such folder\n"), 1;
     dlopen("libz.so", RTLD_NOW | RTLD_GLOBAL);
+    static const char* const more[] = {"libopen.so", "libplayer.so"}; // tools/recomp/libraries.sh; runtime/quest_sdl.c
+    for (int i = 0; i < 2; i++) {
+        snprintf(path, sizeof path, "%s/%s", given[1], more[i]);
+        if (!(others[i] = dlopen(path, RTLD_NOW | RTLD_GLOBAL))) SAY("%s\n", dlerror());
+    }
     snprintf(path, sizeof path, "%s/lifted.so", given[1]);
     void* const lifted = dlopen(path, RTLD_NOW | RTLD_GLOBAL);
     if (!lifted) return SAY("%s\n", dlerror()), 1;
     call = (__typeof__(call))dlsym(lifted, "guest_call"), thread_at = (uint64_t (*)(void))dlsym(lifted, "guest_thread_at");
     letters();
+    if (others[1]) player_opened = (void (*)(const char*))dlsym(others[1], "player_opened");
+    files_named = getenv("ISO_FILES") != NULL;
     #define IN_LIFTED(name) ((__typeof__(name)*)dlsym(lifted, #name))
     // The game, and the libraries it comes with: at the addresses tools/recomp/image.py gives them. The one with a "-" is only data.
     static const struct { const char *code, *file; uint64_t base; } all[] = {
@@ -264,6 +409,12 @@ int main(int count, char** given) {
     clock_gettime(CLOCK_MONOTONIC, &b);
     SAY("constructed, %.1f ms\n", (double)(b.tv_sec - a.tv_sec) * 1e3 + (double)(b.tv_nsec - a.tv_nsec) / 1e6);
     if (getenv("ISO_INIT")) _exit(0);
+    // (it starts in its own folder, by its own name, as from its launcher)
+    snprintf(path, sizeof path, "%s/bin", game);
+    if (chdir(path)) return SAY("no %s\n", path), 1;
+    setenv("SteamAppId", "214490", 1); // (as Steam's launcher does; whether it is owned is for tools/steam/standin.c to say)
+    static char name[] = "./AlienIsolation";
+    given[2] = name;
     const int code = (int)call(0x4eb810, (uint64_t)count - 2, (uint64_t)(uintptr_t)(given + 2), (uint64_t)(uintptr_t)environ);
     SAY("main ended: %d\n", code);
     _exit(code);

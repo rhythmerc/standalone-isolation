@@ -17,3 +17,8 @@ for one in cf:libCoreFoundation.so.476 uc:libicuuc.so.51 i18n:libicui18n.so.51; 
     "$cc" -shared -Wl,-soname,"lib$name.so" "$out/$name/table.o" @"$out/$name/objects" "$out/lifted.so" -lm -o "$out/lib$name.so"
 done
 "$cc" -march=armv8.4-a -O2 -fPIE -pie -rdynamic -fvisibility=hidden "$here/runtime/quest_run.c" -ldl -lm -o "$out/quest_run"
+# What stands in for SDL, curl, Fontconfig and OpenGL, for Steam's library, and the open libraries the game was linked with.
+"$cc" -march=armv8.4-a -O2 -fPIC -shared -Wl,-soname,libplayer.so "$here/runtime/quest_sdl.c" -lm -o "$out/libplayer.so"
+"$cc" -O2 -fPIC -shared -Wl,-soname,libsteam_api.so "$here/../steam/standin.c" -lm -o "$out/libsteam_api.so"
+JOBS=$jobs "$here/libraries.sh" "$(cd "$(dirname "$cc")/../../../../.." && pwd)" "$out/open"
+cp "$out/open/libopen.so" "$out/"

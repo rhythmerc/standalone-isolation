@@ -1,0 +1,515 @@
+// libplayer.so: what the game finds in place of SDL 2, SDL_image, Fontconfig, curl and OpenGL on the headset. One window that is
+// always there and in front, no network, and a graphics card that takes every call and draws nothing: for running and timing
+// the game's own code before the renderer is joined to it. Callbacks are the game's addresses, called as they are (runtime/quest.c).
+//
+//   ISO_KEYS="<second>:<key>[*<seconds held>] ..."   keys pressed by themselves (Return, Escape, Up, Down, Left, Right, Space, letters);
+//                 "@<part of a path>" in it waits until the game has opened such a file, and the seconds count from then
+//   ISO_FPS=36                                       frames no closer together than that
+//   ISO_GL=1                                         names each GL question that has no answer here
+#define _GNU_SOURCE
+#include <errno.h>
+#include <math.h>
+#include <pthread.h>
+#include <stdarg.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <dirent.h>
+#include <time.h>
+#include <unistd.h>
+#define SAY(...) dprintf(2, "player: " __VA_ARGS__)
+enum { WIDTH = 1280, HEIGHT = 720 };
+
+static double now(void) {
+    static double from;
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    const double s = (double)t.tv_sec + (double)t.tv_nsec * 1e-9;
+    if (from == 0) from = s;
+    return s - from;
+}
+static uint32_t ticks(void) { return (uint32_t)(now() * 1e3) + 1; }
+static void wait_for(double s) { if (s > 0) { const struct timespec t = {(time_t)s, (long)((s - (double)(time_t)s) * 1e9)}; nanosleep(&t, NULL); } }
+
+// ---- events ----
+typedef union { uint32_t type; struct { uint32_t type, time, window; uint8_t event, pad[3]; int32_t a, b; } window; struct { uint32_t type, time, window; uint8_t down, again, pad[2]; int32_t code, key; uint16_t with; uint32_t unused; } key; uint8_t all[56]; } Event;
+_Static_assert(sizeof(Event) == 56, "SDL_Event");
+enum { QUEUE = 4096 };
+static Event queue[QUEUE];
+static unsigned put, got;
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t some = PTHREAD_COND_INITIALIZER;
+int SDL_PushEvent(const Event* e) {
+    pthread_mutex_lock(&lock);
+    const int room = put - got < QUEUE;
+    if (room) { queue[put % QUEUE] = *e; if (!queue[put % QUEUE].window.time) queue[put % QUEUE].window.time = ticks(); put++; }
+    pthread_cond_signal(&some);
+    pthread_mutex_unlock(&lock);
+    return room ? 1 : -1;
+}
+int SDL_WaitEventTimeout(Event* to, int ms) {
+    struct timespec until;
+    clock_gettime(CLOCK_REALTIME, &until);
+    until.tv_sec += ms / 1000, until.tv_nsec += (long)(ms % 1000) * 1000000;
+    if (until.tv_nsec >= 1000000000) until.tv_nsec -= 1000000000, until.tv_sec++;
+    pthread_mutex_lock(&lock);
+    while (put == got) if (ms < 0 ? pthread_cond_wait(&some, &lock) : pthread_cond_timedwait(&some, &lock, &until)) break;
+    const int is = put != got;
+    if (is) { if (to) *to = queue[got % QUEUE]; got++; }
+    pthread_mutex_unlock(&lock);
+    return is;
+}
+int SDL_WaitEvent(Event* to) { return SDL_WaitEventTimeout(to, -1); }
+uint32_t SDL_RegisterEvents(int count) { static uint32_t next = 0x8000; return __atomic_fetch_add(&next, (uint32_t)count, __ATOMIC_SEQ_CST); }
+
+// ---- keys ----
+static uint32_t front;
+static uint8_t keys[512];
+static const struct { const char* name; int code, key; } named[] = {{"Return", 40, 13}, {"Escape", 41, 27}, {"Space", 44, ' '}, {"Right", 79, 79 | 1 << 30}, {"Left", 80, 80 | 1 << 30}, {"Down", 81, 81 | 1 << 30}, {"Up", 82, 82 | 1 << 30}};
+const uint8_t* SDL_GetKeyboardState(int* count) { if (count) *count = 512; return keys; }
+int SDL_GetKeyFromScancode(int code) {
+    if (code >= 4 && code < 30) return 'a' + code - 4;
+    if (code >= 30 && code < 39) return '1' + code - 30;
+    static const struct { int code, key; } others[] = {{39, '0'}, {40, 13}, {41, 27}, {42, 8}, {43, 9}, {44, ' '}, {45, '-'}, {46, '='}, {47, '['}, {48, ']'}, {49, '\\'}, {51, ';'}, {52, '\''}, {53, '`'}, {54, ','}, {55, '.'}, {56, '/'}, {76, 127}};
+    for (unsigned i = 0; i < sizeof others / sizeof *others; i++) if (others[i].code == code) return others[i].key;
+    return code | 1 << 30;
+}
+const char* SDL_GetKeyName(int key) {
+    static __thread char one[2];
+    for (unsigned i = 0; i < sizeof named / sizeof *named; i++) if (named[i].key == key) return named[i].name;
+    one[0] = key > 32 && key < 127 ? (char)(key >= 'a' && key <= 'z' ? key - 32 : key) : 0;
+    return one;
+}
+static void press(int code, int key, int down) {
+    keys[code] = (uint8_t)down;
+    Event e = {.key = {.type = down ? 0x300 : 0x301, .window = front, .down = (uint8_t)down, .code = code, .key = key}};
+    SDL_PushEvent(&e);
+}
+static char opened[64][160];
+static unsigned opened_count;
+__attribute__((visibility("default"))) void player_opened(const char* path) { snprintf(opened[__atomic_fetch_add(&opened_count, 1, __ATOMIC_SEQ_CST) % 64], sizeof *opened, "%s", path); }
+static double typing_from;
+static void wait_opened(const char* part) {
+    for (unsigned next = 0;; wait_for(.02))
+        for (; next < __atomic_load_n(&opened_count, __ATOMIC_SEQ_CST); next++) if (strstr(opened[next % 64], part)) { typing_from = now(); SAY("%.1f s: it opened %s\n", now(), part); return; }
+}
+static void* typist(void* list) {
+    char* rest = strdup(list);
+    for (char* one; (one = strsep(&rest, " "));) {
+        double at = 0, held = .12;
+        char name[32];
+        if (*one == '@') { wait_opened(one + 1); continue; }
+        if (sscanf(one, "%lf:%31[^*]*%lf", &at, name, &held) < 2) continue;
+        int code = 0, key = 0;
+        if (!name[1]) code = name[0] - 'a' + 4, key = name[0];
+        for (unsigned i = 0; i < sizeof named / sizeof *named; i++) if (!strcmp(named[i].name, name)) code = named[i].code, key = named[i].key;
+        if (code <= 0 || code > 255) continue;
+        wait_for(typing_from + at - now());
+        SAY("%.1f s: %s\n", now(), name);
+        press(code, key, 1), wait_for(held), press(code, key, 0);
+    }
+    return NULL;
+}
+uint32_t SDL_GetMouseState(int* x, int* y) { if (x) *x = WIDTH / 2; if (y) *y = HEIGHT / 2; return 0; }
+
+// ---- the window ----
+typedef struct { uint32_t format; int w, h, rate; void* own; } Mode;
+typedef struct { uint32_t id; int w, h, least_w, least_h, most_w, most_h; char title[128]; uint32_t flags; } Window;
+enum { WINDOWS = 64, SHOWN = 4, IN_FRONT = 0x200 | 0x400 };
+static Window windows[WINDOWS];
+static uint32_t window_count; // (`front`: the one with the keys, the first of more than a few pixels)
+static const Mode the_mode = {0x16161804, WIDTH, HEIGHT, 60, NULL}; // RGB888
+static void tell(const Window* w, int event, int a, int b) { Event e = {.window = {.type = 0x200, .window = w->id, .event = (uint8_t)event, .a = a, .b = b}}; SDL_PushEvent(&e); }
+static void to_front(Window* w) {
+    if (front || w->w < 64 || !(w->flags & SHOWN)) return;
+    front = w->id, w->flags |= IN_FRONT;
+    tell(w, 12, 0, 0), tell(w, 10, 0, 0); // in front, the mouse in it
+    pthread_t t;
+    if (getenv("ISO_KEYS")) pthread_create(&t, NULL, typist, getenv("ISO_KEYS"));
+}
+void* SDL_CreateWindow(const char* title, int x, int y, int w, int h, uint32_t flags) {
+    (void)x, (void)y;
+    if (window_count == WINDOWS) return NULL;
+    Window* const v = &windows[window_count++];
+    *v = (Window){.id = window_count, .w = w, .h = h, .flags = flags & ~(8u | IN_FRONT)};
+    if (!(flags & 8)) v->flags |= SHOWN;
+    snprintf(v->title, sizeof v->title, "%s", title ? title : "");
+    SAY("%.1f s: window %u, %d x %d%s\n", now(), v->id, w, h, flags & 8 ? ", hidden" : "");
+    if (v->flags & SHOWN) tell(v, 1, 0, 0), tell(v, 3, 0, 0); // shown, to be drawn
+    to_front(v);
+    return v;
+}
+void SDL_DestroyWindow(Window* v) { if (front == v->id) front = 0; v->flags = 0; }
+void SDL_ShowWindow(Window* v) { if (v->flags & SHOWN) return; v->flags |= SHOWN; tell(v, 1, 0, 0), tell(v, 3, 0, 0), to_front(v); }
+void SDL_HideWindow(Window* v) { if (!(v->flags & SHOWN)) return; v->flags &= ~(uint32_t)(SHOWN | IN_FRONT); if (front == v->id) front = 0; tell(v, 2, 0, 0); }
+void SDL_RaiseWindow(Window* v) { to_front(v); }
+uint32_t SDL_GetWindowFlags(Window* v) { return v->flags; }
+void* SDL_GetWindowFromID(uint32_t id) { return id && id <= window_count ? &windows[id - 1] : NULL; }
+void SDL_GetWindowSize(Window* v, int* w, int* h) { if (w) *w = v->w; if (h) *h = v->h; }
+void SDL_SetWindowSize(Window* v, int w, int h) { if (w == v->w && h == v->h) return; v->w = w, v->h = h; tell(v, 5, w, h), tell(v, 6, w, h), to_front(v); }
+void SDL_GetWindowPosition(Window* v, int* x, int* y) { (void)v; if (x) *x = 0; if (y) *y = 0; }
+void SDL_GetWindowMinimumSize(Window* v, int* w, int* h) { if (w) *w = v->least_w; if (h) *h = v->least_h; }
+void SDL_GetWindowMaximumSize(Window* v, int* w, int* h) { if (w) *w = v->most_w; if (h) *h = v->most_h; }
+void SDL_SetWindowMinimumSize(Window* v, int w, int h) { v->least_w = w, v->least_h = h; }
+void SDL_SetWindowMaximumSize(Window* v, int w, int h) { v->most_w = w, v->most_h = h; }
+const char* SDL_GetWindowTitle(Window* v) { return v->title; }
+void SDL_SetWindowTitle(Window* v, const char* title) { snprintf(v->title, sizeof v->title, "%s", title); }
+int SDL_SetWindowFullscreen(Window* v, uint32_t how) { v->flags = (v->flags & ~0x1001u) | (how & 0x1001); return 0; }
+int SDL_GetWindowDisplayIndex(void* v) { (void)v; return 0; }
+int SDL_GetWindowWMInfo(void* v, void* to) { (void)v, (void)to; return 0; }
+int SDL_GetNumVideoDisplays(void) { return 1; }
+int SDL_GetNumDisplayModes(int d) { (void)d; return 1; }
+int SDL_GetDisplayMode(int d, int n, Mode* to) { (void)d, (void)n; *to = the_mode; return 0; }
+int SDL_GetCurrentDisplayMode(int d, Mode* to) { (void)d; *to = the_mode; return 0; }
+int SDL_GetDesktopDisplayMode(int d, Mode* to) { (void)d; *to = the_mode; return 0; }
+int SDL_GetDisplayBounds(int d, int* to) { (void)d; to[0] = to[1] = 0, to[2] = WIDTH, to[3] = HEIGHT; return 0; }
+const char* SDL_GetDisplayName(int d) { (void)d; return "Headset"; }
+int SDL_ShowMessageBox(const struct { uint32_t flags; void* window; const char *title, *text; }* box, int* button) { SAY("message: %s: %s\n", box->title, box->text); if (button) *button = 0; return 0; }
+
+// ---- pictures: the pointer's and the window's, which nobody sees ----
+typedef struct { void* palette; uint32_t format; uint8_t bits, bytes, pad[2]; uint32_t r, g, b, a; } Format;
+typedef struct { uint32_t flags; Format* format; int w, h, pitch; void *pixels, *user; int locked; void* lock; int clip[4]; void* map; int uses; } Surface;
+Surface* SDL_CreateRGBSurface(uint32_t flags, int w, int h, int depth, uint32_t r, uint32_t g, uint32_t b, uint32_t a) {
+    (void)flags;
+    static Format formats[64]; static unsigned next;
+    Format* const f = &formats[next++ % 64];
+    *f = (Format){NULL, 0x16362004, (uint8_t)depth, (uint8_t)(depth / 8), {0}, r, g, b, a};
+    Surface* const s = calloc(1, sizeof *s);
+    *s = (Surface){.format = f, .w = w, .h = h, .pitch = (w * depth / 8 + 3) & ~3, .clip = {0, 0, w, h}, .uses = 1};
+    s->pixels = calloc((size_t)h + 1, (size_t)s->pitch);
+    return s;
+}
+Surface* SDL_CreateRGBSurfaceFrom(void* pixels, int w, int h, int depth, int pitch, uint32_t r, uint32_t g, uint32_t b, uint32_t a) {
+    Surface* const s = SDL_CreateRGBSurface(0, w, h, depth, r, g, b, a);
+    if (pixels && pitch == s->pitch) memcpy(s->pixels, pixels, (size_t)h * (size_t)pitch);
+    return s;
+}
+Surface* SDL_ConvertSurface(Surface* s, const Format* f, uint32_t flags) { return SDL_CreateRGBSurface(flags, s->w, s->h, f->bits, f->r, f->g, f->b, f->a); }
+void SDL_FreeSurface(Surface* s) { if (s) free(s->pixels), free(s); }
+int SDL_LockSurface(Surface* s) { (void)s; return 0; }
+void SDL_UnlockSurface(Surface* s) { (void)s; }
+int SDL_PixelFormatEnumToMasks(uint32_t format, int* bits, uint32_t* r, uint32_t* g, uint32_t* b, uint32_t* a) { (void)format; *bits = 32, *r = 0xff0000, *g = 0xff00, *b = 0xff, *a = 0xff000000; return 1; }
+Surface* IMG_Load_RW(void* from, int close) { (void)from, (void)close; return SDL_CreateRGBSurface(0, 32, 32, 32, 0xff0000, 0xff00, 0xff, 0xff000000); }
+Surface* IMG_LoadTGA_RW(void* from) { return IMG_Load_RW(from, 0); }
+static char a_cursor;
+void* SDL_CreateSystemCursor(int which) { (void)which; return &a_cursor; }
+void* SDL_CreateColorCursor(Surface* s, int x, int y) { (void)s, (void)x, (void)y; return &a_cursor; }
+// Files, as SDL's: a table of functions the game may call itself.
+typedef struct Rw { int64_t (*size)(struct Rw*); int64_t (*seek)(struct Rw*, int64_t, int); size_t (*read)(struct Rw*, void*, size_t, size_t); size_t (*write)(struct Rw*, const void*, size_t, size_t); int (*close)(struct Rw*); uint32_t type; FILE* f; } Rw;
+static int64_t rw_seek(Rw* r, int64_t to, int how) { fseeko(r->f, to, how); return ftello(r->f); }
+static int64_t rw_size(Rw* r) { const int64_t at = ftello(r->f); fseeko(r->f, 0, SEEK_END); const int64_t n = ftello(r->f); fseeko(r->f, at, SEEK_SET); return n; }
+static size_t rw_read(Rw* r, void* to, size_t size, size_t n) { return fread(to, size, n, r->f); }
+static size_t rw_write(Rw* r, const void* from, size_t size, size_t n) { return fwrite(from, size, n, r->f); }
+static int rw_close(Rw* r) { fclose(r->f); free(r); return 0; }
+static Rw* rw(FILE* f) { if (!f) return NULL; Rw* const r = malloc(sizeof *r); *r = (Rw){rw_size, rw_seek, rw_read, rw_write, rw_close, 0, f}; return r; }
+Rw* SDL_RWFromFile(const char* path, const char* how) { return rw(fopen(path, how)); }
+Rw* SDL_RWFromMem(void* at, int size) { return rw(fmemopen(at, (size_t)size, "r+")); }
+
+// ---- time ----
+typedef struct { uint32_t every, (*to)(uint32_t, void*); void* with; int id; } Timer;
+static int timers_gone[1024];
+static void* timer(void* given) {
+    Timer t = *(Timer*)given;
+    free(given);
+    for (double at = now() + t.every * 1e-3;; at += t.every * 1e-3) {
+        wait_for(at - now());
+        if (__atomic_load_n(&timers_gone[t.id % 1024], __ATOMIC_ACQUIRE) == t.id || !(t.every = t.to(t.every, t.with))) return NULL;
+    }
+}
+int SDL_AddTimer(uint32_t every, uint32_t (*to)(uint32_t, void*), void* with) {
+    static int next;
+    Timer* const t = malloc(sizeof *t);
+    *t = (Timer){every ? every : 1, to, with, __atomic_add_fetch(&next, 1, __ATOMIC_SEQ_CST)};
+    const int id = t->id;
+    pthread_t thread;
+    pthread_attr_t a;
+    pthread_attr_init(&a), pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
+    pthread_create(&thread, &a, timer, t);
+    return id;
+}
+int SDL_RemoveTimer(int id) { __atomic_store_n(&timers_gone[id % 1024], id, __ATOMIC_RELEASE); return 1; }
+void SDL_Delay(uint32_t ms) { wait_for(ms * 1e-3); }
+
+// ---- sound: asked for at its rate, and thrown away ----
+typedef struct { int rate; uint16_t format; uint8_t channels, silence; uint16_t samples, pad; uint32_t size; void (*fill)(void*, uint8_t*, int); void* with; } Audio;
+static Audio audio;
+static int audio_quiet = 1;
+static pthread_mutex_t audio_lock;
+static void* player(void* none) {
+    uint8_t* const to = malloc(audio.size);
+    for (double at = now();; at += (double)audio.samples / audio.rate) {
+        wait_for(at - now());
+        if (now() - at > 1) at = now();
+        pthread_mutex_lock(&audio_lock);
+        if (!audio_quiet) audio.fill(audio.with, to, (int)audio.size);
+        pthread_mutex_unlock(&audio_lock);
+    }
+    return none;
+}
+int SDL_OpenAudioDevice(const char* name, int in, const Audio* wanted, Audio* given, int may) {
+    (void)name, (void)may;
+    if (in) return 0;
+    audio = *wanted;
+    audio.size = (uint32_t)audio.samples * audio.channels * (audio.format & 0xff) / 8;
+    if (given) *given = audio;
+    pthread_mutexattr_t a;
+    pthread_mutexattr_init(&a), pthread_mutexattr_settype(&a, PTHREAD_MUTEX_RECURSIVE);
+    pthread_mutex_init(&audio_lock, &a);
+    SAY("sound: %d Hz, %d channels, format %#x, %d samples\n", audio.rate, audio.channels, audio.format, audio.samples);
+    pthread_t t;
+    if (audio.fill) pthread_create(&t, NULL, player, NULL);
+    return 2;
+}
+void SDL_PauseAudioDevice(int d, int quiet) { (void)d; audio_quiet = quiet; }
+void SDL_LockAudioDevice(int d) { (void)d; pthread_mutex_lock(&audio_lock); }
+void SDL_UnlockAudioDevice(int d) { (void)d; pthread_mutex_unlock(&audio_lock); }
+
+// From one number of channels and one rate to another, floats both; the buffer has room for `grows` times what is given.
+typedef struct { int needed; uint16_t from, to; double step; float* at; int size, made, grows, pad; double ratio; int channels_in, channels_out, rate_in, rate_out; uint64_t unused[8]; int next; } Convert;
+_Static_assert(offsetof(Convert, grows) == 32 && offsetof(Convert, channels_in) == 48, "SDL_AudioCVT");
+int SDL_BuildAudioCVT(Convert* c, uint16_t from, uint8_t channels_in, int rate_in, uint16_t to, uint8_t channels_out, int rate_out) {
+    if (from != 0x8120 || to != 0x8120) SAY("sound: from format %#x to %#x is not made here\n", from, to);
+    c->needed = channels_in != channels_out || rate_in != rate_out;
+    c->from = from, c->to = to, c->at = NULL, c->size = c->made = 0;
+    c->channels_in = channels_in, c->channels_out = channels_out, c->rate_in = rate_in, c->rate_out = rate_out;
+    c->ratio = (double)channels_out * rate_out / ((double)channels_in * rate_in);
+    c->grows = c->ratio > 1 ? (int)ceil(c->ratio) : 1;
+    return c->needed;
+}
+int SDL_ConvertAudio(Convert* c) {
+    c->made = c->size;
+    if (!c->needed) return 0;
+    const int in = c->size / 4 / c->channels_in, out = (int)((int64_t)in * c->rate_out / c->rate_in);
+    float* const was = malloc((size_t)c->size + 4);
+    memcpy(was, c->at, (size_t)c->size);
+    for (int i = 0; i < out; i++) {
+        const int k = (int)((int64_t)i * c->rate_in / c->rate_out);
+        for (int to = 0; to < c->channels_out; to++) c->at[i * c->channels_out + to] = was[k * c->channels_in + (to < c->channels_in ? to : c->channels_in == 1 ? 0 : to % c->channels_in)];
+    }
+    free(was);
+    c->made = out * c->channels_out * 4;
+    return 0;
+}
+
+// ---- the rest of SDL: yes, no or none ----
+#define ONE(name) int name(void) { return 1; }
+#define ZERO(name) int name(void) { return 0; }
+ZERO(SDL_Init) ZERO(SDL_InitSubSystem) ZERO(SDL_Quit) ZERO(SDL_QuitSubSystem) ZERO(SDL_DisableScreenSaver) ZERO(SDL_CloseAudioDevice)
+ZERO(SDL_FreeCursor) ZERO(SDL_SetCursor) ZERO(SDL_ShowCursor) ZERO(SDL_SetRelativeMouseMode) ZERO(SDL_WarpMouseInWindow) ZERO(SDL_SetWindowIcon) ZERO(SDL_SetWindowGrab) ZERO(SDL_SetWindowPosition)
+ZERO(SDL_RestoreWindow) ZERO(SDL_MinimizeWindow) ZERO(SDL_MaximizeWindow) ZERO(SDL_StartTextInput) ZERO(SDL_StopTextInput)
+ZERO(SDL_NumJoysticks) ZERO(SDL_IsGameController) ZERO(SDL_JoystickOpen) ZERO(SDL_JoystickClose) ZERO(SDL_GameControllerOpen) ZERO(SDL_GameControllerClose) ZERO(SDL_GameControllerGetAttached)
+ZERO(SDL_GameControllerGetAxis) ZERO(SDL_GameControllerGetButton) ZERO(SDL_GameControllerGetJoystick) ZERO(SDL_GameControllerName) ZERO(SDL_JoystickGetGUIDString)
+ZERO(SDL_HapticOpenFromJoystick) ZERO(SDL_HapticClose) ZERO(SDL_HapticDestroyEffect) ZERO(SDL_HapticNewEffect) ZERO(SDL_HapticQuery) ZERO(SDL_HapticRunEffect) ZERO(SDL_HapticUpdateEffect)
+ONE(SDL_HasMMX) ONE(SDL_HasSSE) ONE(SDL_HasSSE2) ONE(SDL_HasSSE3) ONE(SDL_HasRDTSC) ZERO(SDL_Has3DNow)
+uint32_t SDL_WasInit(uint32_t what) { return what ? what : 0x7231; }
+int SDL_JoystickInstanceID(void* j) { (void)j; return -1; }
+typedef struct { uint64_t a, b; } Guid;
+Guid SDL_JoystickGetGUID(void* j) { (void)j; return (Guid){0, 0}; }
+int SDL_GameControllerAddMappingsFromRW(Rw* r, int close) { if (r && close) r->close(r); return 0; }
+void SDL_GetVersion(uint8_t* to) { to[0] = 2, to[1] = 0, to[2] = 3; }
+int SDL_GetPowerInfo(int* seconds, int* percent) { if (seconds) *seconds = -1; if (percent) *percent = -1; return 2; }
+int SDL_GetCPUCount(void) { if (getenv("ISO_CPUS")) return atoi(getenv("ISO_CPUS")); return (int)sysconf(_SC_NPROCESSORS_ONLN); }
+void* SDL_memset(void* to, int v, size_t n) { return memset(to, v, n); }
+
+// ---- the system's fonts: Android's own, whichever is asked for (the game does not expect none); no network ----
+static char a_thing;
+ONE(FcInit) ONE(FcConfigSubstitute) ZERO(FcDefaultSubstitute) ZERO(FcPatternDestroy) ONE(FcPatternAddInteger) ONE(FcPatternAddString)
+void* FcPatternCreate(void) { return &a_thing; }
+void* FcNameParse(const char* name) { (void)name; return &a_thing; }
+void* FcFontMatch(void* c, void* p, int* r) { (void)c, (void)p; if (r) *r = 0; return &a_thing; }
+int FcPatternGetString(void* p, const char* what, int n, char** to) { (void)p; static char file[] = "/system/fonts/Roboto-Regular.ttf", family[] = "Roboto"; *to = !strcmp(what, "file") ? file : family; return n != 0; }
+enum { REFUSED = 7 };
+typedef struct { int what; void* easy; union { void* any; int result; } data; } Message;
+static void* waiting[64];
+static unsigned waiting_count;
+ZERO(curl_global_init) ZERO(curl_global_cleanup) ZERO(curl_easy_setopt) ZERO(curl_easy_reset) ZERO(curl_multi_cleanup) ZERO(curl_multi_remove_handle) ZERO(curl_slist_free_all)
+void* curl_easy_init(void) { return calloc(1, 64); }
+void curl_easy_cleanup(void* e) { free(e); }
+int curl_easy_perform(void* e) { (void)e; return REFUSED; }
+int curl_easy_getinfo(void* e, int what, void* to) { (void)e; if ((what & 0xf00000) == 0x200000) *(long*)to = 0; else *(void**)to = NULL; return 0; }
+void* curl_multi_init(void) { return &a_thing; }
+int curl_multi_add_handle(void* m, void* e) { (void)m; pthread_mutex_lock(&lock); if (waiting_count < 64) waiting[waiting_count++] = e; pthread_mutex_unlock(&lock); return 0; }
+int curl_multi_perform(void* m, int* running) { (void)m; *running = 0; return 0; }
+int curl_multi_timeout(void* m, long* ms) { (void)m; *ms = 100; return 0; }
+int curl_multi_fdset(void* m, void* r, void* w, void* x, int* most) { (void)m, (void)r, (void)w, (void)x; *most = -1; return 0; }
+Message* curl_multi_info_read(void* m, int* left) { // each is refused at once
+    static __thread Message one;
+    (void)m;
+    pthread_mutex_lock(&lock);
+    Message* const is = waiting_count ? &one : NULL;
+    if (is) one.what = 1, one.easy = waiting[--waiting_count], one.data.result = REFUSED;
+    if (left) *left = (int)waiting_count;
+    pthread_mutex_unlock(&lock);
+    return is;
+}
+typedef struct List { char* text; struct List* next; } List;
+List* curl_slist_append(List* l, const char* text) { List* const n = malloc(sizeof *n); *n = (List){strdup(text), NULL}; if (!l) return n; List* e = l; while (e->next) e = e->next; e->next = n; return l; }
+
+// ---- OpenGL: a card that draws nothing ----
+static int gl_says;
+static uint64_t gl_nothing(void) { return 0; }
+static uint32_t gl_next = 1;
+static void gl_gen(int n, uint32_t* to) { for (int i = 0; i < n; i++) to[i] = __atomic_fetch_add(&gl_next, 1, __ATOMIC_RELAXED); }
+static void gl_create(uint32_t target, int n, uint32_t* to) { (void)target; gl_gen(n, to); }
+static uint32_t gl_new(void) { return __atomic_fetch_add(&gl_next, 1, __ATOMIC_RELAXED); }
+static int gl_yes(void) { return 1; }
+static const char* const extensions[] = {"GL_ARB_buffer_storage", "GL_ARB_clear_buffer_object", "GL_ARB_clear_texture", "GL_ARB_clip_control", "GL_ARB_compute_shader", "GL_ARB_copy_buffer", "GL_ARB_copy_image", "GL_ARB_debug_output",
+    "GL_ARB_depth_buffer_float", "GL_ARB_depth_clamp", "GL_ARB_direct_state_access", "GL_ARB_draw_buffers", "GL_ARB_draw_buffers_blend", "GL_ARB_draw_elements_base_vertex", "GL_ARB_draw_indirect", "GL_ARB_draw_instanced",
+    "GL_ARB_explicit_attrib_location", "GL_ARB_explicit_uniform_location", "GL_ARB_fragment_program", "GL_ARB_fragment_shader", "GL_ARB_framebuffer_object", "GL_ARB_framebuffer_sRGB", "GL_ARB_geometry_shader4", "GL_ARB_gpu_shader5",
+    "GL_ARB_half_float_vertex", "GL_ARB_instanced_arrays", "GL_ARB_internalformat_query", "GL_ARB_internalformat_query2", "GL_ARB_map_buffer_range", "GL_ARB_multisample", "GL_ARB_occlusion_query", "GL_ARB_occlusion_query2",
+    "GL_ARB_pixel_buffer_object", "GL_ARB_program_interface_query", "GL_ARB_provoking_vertex", "GL_ARB_sampler_objects", "GL_ARB_seamless_cube_map", "GL_ARB_separate_shader_objects", "GL_ARB_shader_atomic_counters",
+    "GL_ARB_shader_bit_encoding", "GL_ARB_shader_image_load_store", "GL_ARB_shader_objects", "GL_ARB_shader_storage_buffer_object", "GL_ARB_shading_language_420pack", "GL_ARB_stencil_texturing", "GL_ARB_sync",
+    "GL_ARB_tessellation_shader", "GL_ARB_texture_buffer_object", "GL_ARB_texture_buffer_range", "GL_ARB_texture_compression", "GL_ARB_texture_compression_bptc", "GL_ARB_texture_cube_map", "GL_ARB_texture_cube_map_array",
+    "GL_ARB_texture_float", "GL_ARB_texture_gather", "GL_ARB_texture_multisample", "GL_ARB_texture_non_power_of_two", "GL_ARB_texture_rg", "GL_ARB_texture_storage", "GL_ARB_texture_storage_multisample", "GL_ARB_texture_swizzle",
+    "GL_ARB_texture_view", "GL_ARB_timer_query", "GL_ARB_uniform_buffer_object", "GL_ARB_vertex_array_bgra", "GL_ARB_vertex_array_object", "GL_ARB_vertex_attrib_binding", "GL_ARB_vertex_buffer_object", "GL_ARB_vertex_program",
+    "GL_ARB_vertex_shader", "GL_ARB_viewport_array", "GL_EXT_bindable_uniform", "GL_EXT_draw_buffers2", "GL_EXT_framebuffer_blit", "GL_EXT_framebuffer_multisample", "GL_EXT_framebuffer_object", "GL_EXT_framebuffer_sRGB",
+    "GL_EXT_gpu_shader4", "GL_EXT_packed_depth_stencil", "GL_EXT_packed_float", "GL_EXT_provoking_vertex", "GL_EXT_texture_array", "GL_EXT_texture_buffer_object", "GL_EXT_texture_compression_rgtc", "GL_EXT_texture_compression_s3tc",
+    "GL_EXT_texture_filter_anisotropic", "GL_EXT_texture_integer", "GL_EXT_texture_shared_exponent", "GL_EXT_texture_sRGB", "GL_EXT_texture_sRGB_decode", "GL_EXT_timer_query", "GL_KHR_debug"};
+enum { EXTENSIONS = sizeof extensions / sizeof *extensions };
+static const char* gl_string(uint32_t what) {
+    static char all[8192];
+    if (what == 0x1F00) return "NVIDIA Corporation";
+    if (what == 0x1F01) return "NVIDIA GeForce RTX 3060 Ti/PCIe/SSE2"; // (so that the game goes the same ways as on the PC)
+    if (what == 0x1F02) return "4.6.0 NVIDIA 580.00";
+    if (what == 0x8B8C) return "4.60 NVIDIA";
+    if (what == 0x1F03) { if (!*all) { size_t n = 0; for (int i = 0; i < EXTENSIONS; i++) n += (size_t)snprintf(all + n, sizeof all - n, "%s ", extensions[i]); } return all; }
+    return "";
+}
+static const char* gl_stringi(uint32_t what, uint32_t n) { return what == 0x1F03 && n < EXTENSIONS ? extensions[n] : ""; }
+static int64_t gl_number(uint32_t what) {
+    switch (what) {
+    case 0x821B: return 4;     case 0x821C: return 6;     case 0x821D: return EXTENSIONS; case 0x9126: return 2; // its version, extensions, profile
+    case 0x0D33: return 32768; case 0x8073: return 16384; case 0x851C: return 32768;      case 0x88FF: return 2048;  // sizes of textures
+    case 0x8872: return 32;    case 0x8B4C: return 32;    case 0x8B4D: return 192;        case 0x8871: return 8;     // how many of them
+    case 0x8C29: return 32;    case 0x8C2B: return 134217728; case 0x84E8: return 32768;  case 0x80E9: return 1048576; case 0x80E8: return 1048576;
+    case 0x8869: return 16;    case 0x8B49: return 4096;  case 0x8B4A: return 4096;       case 0x8B4B: return 124;   // vertices, uniforms
+    case 0x8824: return 8;     case 0x8CDF: return 8;     case 0x8D57: return 32;         case 0x88FC: return 1;
+    case 0x8A2B: case 0x8A2C: case 0x8A2D: return 14;     case 0x8A2E: return 84;         case 0x8A2F: return 84;    // uniform blocks
+    case 0x8A30: return 65536; case 0x8A34: return 256;   case 0x90DF: return 32;         case 0x919F: return 16;
+    case 0x90DD: case 0x90D6: case 0x90DA: case 0x90DB: return 16; case 0x90DE: return 134217728; case 0x90DC: return 96;
+    case 0x825B: return 16;    case 0x0D3A: return 32768; case 0x0D32: return 8;          case 0x90BC: return 64;    case 0x821A: return 0;
+    case 0x8CDD: return 0x8CD5; case 0x910E: case 0x910F: case 0x9110: return 32;
+    case 0x84E0: return 0x84C0; case 0x0BA2: case 0x0C10: return 0; case 0x80A9: case 0x80A8: return 0; case 0x0D55: return 8; case 0x0D56: return 24; case 0x0D57: return 8;
+    }
+    switch (what) { // more limits: bindings of vertices, what stages pass on, units of tessellation and compute
+    case 0x82DA: return 16;    case 0x82D9: return 2047;  case 0x82E5: return 2048;       case 0x84FD: return 15;
+    case 0x8DDF: case 0x8E7F: case 0x8E80: case 0x8263: return 2048;                      case 0x8E81: case 0x8E82: case 0x91BC: return 32;
+    case 0x9122: case 0x9124: case 0x9125: return 128;    case 0x8C8B: return 4;          case 0x92D1: case 0x92DC: case 0x8F38: return 8;
+    case 0x8CA6: case 0x8CAA: return 0; // what is drawn to and read from: the window's
+    }
+    if (gl_says) SAY("gl: what is %#x?\n", what);
+    return 0;
+}
+static void gl_integer(uint32_t what, int32_t* to) { *to = (int32_t)gl_number(what); if (what == 0x0D3A) to[1] = to[0]; if (what == 0x0BA2 || what == 0x0C10) to[1] = 0, to[2] = WIDTH, to[3] = HEIGHT; }
+static void gl_integer64(uint32_t what, int64_t* to) { *to = gl_number(what); }
+static void gl_float(uint32_t what, float* to) { if (what == 0x84FF) *to = 16; else if (what == 0x84FD) *to = 15; else if (what == 0x846D || what == 0x846E || what == 0x0B12 || what == 0x0B22) to[0] = 1, to[1] = 64; else *to = (float)gl_number(what); }
+static void gl_about_shader(uint32_t it, uint32_t what, int32_t* to) { (void)it; *to = what == 0x8B81 || what == 0x8B82 || what == 0x8B83; }
+static void gl_about_block(uint32_t it, uint32_t block, uint32_t what, int32_t* to) { (void)it, (void)block; *to = what == 0x8A40 ? 16384 : 0; }
+static void gl_about_query(uint32_t it, uint32_t what, uint32_t* to) { (void)it; *to = 1; (void)what; }
+static void gl_about_query64(uint32_t it, uint32_t what, uint64_t* to) { (void)it; *to = what == 0x8867; }
+static void gl_about_target(uint32_t target, uint32_t what, int32_t* to) { (void)target; *to = what == 0x8864 ? 64 : 0; }
+static void gl_about_attachment(uint32_t target, uint32_t at, uint32_t what, int32_t* to) { (void)target, (void)at; *to = what == 0x8CD0 ? 0x8218 : what == 0x8216 ? 24 : what == 0x8217 ? 8 : what >= 0x8212 && what <= 0x8215 ? 8 : what == 0x8211 ? 0x8C17 : 0x2601; }
+static void gl_about_sync(void* s, uint32_t what, int room, int* length, int32_t* to) { (void)s, (void)room; if (length) *length = 1; *to = what == 0x9114 ? 0x9119 : 0; }
+static uint32_t gl_status(void) { return 0x8CD5; }
+static uint32_t gl_waited(void) { return 0x911A; }
+static void* gl_fence(void) { return &a_thing; }
+static int gl_place(void) { static int next; return __atomic_fetch_add(&next, 1, __ATOMIC_RELAXED) & 1023; }
+static uint32_t gl_block(void) { return (uint32_t)gl_place() % 14; }
+static void gl_log(uint32_t it, int room, int* length, char* to) { (void)it; if (length) *length = 0; if (room && to) *to = 0; }
+// Buffers have memory: the game writes into them.
+enum { BUFFERS = 1 << 18 };
+static struct { void* at; size_t size; } buffers[BUFFERS];
+static __thread uint32_t bound[64];
+static uint32_t* slot(uint32_t target) { return &bound[(target ^ target >> 5) & 63]; }
+static void gl_bind(uint32_t target, uint32_t it) { *slot(target) = it; }
+static void gl_bind_base(uint32_t target, uint32_t n, uint32_t it) { (void)n; *slot(target) = it; }
+static void* memory(uint32_t it, size_t size) {
+    if (it >= BUFFERS) { static int once; if (!once++) SAY("too many buffers\n"); it = 0; }
+    if (buffers[it].size < size) { free(buffers[it].at); buffers[it].at = calloc(1, size + 4096); buffers[it].size = size; }
+    return buffers[it].at;
+}
+static void gl_data(uint32_t target, size_t size, const void* from, uint32_t use) { (void)use; void* const to = memory(*slot(target), size); if (from) memcpy(to, from, size); }
+static void gl_named_data(uint32_t it, size_t size, const void* from, uint32_t use) { (void)use; void* const to = memory(it, size); if (from) memcpy(to, from, size); }
+static void* gl_map_range(uint32_t target, size_t at, size_t size, uint32_t how) { (void)how; return (uint8_t*)memory(*slot(target), at + size) + at; }
+static void* gl_map(uint32_t target, uint32_t how) { (void)how; return memory(*slot(target), 1); }
+static void* gl_map_named(uint32_t it, size_t at, size_t size, uint32_t how) { (void)how; return (uint8_t*)memory(it, at + size) + at; }
+static void gl_sub(uint32_t target, size_t at, size_t size, const void* from) { memcpy((uint8_t*)memory(*slot(target), at + size) + at, from, size); }
+static void gl_named_sub(uint32_t it, size_t at, size_t size, const void* from) { memcpy((uint8_t*)memory(it, at + size) + at, from, size); }
+
+void* SDL_GL_GetProcAddress(const char* name) {
+    static const struct { const char* name; void* here; } gl[] = {
+#define F(name, here) {name, (void*)(here)}
+        F("glGetString", gl_string), F("glGetStringi", gl_stringi), F("glGetIntegerv", gl_integer), F("glGetInteger64v", gl_integer64), F("glGetFloatv", gl_float),
+        F("glCreateShader", gl_new), F("glCreateProgram", gl_new), F("glCreateShaderObjectARB", gl_new), F("glCreateProgramObjectARB", gl_new), F("glCreateBuffers", gl_gen), F("glCreateTextures", gl_create), F("glCreateQueries", gl_create),
+        F("glGetShaderiv", gl_about_shader), F("glGetProgramiv", gl_about_shader), F("glGetObjectParameterivARB", gl_about_shader), F("glGetProgramivARB", gl_about_target), F("glGetShaderInfoLog", gl_log), F("glGetProgramInfoLog", gl_log),
+        F("glGetUniformLocation", gl_place), F("glGetAttribLocation", gl_place), F("glGetUniformBlockIndex", gl_block), F("glGetProgramResourceIndex", gl_block), F("glGetActiveUniformBlockiv", gl_about_block),
+        F("glGetQueryiv", gl_about_target), F("glGetQueryObjectiv", gl_about_query), F("glGetQueryObjectuiv", gl_about_query), F("glGetQueryObjectui64v", gl_about_query64), F("glGetQueryObjecti64v", gl_about_query64),
+        F("glGetFramebufferAttachmentParameteriv", gl_about_attachment), F("glCheckFramebufferStatus", gl_status), F("glCheckNamedFramebufferStatus", gl_status), F("glFenceSync", gl_fence), F("glClientWaitSync", gl_waited), F("glGetSynciv", gl_about_sync),
+        F("glBindBuffer", gl_bind), F("glBindBufferBase", gl_bind_base), F("glBindBufferRange", gl_bind_base), F("glBufferData", gl_data), F("glBufferStorage", gl_data), F("glNamedBufferData", gl_named_data), F("glNamedBufferStorage", gl_named_data),
+        F("glMapBufferRange", gl_map_range), F("glMapBuffer", gl_map), F("glMapNamedBufferRange", gl_map_named), F("glUnmapBuffer", gl_yes), F("glUnmapNamedBuffer", gl_yes), F("glBufferSubData", gl_sub), F("glNamedBufferSubData", gl_named_sub),
+        F("glIsBuffer", gl_yes), F("glIsTexture", gl_yes), F("glIsProgram", gl_yes), F("glIsShader", gl_yes),
+#undef F
+    };
+    gl_says = getenv("ISO_GL") != NULL;
+    for (unsigned i = 0; i < sizeof gl / sizeof *gl; i++) if (!strcmp(gl[i].name, name)) return gl[i].here;
+    if (!strncmp(name, "glGen", 5) && strncmp(name, "glGenerate", 10)) return (void*)gl_gen;
+    if (gl_says && !strncmp(name, "glGet", 5)) SAY("gl: %s has no answer\n", name);
+    return (void*)gl_nothing;
+}
+void* SDL_GL_CreateContext(void* w) { (void)w; return calloc(1, 64); }
+ZERO(SDL_GL_DeleteContext) ZERO(SDL_GL_MakeCurrent) ZERO(SDL_GL_SetAttribute) ZERO(SDL_GL_SetSwapInterval)
+
+// ---- a frame: every five seconds how many, and what CPU time each thread took of one ----
+typedef struct { int id; char name[20]; double used; } Used;
+static double clock_of(int id) { // its CPU time, from the scheduler
+    char path[64];
+    unsigned long long ns = 0;
+    snprintf(path, sizeof path, "/proc/self/task/%d/schedstat", id);
+    FILE* const f = fopen(path, "r");
+    if (f) { if (fscanf(f, "%llu", &ns) != 1) ns = 0; fclose(f); }
+    return (double)ns * 1e-6;
+}
+static void report(int frames, double seconds) {
+    static Used before[256];
+    static int count;
+    Used is[256];
+    int n = 0;
+    DIR* const d = opendir("/proc/self/task");
+    for (struct dirent* e; d && n < 256 && (e = readdir(d));) {
+        if (e->d_name[0] == '.') continue;
+        is[n].id = atoi(e->d_name);
+        char path[64];
+        snprintf(path, sizeof path, "/proc/self/task/%d/comm", is[n].id);
+        FILE* const f = fopen(path, "r");
+        if (!f || !fgets(is[n].name, sizeof is[n].name, f)) strcpy(is[n].name, "?");
+        if (f) fclose(f);
+        is[n].name[strcspn(is[n].name, "\n")] = 0;
+        is[n].used = clock_of(is[n].id), n++;
+    }
+    if (d) closedir(d);
+    char line[2048];
+    int at = snprintf(line, sizeof line, "player: %.1f s: %d frames, %.2f ms each; CPU ms a frame:", now(), frames, seconds * 1e3 / frames);
+    double all = 0;
+    for (int i = 0; i < n; i++) {
+        double was = 0;
+        for (int k = 0; k < count; k++) if (before[k].id == is[i].id) was = before[k].used;
+        const double ms = (is[i].used - was) / frames;
+        all += ms;
+        if (ms >= .05 && at < 1900) at += snprintf(line + at, sizeof line - (size_t)at, " %s:%d=%.2f", is[i].name, is[i].id, ms);
+    }
+    dprintf(2, "%s; all %.2f\n", line, all);
+    memcpy(before, is, sizeof is), count = n;
+}
+void SDL_GL_SwapWindow(void* w) {
+    (void)w;
+    static double began, last, least = -1;
+    static int frames;
+    if (least < 0) least = getenv("ISO_FPS") ? 1 / atof(getenv("ISO_FPS")) : 0;
+    if (least > 0) wait_for(last + least - now());
+    last = now();
+    if (began == 0) began = last;
+    frames++;
+    if (last - began >= 5) { report(frames, last - began); began = last, frames = 0; }
+}
