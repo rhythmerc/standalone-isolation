@@ -321,7 +321,7 @@ static const struct { const char* name; void* here; } ours[] = {
     F("aio_read64", my_aio_read), F("aio_write64", my_aio_write), F("aio_error64", my_aio_error), F("aio_return64", my_aio_return), F("aio_suspend64", my_aio_suspend),
     F("regcomp", my_regcomp), F("regexec", my_regexec), F("regfree", my_regfree), F("getaddrinfo", my_getaddrinfo),
     F("pthread_create", my_thread), F("__pthread_key_create", pthread_key_create), F("__tls_get_addr", my_tls), F("__once_proxy", my_once_proxy),
-    F("__ctype_b_loc", my_ctype_b), F("__ctype_tolower_loc", my_ctype_lower), F("__ctype_toupper_loc", my_ctype_upper), F("dlopen", my_dlopen), F("readlink", my_readlink), F("realpath", my_realpath), F("exit", my_exit),
+    F("__ctype_b_loc", my_ctype_b), F("__ctype_tolower_loc", my_ctype_lower), F("__ctype_toupper_loc", my_ctype_upper), F("dlopen", my_dlopen), F("readlink", my_readlink), F("realpath", my_realpath), F("exit", my_exit), F("_exit", my_exit), F("_Exit", my_exit),
     F("uuid_generate_random", my_uuid), F("uuid_generate_time", my_uuid), F("__rawmemchr", my_rawmemchr), F("__fxstat", my_fxstat),
     F("__timezone", &timezone), F("__tzname", tzname), F("sigaction", nothing), F("signal", nothing), // (its handler for faults would take ours away)
 };
