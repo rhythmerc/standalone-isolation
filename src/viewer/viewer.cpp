@@ -31,7 +31,7 @@ using namespace iso;
 namespace {
 constexpr const char* kKept = "display.txt"; // (the Quest app's, in its files)
 
-struct Options { std::filesystem::path level; std::string shot, live, game, player; std::vector<std::string> game_settings; std::string press, go; int live_at = 0, live_run = 0; bool movers = true; gr::Vec3 at; float heading = 0, pitch = 0; int width = 1600, height = 900, msaa = 4, frames = 0, foveation = 0; float eye_scale = 1; int check = 0; bool xr = false, half_rate = true; bool taa = false, space_warp = false, check_shimmer = false, panel = false, check_display = false, dynamic = false, check_dynamic = false, made_head = false; bool upscale = false; float dynamic_least = 0.85f, part = 0; Sharpening sharpening = Sharpening::Off; float rcas = 0.5f; bool qsr_quality = true; std::string trace; Comfort comfort; TemporalOptions temporal; Culling culling; Look look; };
+struct Options { std::filesystem::path level; std::string shot, live, game, player; std::vector<std::string> game_settings; std::string press, go, orders; int live_at = 0, live_run = 0; bool movers = true; gr::Vec3 at; float heading = 0, pitch = 0; int width = 1600, height = 900, msaa = 4, frames = 0, foveation = 0; float eye_scale = 1; int check = 0; bool xr = false, half_rate = true; bool taa = false, space_warp = false, check_shimmer = false, panel = false, check_display = false, dynamic = false, check_dynamic = false, made_head = false; bool upscale = false; float dynamic_least = 0.85f, part = 0; Sharpening sharpening = Sharpening::Off; float rcas = 0.5f; bool qsr_quality = true; std::string trace; Comfort comfort; TemporalOptions temporal; Culling culling; Look look; };
 
 Options read_options(int argc, char** argv) {
     Options o;
@@ -45,6 +45,7 @@ Options read_options(int argc, char** argv) {
         else if (a == "--trace") o.trace = next(); // (a line a frame: where the eyes are, and where the game's camera is)
         else if (a == "--press") o.press = next(); // the controllers, by themselves: "62:up*3 66:menu 68:a*0.2" (seconds from the start; class Presses)
         else if (a == "--go") o.go = next(); // walks by itself while the player has control, with --turn smooth: "4.3,10.4 5.6,10.2*8" (x and z, seconds to stay)
+        else if (a == "--orders") o.orders = next(); // a file looked at while it runs: a line "go <as --go>" "press <as --press, own+ from now>", "look <degrees up, for the game>" or "movers 0" does that next
         else if (a == "--live") o.live = next();
         else if (a == "--live-run") o.live_run = std::atoi(next()); // so many of its last frames drawn one after another
         else if (a == "--no-movers") o.movers = false;
@@ -399,11 +400,35 @@ int run_headset(Options& o) {
     double own_since = 0, stay_until = 0;
     std::vector<std::array<float, 3>> way; // x, z, seconds to stay
     size_t way_at = 0;
-    for (std::istringstream in(o.go); in.good();) {
-        std::string one;
-        std::array<float, 3> to{};
-        if (in >> one && std::sscanf(one.c_str(), "%f,%f*%f", &to[0], &to[1], &to[2]) >= 2) way.push_back(to);
-    }
+    const auto walk_to = [&](const std::string& list) {
+        way.clear(), way_at = 0, stay_until = 0;
+        std::istringstream in(list);
+        for (std::string one; in >> one;) {
+            std::array<float, 3> to{};
+            if (std::sscanf(one.c_str(), "%f,%f*%f", &to[0], &to[1], &to[2]) >= 2) way.push_back(to);
+        }
+    };
+    walk_to(o.go);
+    Presses ordered("");
+    double ordered_since = 0, orders_next = 0;
+    float look_up = 10; // (none: as the head is)
+    std::filesystem::file_time_type orders_at{};
+    const auto take_orders = [&](double now) { // --orders
+        if (o.orders.empty() || now < orders_next) return;
+        orders_next = now + 0.5;
+        std::error_code none;
+        const auto at = std::filesystem::last_write_time(o.orders, none);
+        if (none || at == orders_at) return;
+        orders_at = at;
+        std::ifstream in(o.orders);
+        for (std::string line; std::getline(in, line);) try {
+            if (line.starts_with("go ")) walk_to(line.substr(3));
+            else if (line.starts_with("look ")) look_up = std::stof(line.substr(5)) * 0.0174533f;
+            else if (line.starts_with("movers ")) o.movers = line.substr(7) == "1";
+            else if (line.starts_with("press ")) ordered = Presses(line.substr(6)), ordered_since = now;
+            std::printf("--orders: %s\n", line.c_str());
+        } catch (const std::exception& error) { std::printf("--orders: %s\n", error.what()); }
+    };
     Uint64 last_frame = 0;
     double last_cpu_ms = 0;
     int drawn = 0;
@@ -469,12 +494,15 @@ int run_headset(Options& o) {
                 else held = one;
             }
             presses.add(held, seconds, person.on() ? own_since : 1e18);
+            take_orders(seconds);
+            ordered.add(held, seconds, ordered_since);
             if (touch.frame(held, seconds)) panel_open = !panel_open;
             add(held);
             if (person.on() && !(live.flags & LIVE_PAUSED)) { // the right stick turns, and nothing else
                 if (!panel_open) turning = float(all.axes[2]) / 32767, walk_from(float(all.axes[0]) / 32767, float(all.axes[1]) / -32767, walk);
                 all.axes[2] = all.axes[3] = 0;
             }
+            if (person.on() && way_at < way.size() && seconds > stay_until) all.axes[1] = -32767; // (--go: the game waits to see the stick pushed)
             game->pad(panel_open ? Pad{} : all);
         }
         const float turn = game ? 0 : stick(SDL_GAMEPAD_AXIS_RIGHTX);
@@ -519,7 +547,7 @@ int run_headset(Options& o) {
             const float ahead = person.heading(at_head), s = std::sin(ahead), c = std::cos(ahead);
             person.wish((c * walk[0] + s * walk[1]) * live.pace, (-s * walk[0] + c * walk[1]) * live.pace);
             if (person.frame(turning, display.comfort, at_head, dt)) temporal->restart();
-            game->head({1, person.heading(at_head), head_up, {walk[0], walk[1]}});
+            game->head({1, person.heading(at_head), look_up < 5 ? look_up : head_up, {walk[0], walk[1]}});
         } else if (game) game->head({});
         if (level) level->own_body = display.comfort.body;
         // A film or a wait: the game draws no world, and neither do we.

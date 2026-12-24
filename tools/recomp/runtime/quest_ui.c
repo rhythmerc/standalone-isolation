@@ -416,10 +416,19 @@ static int aim(void) {
     if (name != final_picture) {
         t = texture_of(name);
         if (t->of) t = texture_of(t->of);
-        if (t->format != GL_RGBA8 || t->levels != 1) return -1;
+        if (t->format != GL_RGBA8 || t->levels != 1) {
+            if (says) { // (each kind once)
+                static uint32_t told[64][4];
+                int i = 0;
+                while (i < 64 && told[i][0] && (told[i][0] != t->format || told[i][1] != (uint32_t)t->width || told[i][2] != (uint32_t)t->height || told[i][3] != (uint32_t)t->levels)) i++;
+                if (i < 64 && !told[i][0]) told[i][0] = t->format, told[i][1] = (uint32_t)t->width, told[i][2] = (uint32_t)t->height, told[i][3] = (uint32_t)t->levels, SAY("left alone: draws into texture %u, %#x %dx%d, %d levels, by program %u\n", name, t->format, t->width, t->height, t->levels, program);
+            }
+            return -1;
+        }
     }
     if (!ready()) return -1;
     if (t && !t->target) {
+        SAY("texture %u, %dx%d, is drawn into\n", name, t->width, t->height);
         if (!t->real) allocate(t);
         glGenFramebuffers(1, &t->target), glBindFramebuffer(GL_FRAMEBUFFER, t->target);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t->real, 0);
@@ -557,7 +566,7 @@ static void keep(const char* path, GLuint from, int w, int h) { // (the surface'
 // ISO_UI_AT="24 66": the interface at those seconds after its first frame, as ui_<second>.ppm in the home folder, the textures it drew into beside it, and what it is drawn with.
 static void keep_picture(void) {
     static char* rest;
-    static double next, began;
+    static double next, began, look;
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     const double now = (double)t.tv_sec + (double)t.tv_nsec / 1e9;
@@ -577,6 +586,12 @@ static void keep_picture(void) {
         next = *rest ? strtod(rest, &rest) : 1e18;
         if (next == 0) next = 1e18;
     } else if (now - began >= next) telling = 1; // (the next frame)
+    else if (says && now >= look) { // (and whenever a file ui_ask appears there)
+        look = now + 0.5;
+        char path[512];
+        snprintf(path, sizeof path, "%s/ui_ask", getenv("HOME"));
+        if (!unlink(path)) telling = 1;
+    }
 }
 
 // A frame is over.

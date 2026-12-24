@@ -51,6 +51,7 @@ static void look(const LiveHead* h, uint64_t player) {
         if (!behavior || AT(uint64_t, behavior) != FOLLOW) continue;
         const float down = fminf(fmaxf(-h->pitch / 1.5707963f, -.9f), .9f); // (its own unit: 1 is straight down)
         AT(float, behavior + 0x22C) = AT(float, behavior + 0x234) = down;
+        AT(float, behavior + 0x238) = AT(float, behavior + 0x23C) = remainderf(h->yaw, 6.2831853f); // (as he walks, his heading is taken from here)
     }
 }
 void own_view_look(void) {
