@@ -77,22 +77,30 @@ the last and blended into the frames before it.
   deviations and 0.1), so an edge or a glint one frame misses stays; elsewhere 1.25, and the new frame counts 0.4.
 - **The new frame's share** is 0.1 where nothing moves in the picture and 0.2 from 2 pixels a frame on. Each look at a
   moved history blurs it a little, and a long one adds that up.
+- **The new frame is filtered**: the nine samples around weighed by how far from the pixel's middle each was really taken
+  (`TemporalOptions::fall`; the weights are the same for every pixel, so made once a frame). This softens the picture and
+  is what steadies it.
+- **No MSAA** with it: each pixel then has one surface's depth and not a mean of two, and the jitter covers all of it.
 - The matrix from a frame to the last is worked out in double.
 
-`--check-shimmer 1` measures it, each frame against 32 drawn off the pixels' middles and added up. Shimmer is how much the
-difference to that changes from a frame to the next, each pixel followed to where its surface was; worst is its 99.9th
-percentile, of 255. "Steady, soft" is the true picture blurred a little: what the meter finds where nothing shimmers. One
-run takes 4.5 GB of memory: one at a time. Worst, at 17 pixels a degree, 2x MSAA, tech_hub `--at 31.3,20.83,-0.9 --heading 90`:
+`--check-shimmer 1` measures it. Crawl is how much what is shown changes from a frame to the next, each pixel followed to
+where its surface was (root mean square, of 255). A sharp picture crawls even if every pixel is exactly right, as edges
+step from pixel to pixel, and a headset's lenses show that. The other figures are against the true picture (32 frames drawn
+off the pixels' middles); sharp is the share of its detail. One run takes 4.5 GB of memory: one at a time. Crawl at 17
+pixels a degree, tech_hub `--at 31.3,20.83,-0.9 --heading 90`:
 
-| | Still | Looking about | Walking | Turning |
-|---|---|---|---|---|
-| None | 46 | 76 | 72 | 74 |
-| Trust lost as it moves, 0.3 | 15 | 31 | 30 | 32 |
-| **Now** | **15** | **23** | **29** | **28** |
-| Steady, soft | 16 | 24 | 32 | 32 |
+| | Still | Looking about | Walking | Turning | Sharp, looking about |
+|---|---|---|---|---|---|
+| Nothing | 4.3 | 7.8 | 9.1 | 8.4 | 115 |
+| The true picture | 1.7 | 3.2 | 4.3 | 3.9 | 100 |
+| MSAA 2x, unfiltered | 1.1 | 2.1 | 2.4 | 2.2 | 99 |
+| One sample, unfiltered | 1.3 | 2.5 | 2.7 | 2.6 | 94 |
+| **One sample, filtered (fall 1)** | **0.6** | **1.1** | **1.6** | **1.2** | 73 |
+| The same, fall 2.3 | 0.7 | 1.5 | 1.9 | 1.6 | 83 |
+| MSAA 2x, filtered | 0.4 | 0.9 | 1.4 | 1.0 | 73 |
 
-So the filter has little left to give here. The check has no foveation and no space warp. Tried without gain: highlights
-widened by the normal's turning, cut-outs by coverage, sharpening, shares of 0.05.
+The check has no foveation and no space warp. Tried without gain: highlights widened by the normal's turning, cut-outs by
+coverage, sharpening, a 3 x 3 box for the clamp, keeping thin things a frame's samples missed.
 
 ## Space warp
 

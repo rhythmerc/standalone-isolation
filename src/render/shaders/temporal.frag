@@ -15,6 +15,7 @@ layout(set = 3, binding = 0) uniform Temporal {
     vec4 reach;     // standard deviations: on the same surface, elsewhere; and there this much more; 1: the sharp history
     vec4 motion;    // the new frame's share on the same surface as it moves; one over the pixels a frame that takes;
                     // unused; how much of the trust stays as it moves
+    vec4 near, far, corners; // the samples' weights: own, above, below, right; left; the corners
 };
 layout(location = 0) out mediump vec4 o_color;
 layout(location = 1) out highp vec4 o_history;
@@ -44,18 +45,23 @@ mediump vec3 history_at(vec2 uv) {
 
 #define LOOK(x, y) textureLodOffset(u_color, vec3(uv, float(v_layer)), 0.0, ivec2(x, y))
 
+mediump vec3 seen(vec3 c) { return to_ycc(sqrt(max(c, vec3(0.0)))); }
+
 void main() {
     const vec2 uv = gl_FragCoord.xy * size.zw;
     const vec4 own = texelFetch(u_color, ivec3(ivec2(gl_FragCoord.xy), v_layer), 0);
-    mediump vec3 c = sqrt(max(own.rgb, vec3(0.0)));
+    mediump vec3 y = seen(own.rgb), c = max(from_ycc(y), vec3(0.0));
     float depth = own.a;
     if (share.z > 0.5) {
         const vec4 n = LOOK(0, -1), s = LOOK(0, 1), e = LOOK(1, 0), w = LOOK(-1, 0);
-        const mediump vec3 y = to_ycc(c), yn = to_ycc(sqrt(max(n.rgb, vec3(0.0)))), ys = to_ycc(sqrt(max(s.rgb, vec3(0.0))));
-        const mediump vec3 ye = to_ycc(sqrt(max(e.rgb, vec3(0.0)))), yw = to_ycc(sqrt(max(w.rgb, vec3(0.0))));
+        const mediump vec3 yn = seen(n.rgb), ys = seen(s.rgb), ye = seen(e.rgb), yw = seen(w.rgb);
         const mediump vec3 mean = (y + yn + ys + ye + yw) * 0.2;
         const mediump vec3 dy = y - mean, dn = yn - mean, ds = ys - mean, de = ye - mean, dw = yw - mean;
         const mediump vec3 deviation = sqrt((dy * dy + dn * dn + ds * ds + de * de + dw * dw) * 0.2);
+        // The samples around weighed by how far from this pixel's middle each was really taken.
+        y = y * near.x + yn * near.y + ys * near.z + ye * near.w + yw * far.x + seen(LOOK(-1, -1).rgb) * corners.x + seen(LOOK(1, -1).rgb) * corners.y +
+            seen(LOOK(-1, 1).rgb) * corners.z + seen(LOOK(1, 1).rgb) * corners.w;
+        c = max(from_ycc(y), vec3(0.0));
         // At an edge the nearest around: its history moves with what is in front. (Only there: along a floor the nearest
         // is always the same neighbor, and its little too much motion would add up over the frames blended.)
         const float nearest = max(max(n.a, s.a), max(e.a, w.a));

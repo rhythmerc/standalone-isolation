@@ -51,6 +51,7 @@ Options read_options(int argc, char** argv) {
         else if (a == "--taa-speed") o.temporal.speed = std::strtof(next(), nullptr);
         else if (a == "--taa-keep") o.temporal.keep = std::strtof(next(), nullptr);
         else if (a == "--start-unfoveated") o.unfoveated = true; // (--foveation says what Y turns on)
+        else if (a == "--taa-fall") o.temporal.fall = std::strtof(next(), nullptr);
         else if (a == "--taa-trusted") o.temporal.trusted = std::strtof(next(), nullptr);
         else if (a == "--taa-floor") o.temporal.floor = std::strtof(next(), nullptr);
         else if (a == "--taa-spread") o.temporal.spread = std::strtof(next(), nullptr);
@@ -216,19 +217,20 @@ int run_headset(Options& o) {
                 if (SDL_Gamepad* p = SDL_OpenGamepad(e.gdevice.which)) pads.push_back(p), std::printf("gamepad: %s (the window %s the keyboard)\n", SDL_GetGamepadName(p), SDL_GetKeyboardFocus() ? "has" : "does not have");
             if (e.type == SDL_EVENT_GAMEPAD_REMOVED)
                 std::erase_if(pads, [&](SDL_Gamepad* p) { return SDL_GetGamepadID(p) == e.gdevice.which && (SDL_CloseGamepad(p), true); });
-            // To compare by eye: A the next strength of the blending, X the blending off and on, B space warp, Y foveation.
+            // To compare by eye: A the next look (as set, softer, sharper), X the blending off and on, B space warp, Y foveation.
             if (e.type != SDL_EVENT_GAMEPAD_BUTTON_DOWN || !temporal) continue;
-            if (e.gbutton.button == SDL_GAMEPAD_BUTTON_SOUTH) strength = (strength + 1) % 4, blending = true;
+            if (e.gbutton.button == SDL_GAMEPAD_BUTTON_SOUTH) strength = (strength + 1) % 3, blending = true;
             if (e.gbutton.button == SDL_GAMEPAD_BUTTON_WEST) blending = !blending;
             if (e.gbutton.button == SDL_GAMEPAD_BUTTON_EAST) settings.space_warp = !settings.space_warp;
             if (e.gbutton.button == SDL_GAMEPAD_BUTTON_NORTH) settings.foveation = settings.foveation ? 0 : o.foveation;
             session->set_settings(settings);
-            const float still[4] = {o.temporal.blend, 0.05f, 0.03f, 0.2f}, moving[4] = {o.temporal.moving, 0.2f, 0.1f, 0.4f};
+            const char* const looks[3] = {"as set", "softer", "sharper"};
             blend = o.temporal;
-            blend.blend = still[strength], blend.moving = moving[strength];
+            if (strength == 1) blend.fall = 0.7f, blend.moving = blend.blend;
+            if (strength == 2) blend.fall = 2.3f;
             if (!blending) blend.spread = blend.bias = 0;
             o.look.bias = blend.bias;
-            std::printf("blending %s: %.2f still, %.2f moving; space warp %s; foveation %d\n", blending ? "on" : "off", double(blend.blend), double(blend.moving), settings.space_warp ? "on" : "off", settings.foveation);
+            std::printf("blending %s, %s; space warp %s; foveation %d\n", blending ? "on" : "off", looks[strength], settings.space_warp ? "on" : "off", settings.foveation);
         }
         if (!session->begin_frame()) { SDL_Delay(5); continue; }
         const float dt = float(session->frame_interval()) * float(session->refreshes_per_frame());
@@ -396,20 +398,15 @@ void check_shimmer(gr::GpuContext& gpu, LevelRenderer& level, const Target& targ
     std::vector<Mode> modes;
     TemporalOptions plain;
     plain.bias = 0;
-    auto mode = [&](const char* name, float blend, float moving, float keep, float floor, float bias) {
-        TemporalOptions t = o.temporal;
-        t.blend = blend, t.moving = moving, t.keep = keep, t.floor = floor, t.bias = bias;
-        modes.push_back({name, t, true});
-    };
     modes.push_back({"no temporal", plain, false});
     modes.push_back({"steady, soft", plain, false}); // the true picture blurred a little: what the meter itself finds
-    mode("as it was", 0.1f, 0.3f, 0, 0.03f, -0.5f);
     modes.push_back({"as asked", o.temporal, true});
+    modes.push_back({"true picture", plain, false});
     const std::vector<Spot> spots = load_spots(o.level);
     if (spots.empty()) throw std::runtime_error("nowhere to stand");
     const char* const motions[4] = {"head held still", "looking about", "walking", "turning"};
     constexpr int kWarm = 20, kSeen = 4, kLooks = 32;
-    struct Sum { double error = 0, shimmer = 0, worst = 0, sharp = 0; };
+    struct Sum { double error = 0, shimmer = 0, worst = 0, sharp = 0, crawl = 0; };
     std::vector<std::array<Sum, 4>> sums(modes.size());
     const int w = target.w, h = target.h;
     const size_t pixels = size_t(w) * size_t(h);
@@ -481,7 +478,7 @@ void check_shimmer(gr::GpuContext& gpu, LevelRenderer& level, const Target& targ
             }
             for (size_t m = 0; m < modes.size(); m++) {
                 temporal.restart();
-                std::vector<float> before;
+                std::vector<float> before, shown;
                 double found_detail = 0;
                 Sum& s = sums[m][size_t(motion)];
                 for (int f = modes[m].on ? 0 : kWarm; f < kWarm + kSeen; f++) {
@@ -490,6 +487,8 @@ void check_shimmer(gr::GpuContext& gpu, LevelRenderer& level, const Target& targ
                     if (f < kWarm) continue;
                     std::vector<Uint8> px = read_picture(gpu, target);
                     const size_t n = size_t(f - kWarm);
+                    if (modes[m].name == std::string("true picture"))
+                        for (size_t v = 0; v < pixels; v++) px[v * 4 + 1] = Uint8(truth[n][v] + 0.5f);
                     if (m == 1)
                         for (int y = 1; y + 1 < h; y++)
                             for (int x = 1; x + 1 < w; x++) {
@@ -499,7 +498,7 @@ void check_shimmer(gr::GpuContext& gpu, LevelRenderer& level, const Target& targ
                             }
                     std::vector<float> off(pixels);
                     std::vector<Uint8> seen(o.shot.empty() ? 0 : pixels);
-                    double error = 0, shimmer = 0;
+                    double error = 0, shimmer = 0, crawl = 0;
                     size_t counts[256] = {}, followed = 0;
                     for (size_t v = 0; v < pixels; v++) {
                         off[v] = float(px[v * 4 + 1]) - truth[n][v];
@@ -510,6 +509,9 @@ void check_shimmer(gr::GpuContext& gpu, LevelRenderer& level, const Target& targ
                         const float fx = x - std::floor(x), fy = y - std::floor(y);
                         const float old = (before[at] * (1 - fx) + before[at + 1] * fx) * (1 - fy) + (before[at + size_t(w)] * (1 - fx) + before[at + size_t(w) + 1] * fx) * fy;
                         const float change = std::abs(off[v] - old);
+                        const float drawn = (shown[at] * (1 - fx) + shown[at + 1] * fx) * (1 - fy) + (shown[at + size_t(w)] * (1 - fx) + shown[at + size_t(w) + 1] * fx) * fy;
+                        const float crept = std::max(std::abs(float(px[v * 4 + 1]) - drawn) - 1, 0.0f);
+                        crawl += double(crept * crept);
                         shimmer += double(std::max(change - 1, 0.0f)); // (the pictures' own steps left out)
                         if (!seen.empty()) seen[v] = Uint8(std::min(change * 8, 255.0f));
                         counts[size_t(std::min(change, 255.0f))]++;
@@ -519,6 +521,7 @@ void check_shimmer(gr::GpuContext& gpu, LevelRenderer& level, const Target& targ
                     s.error += error / double(pixels) / kSeen;
                     if (followed) {
                         s.shimmer += shimmer / double(followed) / (kSeen - 1);
+                        s.crawl += std::sqrt(crawl / double(followed)) / (kSeen - 1);
                         size_t strong = 0;
                         for (int c = 255; c >= 0; c--) if ((strong += counts[c]) > followed / 1000) { s.worst += double(c) / (kSeen - 1); break; }
                     }
@@ -529,16 +532,18 @@ void check_shimmer(gr::GpuContext& gpu, LevelRenderer& level, const Target& targ
                         out.write(reinterpret_cast<const char*>(seen.data()), std::streamsize(pixels));
                     }
                     before = std::move(off);
+                    shown.resize(pixels);
+                    for (size_t v = 0; v < pixels; v++) shown[v] = float(px[v * 4 + 1]);
                 }
                 s.sharp += 100 * found_detail / true_detail;
             }
         }
-    std::printf("%-16s", "error shimmer");
+    std::printf("%-16s", "crawl shimmer");
     for (const char* m : motions) std::printf(" | %21s", m);
     std::printf("\n%-16s", "worst sharp");
     for (size_t m = 0; m < modes.size(); m++) {
         std::printf("\n%-16s", modes[m].name);
-        for (const Sum& s : sums[m]) std::printf(" | %4.2f %5.2f %5.1f %4.0f", s.error / o.check, s.shimmer / o.check, s.worst / o.check, s.sharp / o.check);
+        for (const Sum& s : sums[m]) std::printf(" | %5.2f %5.2f %4.1f %4.0f", s.crawl / o.check, s.shimmer / o.check, s.worst / o.check, s.sharp / o.check);
     }
     std::printf("\n");
 }
@@ -551,7 +556,7 @@ int main(int argc, char** argv) try {
     if (!std::freopen((files / "viewer.log").c_str(), "w", stdout)) SDL_Log("viewer: no viewer.log");
     std::setvbuf(stdout, nullptr, _IOLBF, 0);
     dup2(fileno(stdout), fileno(stderr));
-    std::vector<std::string> lines{"viewer", "--xr", "--foveation", "2", "--start-unfoveated", "--msaa", "2", "--space-warp"};
+    std::vector<std::string> lines{"viewer", "--xr", "--foveation", "2", "--start-unfoveated", "--msaa", "1", "--space-warp"};
     std::ifstream args(files / "args.txt");
     for (std::string line; std::getline(args, line);) if (!line.empty()) lines.push_back(line);
     std::vector<char*> pointers;

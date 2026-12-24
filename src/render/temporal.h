@@ -18,6 +18,9 @@ struct TemporalOptions {
     float trusted = 4;    // and on the same surface
     float floor = 0.1f;  // and there this much more, of the display's range: a glint this frame missed is kept
     float spread = -1;    // the jitter's reach, of a pixel (below 0: half of one with MSAA, else all of it)
+    // How fast a sample's weight falls with its distance from the pixel's middle: higher is sharper. Low enough that an
+    // edge does not step from pixel to pixel as the head moves, which a headset's lenses show.
+    float fall = 1;
     float bias = 0;   // the pictures' mip level
     bool sharp = true;    // the history read with a Catmull-Rom filter, else bilinear
 };
@@ -51,6 +54,7 @@ private:
     SDL_GPUTexture *color_ = nullptr, *history_[2] = {};
     Views before_;
     bool valid_ = false;
+    float jitter_[2] = {}; // pixels
     unsigned step_ = 0;
 };
 

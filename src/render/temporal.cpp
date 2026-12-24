@@ -101,6 +101,7 @@ Views Temporal::jittered(const Views& views, const TemporalOptions& options) {
     const unsigned i = step_++ % 16 + 1; // (sixteen places of Halton's sequence)
     const float spread = options.spread >= 0 ? options.spread : gpu_.msaa() > 1 ? 0.5f : 1.0f;
     const float x = (halton(i, 2) - 0.5f) * spread * 2 / float(w_), y = (halton(i, 3) - 0.5f) * spread * 2 / float(h_);
+    jitter_[0] = x * float(w_) / 2, jitter_[1] = -y * float(h_) / 2;
     Views out = views;
     for (gr::Mat4& m : out.view_proj)
         for (int k = 0; k < 4; k++) m.at(0, k) += x * m.at(3, k), m.at(1, k) += y * m.at(3, k);
@@ -172,7 +173,14 @@ void Temporal::resolve(SDL_GPUCommandBuffer* cmd, const Views& views, SDL_GPUTex
     SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, targets, 2, nullptr);
 #endif
     if (!pass) fail("its pass");
-    struct { float was_at[2][16], size[4], share[4], reach[4], motion[4]; } u{};
+    struct { float was_at[2][16], size[4], share[4], reach[4], motion[4], weights[12]; } u{};
+    const int places[9][3] = {{0, 0, 0}, {0, -1, 1}, {0, 1, 2}, {1, 0, 3}, {-1, 0, 4}, {-1, -1, 8}, {1, -1, 9}, {-1, 1, 10}, {1, 1, 11}}; // (temporal.frag's near, far, corners)
+    float sum = 0;
+    for (const auto& p : places) {
+        const float x = float(p[0]) - jitter_[0], y = float(p[1]) - jitter_[1];
+        sum += u.weights[p[2]] = std::exp(-options.fall * (x * x + y * y));
+    }
+    for (float& w : u.weights) w /= sum;
     for (int v = 0; v < 2; v++) {
         const int e = v < views.count ? v : 0;
         const gr::Mat4 m = between(views.view_proj[e], before_.view_proj[e], views.eye[e]);
