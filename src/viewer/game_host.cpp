@@ -10,7 +10,7 @@ namespace iso {
 namespace {
 GameHost host;
 std::string given[3];
-int (*run)(int, char**, void (*)(const LiveFrame*, const LiveObject*, const uint64_t*));
+int (*run)(int, char**, void (*)(const LiveFrame*, const LiveObject*, const uint64_t*, const float*));
 void (*say_pad)(const int16_t*, uint32_t);
 } // namespace
 
@@ -37,8 +37,8 @@ GameHost& GameHost::start(const std::string& libraries, const std::string& playe
     return host;
 }
 
-void GameHost::scene(const LiveFrame* frame, const LiveObject* changed, const uint64_t* removed) {
-    Scene s{*frame, {changed, changed + frame->changed}, {removed, removed + frame->removed}};
+void GameHost::scene(const LiveFrame* frame, const LiveObject* changed, const uint64_t* removed, const float* bones) {
+    Scene s{*frame, {changed, changed + frame->changed}, {removed, removed + frame->removed}, {bones, bones + size_t(frame->bones) * 12}};
     const std::lock_guard held(host.lock_);
     host.waiting_.push_back(std::move(s));
 }

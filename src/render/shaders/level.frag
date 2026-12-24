@@ -42,7 +42,7 @@ layout(set = 3, binding = 1) uniform Material {
     vec4 glass;    // a pane's tint and density
     uvec4 flags;
 };
-const uint NORMAL = 1u, DIELECTRIC = 2u, METAL_MASK = 4u, EMISSIVE = 8u, ALPHA_MAP = 16u, ALPHA_RED = 32u, GLASS = 64u, VERTEX_COLOR = 128u, GRAY = 256u, BLENDED = 512u;
+const uint NORMAL = 1u, DIELECTRIC = 2u, METAL_MASK = 4u, EMISSIVE = 8u, ALPHA_MAP = 16u, ALPHA_RED = 32u, GLASS = 64u, VERTEX_COLOR = 128u, GRAY = 256u, BLENDED = 512u, EYE = 1024u;
 
 float brightness(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
 float squared(float x) { return x * x; }
@@ -71,6 +71,12 @@ void main() {
     const vec4 texel = texture(t_diffuse, v_uv * tint.w, eye[0].w);
     vec3 albedo = texel.rgb * texel.rgb;
     if ((has & GRAY) != 0u) albedo = vec3(brightness(albedo));
+    if ((has & EYE) != 0u) { // the iris on the white: its picture's red, green and blue are each a tint's share
+        const vec2 at = (v_uv - 0.5) / emission.w;
+        const vec3 share = texture(t_alpha, at + 0.5, eye[0].w).rgb;
+        const vec3 iris = numbers.rgb * share.r * share.r + emission.rgb * share.g * share.g + glass.rgb * share.b * share.b;
+        albedo = mix(iris, albedo, smoothstep(0.5 * (1.0 - glass.w), 0.5, length(at)));
+    }
     albedo *= tint.rgb * v_scale.rgb;
     float alpha = texel.a;
     if ((has & VERTEX_COLOR) != 0u) albedo *= v_color.rgb;

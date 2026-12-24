@@ -28,6 +28,23 @@ None of that code is here: the shaders in `src/render/shaders` are ours, written
 - **Decals** (feature 43) blend by alpha and do not write depth.
 - **A placement's constants**: 0 vertex color scale, 16 diffuse scale, 48 atlas offset and scale, 72 an offset before it.
 
+
+## Characters
+
+Bent on the GPU: a second build of `level.vert` reads each vertex's four bones from the frame's (`SKINNED`). Only the running game
+places them (SCENE.md). Every skinned mesh of the level is loaded with it: 349 parts, 336,000 vertices in the first one.
+
+Families 20 (clothes), 21 (skin), 22 (hair), 23 (eyes) and 60 (from afar) are drawn by the surfaces' rules, with their own textures
+and parameters: `kFamilies` in `level_renderer.cpp`. Beside that:
+
+- **Eyes**: the iris lies on the white where the UVs are near their middle; parameter 1 is its size, 3 its edge. Its picture's red,
+  green and blue are the shares of three tints (7, 8, 9).
+- **Hair** is cut out at half its alpha, both sides drawn.
+- **Skin**: the specular picture says where it shines. How much (4% reflected) is our choice, as are the eyes' 4% and gloss.
+
+Not there: light through skin, hair's own highlight, dirt and second layers, the eye's depth, wrinkles, motion vectors for what moves.
+A part is culled by a sphere about where its character stands.
+
 ## Lights
 
 A light is a placement drawn with family 27; `formats/lights.h` has its constants.
@@ -155,7 +172,7 @@ with what is behind it.
 ## Not done yet
 
 The game's indirect light (`radiosity_runtime.bin`; a flat ambient stands in), light shadows and gobos, diffuse bias and
-area lights, environment maps, dirt, second layers, parallax, fog, terrain and its blends (family 52), particles, characters' shaders,
+area lights, environment maps, dirt, second layers, parallax, fog, terrain and its blends (family 52), particles, the characters' shaders' own rules,
 the game's exposure and tone curve.
 
 ## Handedness

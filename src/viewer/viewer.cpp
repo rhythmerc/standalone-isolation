@@ -113,14 +113,17 @@ struct Recording {
     LiveFrame frame{};
     std::vector<LiveObject> changed;
     std::vector<uint64_t> removed;
+    std::vector<float> bones;
     explicit Recording(const std::string& path) : file(path, std::ios::binary) { if (!file) throw std::runtime_error("no " + path); }
     bool next() {
         if (!file.read(reinterpret_cast<char*>(&frame), sizeof frame)) return false;
-        if (frame.magic != LIVE_MAGIC || frame.changed > 1000000 || frame.removed > 1000000) throw std::runtime_error("not a recording of the game's scene");
+        if (frame.magic != LIVE_MAGIC || frame.changed > 1000000 || frame.removed > 1000000 || frame.bones > 1000000) throw std::runtime_error("not a recording of the game's scene");
         changed.resize(frame.changed);
         removed.resize(frame.removed);
         file.read(reinterpret_cast<char*>(changed.data()), std::streamsize(changed.size() * sizeof(LiveObject)));
         file.read(reinterpret_cast<char*>(removed.data()), std::streamsize(removed.size() * 8));
+        bones.resize(size_t(frame.bones) * 12);
+        file.read(reinterpret_cast<char*>(bones.data()), std::streamsize(bones.size() * 4));
         return bool(file);
     }
 };
@@ -408,7 +411,7 @@ int run_headset(Options& o) {
                 temporal->restart();
             }
             const Uint64 began = SDL_GetTicksNS();
-            if (level) level->follow(s.frame, s.changed.data(), s.removed.data());
+            if (level) level->follow(s.frame, s.changed.data(), s.removed.data(), s.bones.data());
             follow_ms += double(SDL_GetTicksNS() - began) / 1e6;
         }
         // The seat: its origin at `at`, facing the heading. A seated point's z runs backwards, the game's ahead.
@@ -498,8 +501,8 @@ int run_headset(Options& o) {
                         (record_ms - before.record) / n, (cull_ms - before.cull) / n, (draws - before.draws) / size_t(n), (triangles - before.triangles) / size_t(n) / 1000, double(o.at.x), double(o.at.y), double(o.at.z), double(o.heading));
             if (game) {
                 const LiveStats now_live = level ? level->live_stats() : LiveStats{};
-                std::printf("game: %d scenes, the last %u of %s, %u objects (%zu followed), %zu lights, eye %.2f %.2f %.2f; following %.2f ms and lights %.2f a frame\n", scenes - before.scenes, live.number, live.level, live.objects,
-                            now_live.followed, now_live.lights, double(live.eye[0]), double(live.eye[1]), double(live.eye[2]), (follow_ms - before.follow) / n, now_live.light_ms);
+                std::printf("game: %d scenes, the last %u of %s, %u objects (%zu followed, %zu of characters), %zu lights, eye %.2f %.2f %.2f; following %.2f ms and lights %.2f a frame\n", scenes - before.scenes, live.number, live.level, live.objects,
+                            now_live.followed, now_live.figures, now_live.lights, double(live.eye[0]), double(live.eye[1]), double(live.eye[2]), (follow_ms - before.follow) / n, now_live.light_ms);
             }
             char times[160];
             std::snprintf(times, sizeof times, "%.0f frames/s drawn, GPU %.1f ms (%.0f%% busy), %zu draws, %zuk triangles", n * 1e9 / double(now - since), loads ? busy / loads * double(now - since) / 1e6 / n : 0.0, loads ? busy / loads * 100 : 0.0, (draws - before.draws) / size_t(n), (triangles - before.triangles) / size_t(n) / 1000);
@@ -858,11 +861,11 @@ int main(int argc, char** argv) try {
                 int read = 0;
                 while (r.frame.number < uint32_t(o.live_at) && r.next()) {
                     const Uint64 t = SDL_GetTicksNS();
-                    level.follow(r.frame, r.changed.data(), r.removed.data());
+                    level.follow(r.frame, r.changed.data(), r.removed.data(), r.bones.data());
                     spent += double(SDL_GetTicksNS() - t) / 1e6, read++;
                 }
-                views = view_from(r.frame, float(o.width) / float(o.height));
-                std::printf("live: frame %u of %s, %u objects, %zu are placements; others by type:", r.frame.number, r.frame.level, r.frame.objects, level.live_stats().followed);
+                if (o.at.x == 0 && o.at.y == 0 && o.at.z == 0) views = view_from(r.frame, float(o.width) / float(o.height)); // (--at: from there instead)
+                std::printf("live: frame %u of %s, %u objects, %zu are placements, %zu characters' parts; others by type:", r.frame.number, r.frame.level, r.frame.objects, level.live_stats().followed, level.live_stats().figures);
                 for (size_t n : level.live_stats().strangers) std::printf(" %zu", n);
                 std::printf("; following %.3f ms a frame\n", spent / std::max(read, 1));
             }

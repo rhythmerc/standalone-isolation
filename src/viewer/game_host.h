@@ -13,7 +13,7 @@ namespace iso {
 
 class GameHost {
 public:
-    struct Scene { LiveFrame frame; std::vector<LiveObject> changed; std::vector<uint64_t> removed; };
+    struct Scene { LiveFrame frame; std::vector<LiveObject> changed; std::vector<uint64_t> removed; std::vector<float> bones; };
 
     // `libraries`: libgame.so, lifted.so and the rest; `player`: the install (bin, lib, share); `settings`: NAME=VALUE for it.
     // Throws when it cannot start. One a process, and it stays until the process ends.
@@ -26,7 +26,7 @@ public:
     void pad(const int16_t (&axes)[6], uint32_t buttons);
 
 private:
-    static void scene(const LiveFrame* frame, const LiveObject* changed, const uint64_t* removed);
+    static void scene(const LiveFrame* frame, const LiveObject* changed, const uint64_t* removed, const float* bones);
     std::mutex lock_;
     std::vector<Scene> waiting_;
 };

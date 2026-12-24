@@ -61,7 +61,7 @@ files. They must be there, not on shared storage.
 
 First level (`bsp_torrens`, the opening, headset lying still; 2026-12-24): the game and the view both at 36 a second; the GPU
 19 to 22 ms a drawn frame; the CPU, all threads together, 32 to 34 ms a frame, of them the game's main thread 15, its OpenGL
-thread 12 and ours 2.4. Following the scene takes 0.02 ms, the lights 0.17 ms. The level is reached 97 s after the start, most of
+thread 12 and ours 2.4. Following the scene takes 0.03 ms, the lights 0.2 ms. Memory: 3.2 GB in all. The level is reached 97 s after the start, most of
 it films and menus stepped through by a script.
 
 ## Measured (Quest 3, 2026-12-23)

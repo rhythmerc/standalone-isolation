@@ -5,7 +5,7 @@
 #include <string.h>
 #include <time.h>
 
-enum { WORLD = 0x4468320, VIEWS = WORLD + 0xF2B0, PARTS = WORLD + 0x1A50, BUCKETS = 0x455E2C0, BUCKET_COUNT = 0x45602C0, LEVEL = 0x402CCE0 };
+enum { WORLD = 0x4468320, VIEWS = WORLD + 0xF2B0, PARTS = WORLD + 0x1A50, BUCKETS = 0x455E2C0, BUCKET_COUNT = 0x45602C0, LEVEL = 0x402CCE0, CHARACTERS = 0x4024F60, MOST_BONES = 7200 };
 #define AT(type, address) (*(const type*)(uintptr_t)(address))
 
 typedef struct { LiveObject last; uint32_t seen; } Known;
@@ -13,6 +13,7 @@ static Known* known;       // open addressing by id; id 0: free
 static uint32_t size, used, number;
 static LiveObject* changed;
 static uint64_t* removed;
+static float bones[MOST_BONES][12];
 
 static Known* find(uint64_t id) {
     uint32_t k = (uint32_t)((id * 0x9E3779B97F4A7C15ull) >> 40) & (size - 1);
@@ -31,7 +32,26 @@ static void resize(uint32_t to) { // (drops the ones that are gone, too)
     free(was);
 }
 
-int scene_read(LiveFrame* f, const LiveObject** objects, const uint64_t** gone) {
+// Every character's bones, where the game itself would have them in its one buffer: an object's own offset is into that.
+static uint32_t read_bones(void) {
+    const uint64_t holder = AT(uint64_t, CHARACTERS), all = holder ? AT(uint64_t, holder + 0xF8) : 0;
+    if (!all) return 0;
+    const uint64_t list = AT(uint64_t, all + 8);
+    uint32_t end = 0;
+    for (uint32_t i = 0; i < AT(uint32_t, all + 0x10); i++) {
+        const uint64_t one = AT(uint64_t, list + 8 * (uint64_t)i), from = one ? AT(uint64_t, one + 0x150) : 0;
+        if (!from) continue;
+        const uint32_t first = AT(uint32_t, one + 0x114) / 48, count = AT(uint32_t, one + 0x130);
+        if (count > MOST_BONES || first > MOST_BONES - count) continue;
+        const float* m = (const float*)(uintptr_t)from; // (four rows of four, for row vectors)
+        for (uint32_t b = first; b < first + count; b++, m += 16)
+            for (int r = 0; r < 3; r++) for (int k = 0; k < 4; k++) bones[b][r * 4 + k] = m[k * 4 + r];
+        if (first + count > end) end = first + count;
+    }
+    return end;
+}
+
+int scene_read(LiveFrame* f, const LiveObject** objects, const uint64_t** gone, const float** posed) {
     const uint64_t views = AT(uint64_t, VIEWS), parts = AT(uint64_t, PARTS);
     if (!views || !parts) return 0;
     uint64_t view = 0;
@@ -70,6 +90,12 @@ int scene_read(LiveFrame* f, const LiveObject** objects, const uint64_t** gone) 
             o.id = at, o.first = (uint32_t)((red - parts) / 32), o.count = AT(uint8_t, at + 0x40), o.type = type;
             o.hidden = AT(uint8_t, culling + 8 * (uint64_t)i + 6) & 0x19;
             memcpy(o.rows, (const void*)(uintptr_t)at, sizeof o.rows);
+            if (type == 4) { // a character's part: its tints are colors alone, what follows each is another's
+                static const float plain[20] = {1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0};
+                memcpy(o.constants, plain, sizeof plain);
+                memcpy(o.constants, (const void*)(uintptr_t)(at + 0x50), 12), memcpy(o.constants + 16, (const void*)(uintptr_t)(at + 0x60), 12);
+                o.pose = AT(uint32_t, at + 0xD0) / 48, o.bones = AT(uint8_t, at + 0xD8);
+            } else
             // (types that keep less than all of the constants have others' values after theirs: only what the type has)
             memcpy(o.constants, (const void*)(uintptr_t)(at + 0x50), type == 0 ? 112 : 80);
             Known* const k = find(at);
@@ -82,6 +108,7 @@ int scene_read(LiveFrame* f, const LiveObject** objects, const uint64_t** gone) 
     }
     for (uint32_t i = 0; i < size; i++)
         if (known[i].last.id && known[i].seen == number - 1 && number > 1) removed[f->removed++] = known[i].last.id;
-    *objects = changed, *gone = removed;
+    f->bones = read_bones();
+    *objects = changed, *gone = removed, *posed = bones[0];
     return 1;
 }

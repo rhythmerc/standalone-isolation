@@ -80,7 +80,9 @@ Level load_level(const std::filesystem::path& folder) {
     const size_t names = in.at;
     in.skip(names_size);
     level.submeshes.resize(count);
-    for (Submesh& s : level.submeshes) {
+    std::vector<std::array<uint32_t, 2>> bones(count); // where in the list of bones, how many
+    for (size_t i = 0; i < count; i++) {
+        Submesh& s = level.submeshes[i];
         s.model = text_at(header, names, names_size, in.get<uint32_t>());
         in.skip(4);
         s.name = text_at(header, names, names_size, in.get<uint32_t>());
@@ -93,15 +95,24 @@ Level load_level(const std::filesystem::path& folder) {
         s.next_lod = in.get<int32_t>();
         s.material = in.get<int32_t>();
         s.flags = in.get<uint32_t>();
-        in.skip(16); // collision proxy, unknown, weighted collision, bones
+        in.skip(12); // collision proxy, unknown, weighted collision
+        bones[i][0] = in.get<uint32_t>();
         s.format = in.get<uint16_t>();
         in.skip(4); // the partial format, unknown
         s.scale = in.get<uint16_t>();
         in.skip(2); // morph targets
         s.vertices = in.get<uint16_t>();
         s.indices = in.get<uint16_t>();
-        in.skip(2); // bone count
+        bones[i][1] = in.get<uint16_t>();
         if (s.format >= level.formats.size()) throw std::runtime_error("a submesh without a vertex format");
+    }
+
+    const uint32_t listed = in.get<uint32_t>();
+    for (size_t i = 0; i < count; i++) {
+        const auto [first, many] = bones[i];
+        if (!many) continue;
+        if (first > listed || many > listed - first || in.at + listed > header.size()) throw std::runtime_error("models_level.bin: bones outside the list");
+        level.submeshes[i].bones.assign(header.begin() + ptrdiff_t(in.at + first), header.begin() + ptrdiff_t(in.at + first + many));
     }
 
     const Bytes pak = read_file(folder / "renderable/level_models.pak");
@@ -208,6 +219,12 @@ Mesh decode(const Submesh& s, const VertexFormat& format) {
         for (uint32_t v = 0; v < s.vertices; v++)
             for (const Attribute& a : format) {
                 if (a.stream != stream) continue;
+                if ((a.usage == 2 || a.usage == 3) && a.index == 0 && type_size(a.type) == 4) { // weights; bones
+                    auto four = in.get<std::array<uint8_t, 4>>();
+                    if (a.usage == 3) for (uint8_t& b : four) b = b < s.bones.size() ? s.bones[b] : 0;
+                    (a.usage == 2 ? mesh.weights : mesh.bones).push_back(four);
+                    continue;
+                }
                 const auto c = component(in, a.type);
                 if (a.usage == 1 && a.index == 0) mesh.positions.push_back({c[0] * s.scale, c[1] * s.scale, c[2] * s.scale}), mesh.sides.push_back(c[3]);
                 if (a.usage == 4 && a.index == 0) mesh.normals.push_back({c[0], c[1], c[2]});

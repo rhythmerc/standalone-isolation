@@ -23,16 +23,35 @@ through pointers, so ours can go after one (`guest_after`). We read the scene af
 | A bucket | +4 in use, +0x10 count, +0x18 objects, +0x30 culling (8 bytes each; byte 6 & 0x19: not shown, 2: always), +0x60 last matrices (80 bytes each), +0x78 bounds (64 bytes each) |
 | An object | +0 its place, three rows of four; +0x30 its type (4 bits), bucket (9), place in it; +0x38 its first part, +0x40 how many; +0x50 its constants, as in `models.mvr` at 64 |
 
-Types: 0 lights; 3, 5, 6, 7 and 8 surfaces and what lies on them; 4 the parts of characters (their pose is elsewhere, not read yet);
+Types: 0 lights; 3, 5, 6, 7 and 8 surfaces and what lies on them; 4 the parts of characters (below);
 1 and 2 are laid out in another way (particles; not read yet).
 
 Of the 5,761 objects in the first level's memory 5,200 were in the very place, with the very parts, of a placement in `models.mvr`.
+
+## Characters
+
+Their parts are objects of type 4, whose own place says only where the character stands. What bends them is a list of bones.
+
+| What | Where |
+|---|---|
+| Characters | pointer at 0x4024F60, there +0xF8: pointers at +8, how many at +0x10 |
+| A character | +0x150 its bones, 4 x 4 each for row vectors; +0x130 how many; +0x114 where they go in the frame's one buffer, in bytes of 48 a bone |
+| A character's part | +0xD0 where its character's bones are in that buffer, +0xD4 the last frame's, +0xD8 how many (a byte) |
+
+- The bones are ready to use: from the mesh at rest to the world. The game copies them, three rows of four each, in
+  `CHARACTER_TRANSFER_COPY` (0xb99c20, through 0x114f230). We read them at the same moment as the rest.
+- A skinned mesh has four bones and four weights a vertex, adding up to 255; a vertex's bone is a place in the submesh's own list
+  of the skeleton's (nearly always all of them in order: 17,488 of 17,771 submeshes).
+- Of a part's constants only the two tints' colors are its own.
+- What is hidden (collision shapes, one of Ripley's two pairs of arms) is hidden by the same culling bits as the rest.
+
+In the first level: 697 bones, 65 parts drawn as characters', all but four of type 4.
 
 ## Handing it over
 
 `tools/recomp/runtime/scene.c` reads the camera and the objects of the buckets in use, and passes on those that changed since the
 last frame and those that are gone (`src/scene/live.h`). In the first level: 1,134 objects, about 25 changed a frame,
-0.41 ms on the Quest.
+0.44 ms on the Quest, characters' bones with them.
 
 `LevelRenderer` made with `live` shows nothing of the level until it is told to. `follow` finds the placement each object is
 (the same parts, the nearest), and from then on moves, hides and tints that. Lights are the game's alone: a grid of
@@ -43,5 +62,5 @@ To work on it without the headset: `ISO_SCENE=<file>` with `quest_run` records a
 
 ## Next
 
-1. Characters: their poses, and skinning.
+1. Characters: the game's own rules for skin, hair and eyes; the four parts that are not drawn (skin occlusion); morph targets.
 2. Objects that are no placement of the level (5 in the first one, beside characters), particles, and the menus.

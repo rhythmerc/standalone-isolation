@@ -1,5 +1,5 @@
 #version 450
-// A level's surfaces, instanced. MULTIVIEW: both eyes in one pass.
+// A level's surfaces, instanced. MULTIVIEW: both eyes in one pass. SKINNED: a character's, bent by its bones.
 #ifdef MULTIVIEW
 #extension GL_EXT_multiview : require
 #endif
@@ -15,6 +15,11 @@ layout(location = 8) in vec4 a_vertex_scale; // and its own scales of the vertex
 layout(location = 9) in vec4 a_diffuse_scale;
 layout(location = 10) in vec4 a_atlas; // and its part of the pictures: offset, scale
 
+#ifdef SKINNED
+layout(location = 11) in uvec4 a_bones;
+layout(location = 12) in vec4 a_weights;
+layout(std430, set = 0, binding = 0) readonly buffer Bones { vec4 bones[]; }; // three rows each, the mesh at rest to the world
+#endif
 layout(set = 1, binding = 0) uniform Views { mat4 view_proj[2]; };
 
 layout(location = 0) out vec3 v_pos;
@@ -24,7 +29,8 @@ layout(location = 3) out vec2 v_uv;
 layout(location = 4) out vec4 v_color;
 layout(location = 5) out vec4 v_scale;
 
-vec3 turn(vec3 d) { return vec3(dot(a_row0.xyz, d), dot(a_row1.xyz, d), dot(a_row2.xyz, d)); }
+vec4 row0, row1, row2;
+vec3 turn(vec3 d) { return vec3(dot(row0.xyz, d), dot(row1.xyz, d), dot(row2.xyz, d)); }
 
 void main() {
 #ifdef MULTIVIEW
@@ -32,8 +38,18 @@ void main() {
 #else
     const int view = 0;
 #endif
+#ifdef SKINNED
+    const uvec4 at = (uvec4(uint(a_row0.x)) + a_bones) * 3u; // (its first bone, in the place of its placement)
+    row0 = bones[at.x] * a_weights.x + bones[at.y] * a_weights.y + bones[at.z] * a_weights.z + bones[at.w] * a_weights.w;
+    row1 = bones[at.x + 1u] * a_weights.x + bones[at.y + 1u] * a_weights.y + bones[at.z + 1u] * a_weights.z + bones[at.w + 1u] * a_weights.w;
+    row2 = bones[at.x + 2u] * a_weights.x + bones[at.y + 2u] * a_weights.y + bones[at.z + 2u] * a_weights.z + bones[at.w + 2u] * a_weights.w;
+#else
+    row0 = a_row0;
+    row1 = a_row1;
+    row2 = a_row2;
+#endif
     const vec4 p = vec4(a_pos, 1.0);
-    v_pos = vec3(dot(a_row0, p), dot(a_row1, p), dot(a_row2, p));
+    v_pos = vec3(dot(row0, p), dot(row1, p), dot(row2, p));
     v_normal = turn(a_normal.xyz);
     v_tangent = vec4(turn(a_tangent.xyz), a_tangent.w);
     v_uv = a_uv * a_atlas.zw + a_atlas.xy;

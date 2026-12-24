@@ -21,6 +21,7 @@ struct Submesh {
     int next_model, next_lod, material; // the next submesh of its LOD, the first of the next LOD (-1: none)
     uint32_t flags;
     uint16_t format, scale, vertices, indices;
+    std::vector<uint8_t> bones; // a skinned one's: a vertex's bone n is the skeleton's bones[n]
     Bytes data; // empty: not in this level's pak
 };
 
@@ -29,6 +30,7 @@ struct Mesh {
     std::vector<float> sides; // the bitangent is cross(tangent, normal) times this
     std::vector<std::array<float, 4>> colors;
     std::vector<std::array<float, 2>> uvs;
+    std::vector<std::array<uint8_t, 4>> bones, weights; // a skinned one's: the skeleton's bones, weights that add up to 255
     std::vector<uint16_t> indices;
 };
 
