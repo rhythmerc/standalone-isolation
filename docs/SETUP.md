@@ -9,7 +9,7 @@ The game is the player's own. Two ways to get it to the headset, both options:
 | Part | State |
 |---|---|
 | Sign in, ownership, download (`src/steam`, `iso_steam`) | built; not yet run against Steam |
-| Stand-in for Steam's library (`tools/steam/standin.c`) | built; the game with a record not yet run |
+| Stand-in for Steam's library (`tools/steam/standin.c`) | built; the game runs with it to its menu, original and lifted |
 | Recompiling on the headset | not started: see below |
 | Screens in the headset; the PC's installer | not started |
 
@@ -22,6 +22,7 @@ The original asks Steam when it starts. A headset has no Steam, so it is asked o
 - `tools/steam/owned.c` asks a running Steam program on a PC instead.
 - The record holds the app's number, the language and the DLC owned, and nothing about the account.
 - The stand-in answers the game from it. No record: "Steam is not running", and the game leaves, as the original does.
+- What the game saves to Steam's cloud, the stand-in keeps in a folder on the device.
 - The sign-in's token is kept in the app's own folder, readable by its owner only (`iso_steam logout` forgets it). The
   program never sees a password.
 

@@ -13,6 +13,7 @@ RESULTS = ['rax', 'rdx']
 OUTSIDE = ('syscall', 'cpuid', 'rdtsc', 'int', 'hlt', 'ud2', 'xgetbv')
 PLAIN_HELPERS = re.compile(r'^(flags_\w+|op_(shl|shr|sar|rol|ror|inc|dec|neg|bsf|bsr|imul\w*|bt\w?|shld|shrd|adc|sbb)|push64|pop64|sse_compare|dispatch|guest_(trap|rdtsc|cpuid|mxcsr))$')
 
+MMX = set(re.findall(r'(?:LANES\(|mmx_)(p\w+)', open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'runtime', 'mmx.h')).read()))
 
 class Unsupported(Exception):
     pass
@@ -141,7 +142,54 @@ class GameLifter(Lifter):
             k = self._xi(ops[0])
             return ['{ XMM _s = %s; int32_t _a = sse_cvtt_i32(_s.f64[0]), _b = sse_cvtt_i32(_s.f64[1]);'
                     ' c->xmm[%d].i32[0] = _a; c->xmm[%d].i32[1] = _b; c->xmm[%d].u64[1] = 0; }' % (self._xm(insn, ops[1]), k, k, k)]
+        if m == 'emms' or any(self.is_mm(insn, o) for o in ops): return self.mmx(insn)
+        if m in ('psadbw', 'palignr', 'mpsadbw'):
+            k, how = self._xi(ops[0]), ', %d' % (ops[2].imm & 255) if len(ops) > 2 else ''
+            return ['c->xmm[%d] = sse_%s(c->xmm[%d], %s%s);' % (k, m, k, self._xm(insn, ops[1]), how)]
+        if m[0] == 'f' and (m in ('fprem', 'fnstsw', 'fnstcw', 'fldcw', 'fld1', 'fldz') or m in ('fld', 'fst', 'fstp', 'fxch')): return self.x87(insn)
         return super().translate(insn, labels)
+
+    def is_mm(self, insn, op): return op.type == X86_OP_REG and re.fullmatch(r'mm\d', insn.reg_name(op.reg)) is not None
+
+    def mmx(self, insn):
+        m, ops = insn.mnemonic, insn.operands
+        if m == 'emms': return ['/* emms */']
+        mm = lambda o: 'mm64[%s]' % insn.reg_name(o.reg)[2:]
+        def value(o):
+            if o.type == X86_OP_IMM: return str(o.imm & 255)
+            if o.type == X86_OP_MEM: return 'mm_load(%s, %d)' % (self.addr_expr(insn, o), o.size)
+            return mm(o) if self.is_mm(insn, o) else '(uint64_t)(%s)' % self.src(insn, o)
+        d, s = ops[0], ops[1]
+        if m in ('movq', 'movd'):
+            if self.is_mm(insn, d): return ['%s = %s;' % (mm(d), value(s))]
+            if d.type == X86_OP_MEM: return ['mm_store(%s, %s, %d);' % (self.addr_expr(insn, d), mm(s), d.size)]
+            return [self.dst_write(insn, d, mm(s))]
+        if m == 'movdq2q': return ['%s = c->xmm[%d].u64[0];' % (mm(d), self._xi(s))]
+        if m == 'pshufw': return ['%s = mmx_pshufw(%s, %s);' % (mm(d), value(s), value(ops[2]))]
+        if m == 'pextrw': return [self.dst_write(insn, d, '(uint16_t)(%s >> %d)' % (mm(s), 16 * (ops[2].imm & 3)))]
+        if m not in MMX or not self.is_mm(insn, d) or len(ops) != 2: raise Unsupported('%s %s' % (m, insn.op_str))
+        return ['%s = mmx_%s(%s, %s);' % (mm(d), m, mm(d), value(s))]
+
+    def x87(self, insn):
+        m, ops = insn.mnemonic, insn.operands
+        st = lambda i: 'x87.st[(x87.top + %s) & 7]' % i
+        place = lambda: re.sub(r'\D', '', insn.reg_name(ops[-1].reg)) or '0' # st(n)
+        if m == 'fprem': return ['x87_prem(&x87);']
+        if m == 'fnstsw': return [self.dst_write(insn, ops[0], 'x87_status(&x87)')]
+        if m == 'fnstcw': return [self.dst_write(insn, ops[0], 'guest_x87_control')]
+        if m == 'fldcw': return ['guest_x87_control = (uint16_t)((%s) | 0x40);' % self.src(insn, ops[0])]
+        if m in ('fld1', 'fldz'): return ['x87_push(&x87, %s);' % m[-1].replace('z', '0')]
+        if m == 'fxch': return ['x87_swap(&x87, %s);' % place()]
+        pop = [' x87_pop(&x87);'] if m == 'fstp' else []
+        if ops[0].type == X86_OP_REG:
+            if m == 'fld': return ['{ const long double _v = %s; x87_push(&x87, _v); }' % st(place())]
+            return ['%s = %s;' % (st(place()), st(0))] + pop
+        at, kind = self.addr_expr(insn, ops[0]), {4: 'float', 8: 'double'}.get(ops[0].size)
+        if m == 'fld':
+            if not kind: return ['x87_push(&x87, x87_load80(%s));' % at]
+            return ['{ %s _v; memcpy(&_v, (const void*)(uintptr_t)(%s), %d); x87_push(&x87, _v); }' % (kind, at, ops[0].size)]
+        if not kind: return ['x87_store80(%s, %s);' % (at, st(0))] + pop
+        return ['{ const %s _v = (%s)%s; memcpy((void*)(uintptr_t)(%s), &_v, %d); }' % (kind, kind, st(0), at, ops[0].size)] + pop
 
     def body(self, va):
         """The function's statements: labels, and dispatch(c, address) where it calls, followed by return where it jumps."""
@@ -172,6 +220,8 @@ class GameLifter(Lifter):
                 out.append('    ' + re.sub(r'goto L_0*([0-9A-F]+);', r'goto L_\1;', line))
         if insns[-1].mnemonic.split()[-1] not in ('ret', 'jmp', 'ud2', 'hlt'):
             out.append('    dispatch(c, 0x%Xull); return;' % (insns[-1].address + insns[-1].size))
+        if any('mm64[' in line for line in out): out.insert(0, '    uint64_t mm64[8] = {0};')
+        if any('x87' in line for line in out): out.insert(0, '    X87 x87 = {0};')
         return '\n'.join(out)
 
     def plain(self, va, body):
@@ -226,5 +276,7 @@ PRELUDE = '''#include <math.h>
 #define inline inline __attribute__((always_inline))
 #include "cpu64.h"
 #define g_image_delta 0
+#include "x87.h"
+#include "mmx.h"
 static inline int16_t clamp16(int v) { return (int16_t)(v < -32768 ? -32768 : v > 32767 ? 32767 : v); }
 '''

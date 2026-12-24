@@ -25,6 +25,7 @@ int64_t g_image_delta = 0; // the image is mapped at its own address
 
 enum { ARENA = 1 << 17, STACK = ARENA - 8192 };
 static uint8_t *arena, start_mem[ARENA], native_mem[ARENA];
+__thread uint16_t guest_x87_control = 0x37F; // (runtime/x87.h)
 static sigjmp_buf escape;
 static void on_signal(int s) { siglongjmp(escape, s); }
 #ifdef __x86_64__
@@ -58,6 +59,8 @@ __asm__(
 "just_return:\n ret\n"
 );
 extern const uint8_t just_return[];
+// After an original: what it may leave changed that the C around it counts on (MMX's hold on the x87 stack, rounding).
+static void settle(void) { const uint32_t usual = 0x1f80; __asm__ volatile("cld\n fninit\n ldmxcsr %0" :: "m"(usual)); }
 #endif
 
 static uint64_t seed = 88172645463325252ull;
@@ -202,7 +205,7 @@ int main(int argc, char** argv) {
             const int ns = sigsetjmp(escape, 1);
             if (!ns) { watchdog(20); run_native(&n, cases[k].va); }
             watchdog(0);
-            __asm__ volatile("cld");
+            settle();
             if (ns) continue; // the original does not run from this state
             memcpy(native_mem, arena, ARENA);
             const double expected_ns = 0;
@@ -220,6 +223,7 @@ int main(int argc, char** argv) {
             void (*const ways[2])(CPU*) = {cases[k].lifted, cases[k].local};
             for (int way = 0; way < 2 && !bad; way++) {
                 CPU l = begin;
+                guest_x87_control = 0x37F;
                 memcpy(arena, start_mem, ARENA);
                 memcpy(arena + STACK - 8, &back, 8); // what the call pushed
                 const int ls = sigsetjmp(escape, 1);
@@ -264,7 +268,7 @@ int main(int argc, char** argv) {
                 timed_va = cases[k].va;
                 its = timed(original, &begin, changes, count) - call;
                 original_ps = its > 0 && its < 2e6 ? (int)(its * 1000) : 0;
-                __asm__ volatile("cld");
+                settle();
 #endif
                 if (getenv("TIMES")) printf("TIME %#lx %.1f %.1f %.1f\n", (unsigned long)cases[k].va, its, plain, local);
                 original_ns += its, lifted_ns += plain, local_ns += local;

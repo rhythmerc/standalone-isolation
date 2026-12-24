@@ -39,6 +39,7 @@ _Static_assert(offsetof(CPU, xmm) == 184 && offsetof(CPU, r8) == 64, "CPU's layo
 extern __thread uint64_t iso_c_sp __attribute__((tls_model("initial-exec"))); // where this thread's C stack is free
 __thread uint64_t iso_c_sp, iso_entry __attribute__((tls_model("initial-exec")));
 static __thread CPU* current;
+__thread uint16_t guest_x87_control = 0x37F;
 static __thread uint64_t last_calls[8]; // into libraries
 static __thread unsigned last_call;
 

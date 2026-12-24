@@ -5,7 +5,7 @@
 Without --calls: functions that call nothing. With it: functions that call others, with everything they call lifted too.
 Everything written is derived from the game: it goes to an ignored folder and stays there.
 """
-import argparse, collections, concurrent.futures, os, random, subprocess, sys
+import argparse, collections, concurrent.futures, os, random, re, subprocess, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from image import Image
 from lift import GameLifter, Unsupported, PRELUDE, RUNTIME
@@ -18,6 +18,8 @@ ap.add_argument('--seed', type=int, default=1); ap.add_argument('--min', type=in
 ap.add_argument('--exact-reciprocals', action='store_true', help="the lifter's own rcpps and rsqrtps")
 ap.add_argument('--record', action='store_true', help='what the originals did, for the ARM64 build to replay (record.bin)')
 ap.add_argument('--arm64', help="the NDK's clang for it: builds lift_test_arm64 too")
+ap.add_argument('--unlisted', action='store_true', help='the hand-written functions, which the unwind tables leave out')
+ap.add_argument('--having', help='only functions with x87 instructions that start with one of these (fprem,...)')
 ap.add_argument('--part', default='1/1', help='k/n: the k-th of n parts of the sample, each its own out folder')
 a = ap.parse_args()
 
@@ -36,11 +38,18 @@ def under(va):
         if len(seen) > a.most: return None
     return seen
 
+if a.unlisted:
+    from lift_all import add_unlisted
+    listed = set(lifter.sizes)
+    add_unlisted(lifter)
+X87 = re.compile(b'[\xd8-\xdf]')
 random.seed(a.seed)
 order = [v for v, size in lifter.sizes.items() if a.min <= size <= 4096]
 random.shuffle(order)
 part, parts = map(int, a.part.split('/'))
 order = order[part - 1::parts]
+if a.unlisted: order = sorted(set(lifter.sizes) - listed)[part - 1::parts]
+if a.having: order = [v for v in lifter.sizes if any(i.mnemonic.startswith(tuple(a.having.split(','))) for i in (lifter.instructions(v) if v != 0x4e4eb0 and X87.search(image.read(v, lifter.sizes[v])) else ()))]
 count = a.count // parts
 picked, looked = {}, 0
 for va in order:
@@ -56,6 +65,8 @@ for va in sorted(set().union(*picked.values())):
     except (Unsupported, NotImplementedError) as e: bad[va] = str(e)
 table = [va for va, tree in picked.items() if not tree & bad.keys()]
 needed = sorted(set().union(*(picked[va] for va in table)))
+for va in needed: # (what follows a function's last instruction: never reached)
+    bodies[va] = re.sub(r'dispatch\(c, 0x([0-9A-F]+)ull\)', lambda m: m[0] if int(m[1], 16) in bodies else 'abort()', bodies[va])
 rough = {va for va in needed if 'sse_rcp' in bodies[va] or 'sse_rsqrt' in bodies[va]}
 print('lifted %d functions to test %d (%d instructions); not lifted %d' % (len(needed), len(table), sum(len(lifter.instructions(v)) for v in needed), len(bad)))
 for name, n in collections.Counter(bad.values()).most_common(12): print('  %d: %s' % (n, name))
@@ -90,7 +101,7 @@ exe = os.path.join(a.out, 'lift_test')
 FLAGS = '-O2 -fPIE -fwrapv -fno-strict-aliasing -ffp-contract=off -w'.split()
 def compile_one(job):
     compiler, source, to = job
-    return subprocess.run([compiler, *FLAGS, '-I', RUNTIME, '-c', source, '-o', to]).returncode
+    return subprocess.run([compiler, *FLAGS, '-I', RUNTIME, '-I', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'runtime'), '-c', source, '-o', to]).returncode
 targets = [('gcc', exe)] + ([(a.arm64, exe + '_arm64')] if a.arm64 else [])
 jobs = [(cc, s, '%s.%d.o' % (to, k)) for cc, to in targets for k, s in enumerate(sources)]
 with concurrent.futures.ThreadPoolExecutor(FILES) as pool:

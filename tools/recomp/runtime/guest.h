@@ -9,6 +9,7 @@
 #include "cpu64.h"
 #undef inline
 #define g_image_delta 0
+#include "x87.h"
 
 void dispatch(CPU* c, uint64_t to);       // calls what is at an address: lifted, or the machine's own
 void call_import(CPU* c, uint64_t slot);  // and what an import's slot holds

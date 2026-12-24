@@ -74,8 +74,8 @@ change to the lifter. `run_pc.sh` runs it.
   Before the first instruction all of the game's code is made not executable, so that what enters it, the entry point or a
   library's callback, faults and is sent to the lifted function. None of the original can run unseen.
 - Two stacks a thread: the game's own, which libraries it calls run on too, and one for the C functions.
-- An instruction that is not translated traps with its address. They are MMX and AVX (video and pictures, which have SSE
-  versions picked by `cpuid`; ours says there is no AVX) and some x87.
+- An instruction that is not translated traps with its address. They are AVX, which the game does not use when `cpuid` says
+  there is none (ours does), and a few of the system's.
 - **So far**: without Steam, the original starts, writes its preferences, finds no Steam and leaves. The lifted game does the
   same: the same messages and exit code, `preferences` the same byte for byte, five runs of five. A run goes out to
   libraries 1.86 million times (128 different functions) and back in 25,000 times. 0.86 s against 0.81.
@@ -83,9 +83,26 @@ change to the lifter. `run_pc.sh` runs it.
 Found on the way, wrong before without a word: `fs:` was read without the thread's base, and `lock add`, `lock sub` and the
 like and `xchg` were not atomic.
 
+### To the main menu (2026-12-23)
+
+With the stand-in for Steam's library (`tools/steam/standin.c`, SETUP.md) the lifted game plays its opening films, makes its
+save and shows the main menu, on a screen of its own (Xvfb, Mesa's software OpenGL): 50 threads, no crash in runs of 100 s.
+The original does the same there. The sandbox: `ISO_STEAM=<folder of the stand-in and a record> run_pc.sh ...`; the
+game's warning about the graphics card is answered with Return.
+
+What it took:
+
+- **x87** (`runtime/x87.h`): 543 instructions, nearly all an inlined `fmod`. The remainder is the processor's own on 20
+  million pairs. The control word is kept for each thread.
+- **MMX** (`runtime/mmx.h`) and psadbw, palignr, mpsadbw: libvpx's hand-written code, for the films. `lift_test.py --unlisted`
+  tests those functions: of 203, 118 ran from a random state, and all did the same as the original. They are about 26
+  times slower than the original's (built by gcc -O2 in the test), so the films start late. On the headset libvpx's own ARM
+  code is the better answer.
+- One known difference: MXCSR's note that a result was rounded is not kept.
+
 ## Next
 
-1. Past the Steam check, with Steam running: threads, pictures, sound, the menu. The check itself stays as it is.
+1. A level: start a game from the menu, and compare with the original.
 2. C++ exceptions: throwing through lifted functions is not done yet. A signal handler of the game's that interrupts lifted
    code would use the wrong place on the C stack.
 3. How much CPU time a frame of the game takes on the PC, original and lifted, for a forecast.

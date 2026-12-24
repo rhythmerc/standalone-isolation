@@ -64,17 +64,20 @@ def write(k):
         needed |= called
         out[0].append(text)
     path = os.path.join(a.out, 'src', 'part%04d.c' % k)
-    text = '#include "guest.h"\n' + CLAMP + ''.join('void M_%X(CPU*);\n' % v for v in sorted(needed)) + '\n'.join(out[0])
+    uses = any(w in t for t in out[0] for w in ('mm64[', 'sse_psadbw', 'sse_palignr', 'sse_mpsadbw'))
+    text = '#include "guest.h"\n' + ('#include "mmx.h"\n' if uses else '') + CLAMP + ''.join('void M_%X(CPU*);\n' % v for v in sorted(needed)) + '\n'.join(out[0])
     if not os.path.exists(path) or open(path).read() != text:
         with open(path, 'w') as f: f.write(text)
     return out[1]
 
 def compile_one(k):
     source, to = os.path.join(a.out, 'src', 'part%04d.c' % k), os.path.join(a.out, 'obj', 'part%04d.o' % k)
-    newest = max(os.path.getmtime(p) for p in (source, os.path.join(HERE, 'runtime', 'guest.h')))
+    with open(source) as f: text = f.read()
+    includes = ['guest.h'] + ['x87.h'] * ('X87 ' in text or 'guest_x87' in text) + ['mmx.h'] * ('"mmx.h"' in text)
+    newest = max(os.path.getmtime(p) for p in [source, *(os.path.join(HERE, 'runtime', h) for h in includes)])
     if os.path.exists(to) and os.path.getmtime(to) > newest: return 0
     print('.', end='', flush=True)
-    return subprocess.run([a.cc, *FLAGS, '-I', RUNTIME, '-I', os.path.join(HERE, 'runtime'), '-c', source, '-o', to]).returncode
+    return subprocess.run([a.cc, *FLAGS, *(['-O2'] if 'mmx.h' in includes else []), '-I', RUNTIME, '-I', os.path.join(HERE, 'runtime'), '-c', source, '-o', to]).returncode
 
 if __name__ == '__main__':
     ap = argparse.ArgumentParser()
