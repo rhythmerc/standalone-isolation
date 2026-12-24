@@ -222,9 +222,10 @@ void main() {
                 lit += light;
                 if (shape.w > 0.0) {
                     // (In full: on polished glass half precision drew it as bands.)
+                    // (`best` is clamped as a part of the strip: with its ends as they are, NVIDIA's compiler gives up on all of the shader.)
                     const vec3 r = reflect(-to_eye, n), line = direction.xyz;
                     const float a_r = dot(line, r);
-                    const float best = clamp((dot(way, r) * a_r - dot(way, line)) / max(1.0 - a_r * a_r, 1e-3), from, to);
+                    const float best = from + clamp(((dot(way, r) * a_r - dot(way, line)) / max(1.0 - a_r * a_r, 1e-3) - from) / (to - from), 0.0, 1.0) * (to - from);
                     const vec3 w = unit(way + line * best);
                     gleam += shine_of(light, lobe(dot(n, normalize(w + to_eye)), gloss_here) * max(dot(n, w), 0.0));
                 }
