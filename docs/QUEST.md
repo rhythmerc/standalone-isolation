@@ -24,7 +24,7 @@ The headset in developer mode, connected to adb (USB, or `adb connect <address>:
 by the load and at least 85%, no sharpening, space warp, foveation high), then what the debug panel was left at (`display.txt`, there too). So a run to compare
 settings must name each of them, or start after `adb shell rm` of that file.
 
-In the headset: the left stick walks, the right one turns and rises. **Y or Menu opens the debug panel**: the right
+In the headset: the left stick walks, the right one turns and rises. **Y or Menu opens the debug panel** (with the game: Menu held and the right stick clicked): the right
 controller points, its trigger or A clicks. It sets MSAA, temporal antialiasing (its sharpness and the new frame's share),
 the resolution (taken up as the slider is let go), sharpening, space warp and foveation, all at once and kept.
 
@@ -55,9 +55,49 @@ files. They must be there, not on shared storage.
   waits for ever.
 - The game waits for its own threads by turning on the spot (`pause`). A wait over 0.1 ms now sleeps between looks: the game's
   main thread went from 27 to 15 ms of CPU a frame at 36 a second, with nothing slower.
-- `ISO_PAD=1`: a controller is there. The app passes on the headset's; both sticks pressed in open the debug panel, as the
-  game has every button. `ISO_KEYS` can push the left stick too (`60:Stick*5`).
+- `ISO_PAD=1`: a controller is there: the headset's, below. `ISO_KEYS` can push the left stick too (`60:Stick*5`).
 - `ISO_FPS` holds the game to a rate. The game's frames and ours are not in step yet.
+
+### Controllers
+
+The Touch controllers are the gamepad the game expects (`src/viewer/touch_pad.h`), with its own default scheme (`input.xml`):
+
+| Touch | Gamepad | In the game |
+|---|---|---|
+| Left stick; its click | left stick; click | walk, move through menus; sprint |
+| Right stick; its click | right stick; click | look; crouch |
+| Triggers | triggers | left aims, right fires, throws, strikes |
+| Grips | shoulders | left peeks, right the motion tracker |
+| A, B, X, Y | the same | use, back, reload, torch |
+| Menu, tapped | Start | pause |
+| Menu, held 0.4 s | Back | the game's map and items |
+| Menu held + right stick | D-pad | left and right change weapon |
+| Menu held + right stick's click | (ours) | the debug panel |
+
+A whole gamepad connected to the headset goes to the game as it is. Rumble is not passed on yet. `--press "62:a 66:menu*1.2
+66.4:look-down*0.3"` works the controllers by a list (second from the start, name, seconds held), through the same code.
+
+### Menus, films and on-screen text
+
+The game draws its interface with Scaleform, as the last indexed draws onto the finished picture, the one it copies to its window.
+Of all it asks of OpenGL, `tools/recomp/runtime/quest_ui.c` does those draws alone (3 for a film, some 15 for a menu), with the
+headset's OpenGL ES: the game's own shaders, textures, vertices and constants. State is noted, not passed on, until such a draw.
+
+- They go to an Android surface that is a layer of the headset's own (`xr::Session::add_surface_picture`), 1920x1080, over the
+  world and under the debug panel: no copy, and as sharp as its pixels allow.
+- The layer hangs 2.4 m ahead, 2.9 m wide, level. It stays while the player looks about, and comes round when they have turned
+  40 degrees away (`src/viewer/screen_place.h`). While the game draws no world (films, loading) ours is dark too.
+- What the game asks back has to be true: around films it asks which vertex array is bound, to put it back. Told 0, films were
+  black.
+- The stand-in never freed the buffers the game makes and deletes each frame, nor gave their names again. It does now.
+- `ISO_UI=1` says what goes wrong, `ISO_UI_AT="24 66"` keeps pictures (`ui_24.ppm` in the home folder, seconds after the first
+  frame) and says what each draw had. `ISO_GL_TRACE=<file>` with `ISO_GL_AT="70 150"` writes down every call of two frames.
+
+Seen working, from the start to the first level by controller presses alone: the opening films, the title, the main menu, a new game,
+calibration, the pause menu over the world and back. The menu on Back opens to bars and static; whether that is all it has so
+early is not known. Not there: screens inside the world, which are drawn into textures of their own.
+
+### Measured
 
 First level (`bsp_torrens`, the opening, headset lying still; 2026-12-24): the game and the view both at 36 a second; the GPU
 19 to 22 ms a drawn frame; the CPU, all threads together, 32 to 34 ms a frame, of them the game's main thread 15, its OpenGL

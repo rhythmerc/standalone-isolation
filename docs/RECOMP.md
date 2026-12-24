@@ -146,7 +146,8 @@ loads the first level (`bsp_torrens`, about 5 s) and runs it, with keys pressed 
   are lifted like the game. What differs between glibc and Android's C library is in `runtime/quest_run.c`.
 - **Open libraries**: Vorbis, FreeType, libjpeg (version 8's layout) and PCRE from their releases, checked by hash
   (`libraries.sh`): 8 s to build. `runtime/quest_sdl.c` stands in for SDL 2, SDL_image, Fontconfig, curl and OpenGL: a window
-  in front, Android's font, no network, and a graphics card that takes every call and draws nothing.
+  in front, Android's font, no network, and a graphics card that takes every call and
+  draws nothing but the interface (`runtime/quest_ui.c`, QUEST.md).
 - **What had to be told apart** between x86-64 glibc and Android, beyond names: numbers of system calls, asynchronous reads
   (Android has none), `regex_t`, the type of a mutex made by an initialiser, tags in the top byte of heap pointers (turned off).
 - **Accesses across 16 bytes** cost a signal each, 21 million in three minutes. The first one now turns its instruction into a

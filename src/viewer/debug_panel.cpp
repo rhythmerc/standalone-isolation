@@ -125,7 +125,7 @@ bool DebugPanel::draw(Display& d, const Facts& facts, const Pointer& pointer, in
     ImGui::NewLine();
     ImGui::Spacing();
     if (ImGui::Button("Defaults")) d = {}, scale_ = 0;
-    ImGui::SameLine(at), ImGui::AlignTextToFramePadding(), ImGui::TextDisabled("Kept for the next start. Y or Menu closes this.");
+    ImGui::SameLine(at), ImGui::AlignTextToFramePadding(), ImGui::TextDisabled("Kept for the next start. Closed as it was opened.");
     ImGui::PopItemWidth();
     ImGui::End();
     ImGui::Render();

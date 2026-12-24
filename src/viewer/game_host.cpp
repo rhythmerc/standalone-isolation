@@ -12,9 +12,10 @@ GameHost host;
 std::string given[3];
 int (*run)(int, char**, void (*)(const LiveFrame*, const LiveObject*, const uint64_t*, const float*));
 void (*say_pad)(const int16_t*, uint32_t);
+unsigned (*screen_shown)(int*);
 } // namespace
 
-GameHost& GameHost::start(const std::string& libraries, const std::string& player, const std::vector<std::string>& settings) {
+GameHost& GameHost::start(const std::string& libraries, const std::string& player, const std::vector<std::string>& settings, void* screen) {
     if (run) throw std::runtime_error("the game runs already");
     for (const std::string& s : settings)
         if (const size_t at = s.find('='); at != std::string::npos) setenv(s.substr(0, at).c_str(), s.substr(at + 1).c_str(), 1);
@@ -22,7 +23,11 @@ GameHost& GameHost::start(const std::string& libraries, const std::string& playe
     if (!library) throw std::runtime_error(dlerror());
     run = reinterpret_cast<decltype(run)>(dlsym(library, "game_run"));
     if (!run) throw std::runtime_error("libgame.so without game_run");
-    if (void* const player_parts = dlopen((libraries + "/libplayer.so").c_str(), RTLD_NOW)) say_pad = reinterpret_cast<decltype(say_pad)>(dlsym(player_parts, "player_pad"));
+    if (void* const player_parts = dlopen((libraries + "/libplayer.so").c_str(), RTLD_NOW)) {
+        say_pad = reinterpret_cast<decltype(say_pad)>(dlsym(player_parts, "player_pad"));
+        const auto give = reinterpret_cast<void (*)(void*)>(dlsym(player_parts, "player_screen"));
+        if (give && screen) give(screen), screen_shown = reinterpret_cast<decltype(screen_shown)>(dlsym(player_parts, "player_screen_shown"));
+    }
     given[0] = "game", given[1] = libraries, given[2] = player;
     pthread_attr_t a;
     pthread_attr_init(&a);
@@ -43,7 +48,13 @@ void GameHost::scene(const LiveFrame* frame, const LiveObject* changed, const ui
     host.waiting_.push_back(std::move(s));
 }
 
-void GameHost::pad(const int16_t (&axes)[6], uint32_t buttons) { if (say_pad) say_pad(axes, buttons); }
+void GameHost::pad(const Pad& pad) { if (say_pad) say_pad(pad.axes, pad.buttons); }
+
+bool GameHost::interface_shown() const {
+    int now = 0;
+    if (screen_shown) screen_shown(&now);
+    return now != 0;
+}
 
 std::vector<GameHost::Scene> GameHost::take() {
     std::vector<Scene> scenes;

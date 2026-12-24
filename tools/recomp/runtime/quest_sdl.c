@@ -19,8 +19,9 @@
 #include <dirent.h>
 #include <time.h>
 #include <unistd.h>
+#include "quest_ui.h"
 #define SAY(...) dprintf(2, "player: " __VA_ARGS__)
-enum { WIDTH = 1280, HEIGHT = 720 };
+enum { WIDTH = 1920, HEIGHT = 1080 }; // the window: only the interface is drawn in it (quest_ui.c), on a layer as large (viewer.cpp)
 
 static double now(void) {
     static double from;
@@ -428,7 +429,7 @@ static int64_t gl_number(uint32_t what) {
     if (gl_says) SAY("gl: what is %#x?\n", what);
     return 0;
 }
-static void gl_integer(uint32_t what, int32_t* to) { *to = (int32_t)gl_number(what); if (what == 0x0D3A) to[1] = to[0]; if (what == 0x0BA2 || what == 0x0C10) to[1] = 0, to[2] = WIDTH, to[3] = HEIGHT; }
+static void gl_integer(uint32_t what, int32_t* to) { if (ui_number(what, to)) return; *to = (int32_t)gl_number(what); if (what == 0x0D3A) to[1] = to[0]; if (what == 0x0BA2 || what == 0x0C10) to[1] = 0, to[2] = WIDTH, to[3] = HEIGHT; }
 static void gl_integer64(uint32_t what, int64_t* to) { *to = gl_number(what); }
 static void gl_float(uint32_t what, float* to) { if (what == 0x84FF) *to = 16; else if (what == 0x84FD) *to = 15; else if (what == 0x846D || what == 0x846E || what == 0x0B12 || what == 0x0B22) to[0] = 1, to[1] = 64; else *to = (float)gl_number(what); }
 static void gl_about_shader(uint32_t it, uint32_t what, int32_t* to) { (void)it; *to = what == 0x8B81 || what == 0x8B82 || what == 0x8B83; }
@@ -449,12 +450,28 @@ enum { BUFFERS = 1 << 18 };
 static struct { void* at; size_t size; } buffers[BUFFERS];
 static __thread uint32_t bound[64];
 static uint32_t* slot(uint32_t target) { return &bound[(target ^ target >> 5) & 63]; }
-static void gl_bind(uint32_t target, uint32_t it) { *slot(target) = it; }
-static void gl_bind_base(uint32_t target, uint32_t n, uint32_t it) { (void)n; *slot(target) = it; }
+void gl_bind(uint32_t target, uint32_t it) { *slot(target) = it; }
+static void gl_bind_base(uint32_t target, uint32_t n, uint32_t it) { *slot(target) = it; ui_bind_block(target, n, it, 0); }
+static void gl_bind_range(uint32_t target, uint32_t n, uint32_t it, intptr_t at, intptr_t size) { (void)size; *slot(target) = it; ui_bind_block(target, n, it, (uint64_t)at); }
 static void* memory(uint32_t it, size_t size) {
     if (it >= BUFFERS) { static int once; if (!once++) SAY("too many buffers\n"); it = 0; }
     if (buffers[it].size < size) { free(buffers[it].at); buffers[it].at = calloc(1, size + 4096); buffers[it].size = size; }
     return buffers[it].at;
+}
+void* gl_memory(uint32_t it, size_t size) { return memory(it, size); }
+uint32_t gl_bound(uint32_t target) { return *slot(target); }
+// Buffers' names come back: the game makes and deletes some every frame.
+static uint32_t spare[4096];
+static int spares;
+static void gl_new_buffers(int n, uint32_t* to) { for (int i = 0; i < n; i++) if (spares) to[i] = spare[--spares]; else gl_gen(1, to + i); }
+static void gl_delete_buffers(int n, const uint32_t* them) {
+    for (int i = 0; i < n; i++) {
+        const uint32_t it = them[i];
+        if (!it || it >= BUFFERS) continue;
+        free(buffers[it].at), buffers[it].at = NULL, buffers[it].size = 0;
+        for (int k = 0; k < 64; k++) if (bound[k] == it) bound[k] = 0;
+        if (spares < (int)(sizeof spare / sizeof *spare)) spare[spares++] = it;
+    }
 }
 static void gl_data(uint32_t target, size_t size, const void* from, uint32_t use) { (void)use; void* const to = memory(*slot(target), size); if (from) memcpy(to, from, size); }
 static void gl_named_data(uint32_t it, size_t size, const void* from, uint32_t use) { (void)use; void* const to = memory(it, size); if (from) memcpy(to, from, size); }
@@ -464,16 +481,18 @@ static void* gl_map_named(uint32_t it, size_t at, size_t size, uint32_t how) { (
 static void gl_sub(uint32_t target, size_t at, size_t size, const void* from) { memcpy((uint8_t*)memory(*slot(target), at + size) + at, from, size); }
 static void gl_named_sub(uint32_t it, size_t at, size_t size, const void* from) { memcpy((uint8_t*)memory(it, at + size) + at, from, size); }
 
-void* SDL_GL_GetProcAddress(const char* name) {
+static void* gl_here(const char* name) {
+    void* const interface = ui_find(name);
+    if (interface) return interface;
     static const struct { const char* name; void* here; } gl[] = {
 #define F(name, here) {name, (void*)(here)}
         F("glGetString", gl_string), F("glGetStringi", gl_stringi), F("glGetIntegerv", gl_integer), F("glGetInteger64v", gl_integer64), F("glGetFloatv", gl_float),
-        F("glCreateShader", gl_new), F("glCreateProgram", gl_new), F("glCreateShaderObjectARB", gl_new), F("glCreateProgramObjectARB", gl_new), F("glCreateBuffers", gl_gen), F("glCreateTextures", gl_create), F("glCreateQueries", gl_create),
+        F("glCreateShader", gl_new), F("glCreateProgram", gl_new), F("glCreateShaderObjectARB", gl_new), F("glCreateProgramObjectARB", gl_new), F("glCreateTextures", gl_create), F("glCreateQueries", gl_create),
         F("glGetShaderiv", gl_about_shader), F("glGetProgramiv", gl_about_shader), F("glGetObjectParameterivARB", gl_about_shader), F("glGetProgramivARB", gl_about_target), F("glGetShaderInfoLog", gl_log), F("glGetProgramInfoLog", gl_log),
-        F("glGetUniformLocation", gl_place), F("glGetAttribLocation", gl_place), F("glGetUniformBlockIndex", gl_block), F("glGetProgramResourceIndex", gl_block), F("glGetActiveUniformBlockiv", gl_about_block),
+        F("glGetAttribLocation", gl_place), F("glGetProgramResourceIndex", gl_block), F("glGetActiveUniformBlockiv", gl_about_block),
         F("glGetQueryiv", gl_about_target), F("glGetQueryObjectiv", gl_about_query), F("glGetQueryObjectuiv", gl_about_query), F("glGetQueryObjectui64v", gl_about_query64), F("glGetQueryObjecti64v", gl_about_query64),
         F("glGetFramebufferAttachmentParameteriv", gl_about_attachment), F("glCheckFramebufferStatus", gl_status), F("glCheckNamedFramebufferStatus", gl_status), F("glFenceSync", gl_fence), F("glClientWaitSync", gl_waited), F("glGetSynciv", gl_about_sync),
-        F("glBindBuffer", gl_bind), F("glBindBufferBase", gl_bind_base), F("glBindBufferRange", gl_bind_base), F("glBufferData", gl_data), F("glBufferStorage", gl_data), F("glNamedBufferData", gl_named_data), F("glNamedBufferStorage", gl_named_data),
+        F("glBindBuffer", gl_bind), F("glBindBufferBase", gl_bind_base), F("glBindBufferRange", gl_bind_range), F("glGenBuffers", gl_new_buffers), F("glCreateBuffers", gl_new_buffers), F("glDeleteBuffers", gl_delete_buffers), F("glBufferData", gl_data), F("glBufferStorage", gl_data), F("glNamedBufferData", gl_named_data), F("glNamedBufferStorage", gl_named_data),
         F("glMapBufferRange", gl_map_range), F("glMapBuffer", gl_map), F("glMapNamedBufferRange", gl_map_named), F("glUnmapBuffer", gl_yes), F("glUnmapNamedBuffer", gl_yes), F("glBufferSubData", gl_sub), F("glNamedBufferSubData", gl_named_sub),
         F("glIsBuffer", gl_yes), F("glIsTexture", gl_yes), F("glIsProgram", gl_yes), F("glIsShader", gl_yes),
 #undef F
@@ -483,6 +502,63 @@ void* SDL_GL_GetProcAddress(const char* name) {
     if (!strncmp(name, "glGen", 5) && strncmp(name, "glGenerate", 10)) return (void*)gl_gen;
     if (gl_says && !strncmp(name, "glGet", 5)) SAY("gl: %s has no answer\n", name);
     return (void*)gl_nothing;
+}
+// ISO_GL_TRACE=<file>, ISO_GL_AT="70 150": what the game asks of OpenGL in two frames from each of those seconds on (a call a line:
+// its name, eight whole arguments, four floats, four from the stack), and at all times its shaders and what makes up programs.
+enum { TRACED = 4096 };
+static struct { const char* name; void* to; int kind; } traced[TRACED];
+static unsigned traced_count;
+static FILE* trace;
+static int tracing; // frames left
+extern const char gl_stubs[];
+__asm__(".text\n.p2align 4\ngl_stubs:\n.set n, 0\n.rept 4096\nmovz w16, #n\nb gl_stub\n.set n, n + 1\n.endr\n"
+        "gl_stub:\nstp x29, x30, [sp, #-224]!\nmov x29, sp\nstp x0, x1, [sp, #16]\nstp x2, x3, [sp, #32]\nstp x4, x5, [sp, #48]\nstp x6, x7, [sp, #64]\n"
+        "stp q0, q1, [sp, #80]\nstp q2, q3, [sp, #112]\nstp q4, q5, [sp, #144]\nstp q6, q7, [sp, #176]\nstr x8, [sp, #208]\nmov w0, w16\nmov x1, sp\nbl gl_traced\nmov x16, x0\n"
+        "ldp q0, q1, [sp, #80]\nldp q2, q3, [sp, #112]\nldp q4, q5, [sp, #144]\nldp q6, q7, [sp, #176]\nldr x8, [sp, #208]\n"
+        "ldp x0, x1, [sp, #16]\nldp x2, x3, [sp, #32]\nldp x4, x5, [sp, #48]\nldp x6, x7, [sp, #64]\nldp x29, x30, [sp], #224\nbr x16\n");
+__attribute__((used, visibility("hidden"))) void* gl_traced(uint32_t n, const uint64_t* saved) {
+    const uint64_t* const a = saved + 2;
+    if (traced[n].kind == 1) { // glShaderSource
+        const char* const* const text = (const char* const*)(uintptr_t)a[2];
+        const int32_t* const length = (const int32_t*)(uintptr_t)a[3];
+        fprintf(trace, "shader %u\n", (unsigned)a[0]);
+        for (int i = 0; i < (int)a[1]; i++) fwrite(text[i], 1, length && length[i] >= 0 ? (size_t)length[i] : strlen(text[i]), trace);
+        fprintf(trace, "\nend of shader\n");
+    } else if (tracing || traced[n].kind == 2) {
+        fprintf(trace, "%s", traced[n].name);
+        if (!tracing) fprintf(trace, "@%d t%u u%u", gettid(), *slot(0x0DE1), *slot(0x88EC));
+        for (int i = 0; i < 8; i++) fprintf(trace, " %lx", (unsigned long)a[i]);
+        for (int i = 0; i < 4; i++) fprintf(trace, " %g", (double)*(const float*)(saved + 10 + 2 * i));
+        for (int i = 0; i < 4; i++) fprintf(trace, " %lx", (unsigned long)saved[28 + i]);
+        fputc('\n', trace);
+    }
+    return traced[n].to;
+}
+static void trace_frame(void) {
+    static double next;
+    static char* rest;
+    if (!trace) return;
+    if (!rest) rest = strdup(getenv("ISO_GL_AT") ? getenv("ISO_GL_AT") : "0"), next = strtod(rest, &rest);
+    if (tracing) { fprintf(trace, "frame ended\n"); if (!--tracing) next = *rest ? strtod(rest, &rest) : 1e9, fflush(trace); }
+    else if (now() >= next) tracing = 2, fprintf(trace, "frame at %.1f s\n", now());
+}
+void* SDL_GL_GetProcAddress(const char* name) {
+    void* const to = gl_here(name);
+    if (!trace && getenv("ISO_GL_TRACE") && !(trace = fopen(getenv("ISO_GL_TRACE"), "w"))) SAY("no %s\n", getenv("ISO_GL_TRACE"));
+    unsigned n = TRACED;
+    if (trace) { // (the game looks all of them up again for each context: one stub a name)
+        static struct { const char* name; unsigned n; } known[2 * TRACED];
+        unsigned h = 5381;
+        for (const char* c = name; *c; c++) h = h * 33 + (uint8_t)*c;
+        for (h %= 2 * TRACED; known[h].name && strcmp(known[h].name, name); h = (h + 1) % (2 * TRACED)) {}
+        if (known[h].name) return (void*)(uintptr_t)(gl_stubs + 8 * known[h].n);
+        if (traced_count < TRACED) known[h].name = strdup(name), known[h].n = n = traced_count++;
+    }
+    if (n >= TRACED) return to;
+    traced[n].name = strdup(name), traced[n].to = to;
+    traced[n].kind = !strcmp(name, "glShaderSource") ? 1 : !strcmp(name, "glAttachShader") || !strcmp(name, "glLinkProgram") || !strcmp(name, "glBindAttribLocation") || !strncmp(name, "glTex", 5) || strstr(name, "Vertex") || !strncmp(name, "glCompressedTex", 15)
+        || !strncmp(name, "glUniformBlock", 14) || !strncmp(name, "glUniform1i", 11) || !strncmp(name, "glSampler", 9) || !strncmp(name, "glCreateTex", 11) || !strncmp(name, "glPixelStore", 12) ? 2 : 0;
+    return (void*)(uintptr_t)(gl_stubs + 8 * n);
 }
 void* SDL_GL_CreateContext(void* w) { (void)w; return calloc(1, 64); }
 ZERO(SDL_GL_DeleteContext) ZERO(SDL_GL_MakeCurrent) ZERO(SDL_GL_SetAttribute) ZERO(SDL_GL_SetSwapInterval)
@@ -530,6 +606,7 @@ static void report(int frames, double seconds) {
 }
 void SDL_GL_SwapWindow(void* w) {
     (void)w;
+    trace_frame();
     static double began, last, least = -1;
     static int frames;
     if (least < 0) least = getenv("ISO_FPS") ? 1 / atof(getenv("ISO_FPS")) : 0;

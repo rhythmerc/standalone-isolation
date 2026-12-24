@@ -6,6 +6,8 @@
 #include "render/temporal.h"
 #include "viewer/debug_panel.h"
 #include "viewer/game_host.h"
+#include "viewer/screen_place.h"
+#include "viewer/touch_pad.h"
 #if GT3R_XR
 #include "xr/xr_session.h"
 #endif
@@ -19,6 +21,7 @@
 #include <cstring>
 #include <fstream>
 #ifdef SDL_PLATFORM_ANDROID
+#include <android/native_window_jni.h>
 #include <unistd.h>
 #endif
 
@@ -27,7 +30,7 @@ using namespace iso;
 namespace {
 constexpr const char* kKept = "display.txt"; // (the Quest app's, in its files)
 
-struct Options { std::filesystem::path level; std::string shot, live, game, player; std::vector<std::string> game_settings; int live_at = 0; gr::Vec3 at; float heading = 0, pitch = 0; int width = 1600, height = 900, msaa = 4, frames = 0, foveation = 0; float eye_scale = 1; int check = 0; bool xr = false, half_rate = true; bool taa = false, space_warp = false, check_shimmer = false, panel = false, check_display = false, dynamic = false, check_dynamic = false, made_head = false; bool upscale = false; float dynamic_least = 0.85f, part = 0; Sharpening sharpening = Sharpening::Off; float rcas = 0.5f; bool qsr_quality = true; TemporalOptions temporal; Culling culling; Look look; };
+struct Options { std::filesystem::path level; std::string shot, live, game, player; std::vector<std::string> game_settings; std::string press; int live_at = 0; gr::Vec3 at; float heading = 0, pitch = 0; int width = 1600, height = 900, msaa = 4, frames = 0, foveation = 0; float eye_scale = 1; int check = 0; bool xr = false, half_rate = true; bool taa = false, space_warp = false, check_shimmer = false, panel = false, check_display = false, dynamic = false, check_dynamic = false, made_head = false; bool upscale = false; float dynamic_least = 0.85f, part = 0; Sharpening sharpening = Sharpening::Off; float rcas = 0.5f; bool qsr_quality = true; TemporalOptions temporal; Culling culling; Look look; };
 
 Options read_options(int argc, char** argv) {
     Options o;
@@ -38,6 +41,7 @@ Options read_options(int argc, char** argv) {
         else if (a == "--at") { if (std::sscanf(next(), "%f,%f,%f", &o.at.x, &o.at.y, &o.at.z) != 3) throw std::runtime_error("--at x,y,z"); }
         else if (a == "--game") o.game = next(), o.player = next(); // the game's libraries, the install
         else if (a == "--game-set") o.game_settings.push_back(next());
+        else if (a == "--press") o.press = next(); // the controllers, by themselves: "62:up*3 66:menu 68:a*0.2" (seconds from the start; class Presses)
         else if (a == "--live") o.live = next();
         else if (a == "--live-at") o.live_at = std::atoi(next());
         else if (a == "--heading") o.heading = std::strtof(next(), nullptr);
@@ -137,6 +141,39 @@ Views view_from(const LiveFrame& f, float aspect) {
     v.view_proj[0] = gr::perspective(2 * std::atan(f.field / 2), aspect, 0.05f, 2000) * gr::scale({1, 1, -1}) * view;
     return v;
 }
+
+// The controllers worked by a list instead of hands (--press).
+class Presses {
+public:
+    explicit Presses(const std::string& list) {
+        static const std::map<std::string, std::array<int, 3>> names = { // axis, how far; or button
+            {"left", {0, -32767, -1}}, {"right", {0, 32767, -1}}, {"up", {1, -32767, -1}}, {"down", {1, 32767, -1}},
+            {"look-left", {2, -32767, -1}}, {"look-right", {2, 32767, -1}}, {"look-up", {3, -32767, -1}}, {"look-down", {3, 32767, -1}},
+            {"lt", {4, 32767, -1}}, {"rt", {5, 32767, -1}}, {"a", {-1, 0, 0}}, {"b", {-1, 0, 1}}, {"x", {-1, 0, 2}}, {"y", {-1, 0, 3}},
+            {"menu", {-1, 0, 6}}, {"ls", {-1, 0, 7}}, {"rs", {-1, 0, 8}}, {"lb", {-1, 0, 9}}, {"rb", {-1, 0, 10}}};
+        std::istringstream in(list);
+        for (std::string one; in >> one;) {
+            const size_t colon = one.find(':'), star = one.find('*');
+            const auto it = colon == std::string::npos ? names.end() : names.find(one.substr(colon + 1, star == std::string::npos ? star : star - colon - 1));
+            if (it == names.end()) throw std::runtime_error("--press: " + one);
+            all_.push_back({std::stod(one), star == std::string::npos ? 0.15 : std::stod(one.substr(star + 1)), it->second, one, false});
+        }
+    }
+    void add(Pad& pad, double seconds) {
+        if (began_ < 0) began_ = seconds;
+        for (One& p : all_) {
+            const double t = seconds - began_ - p.at;
+            if (t < 0 || t >= p.held) continue;
+            if (!p.said) p.said = true, std::printf("press: %s\n", p.text.c_str());
+            if (p.what[0] >= 0) pad.axes[p.what[0]] = int16_t(p.what[1]);
+            else pad.buttons |= 1u << p.what[2];
+        }
+    }
+private:
+    struct One { double at, held; std::array<int, 3> what; std::string text; bool said; };
+    std::vector<One> all_;
+    double began_ = -1;
+};
 
 struct Target {
     SDL_GPUTexture *color = nullptr, *samples = nullptr, *depth = nullptr;
@@ -259,7 +296,21 @@ int run_headset(Options& o) {
     std::printf("%s; eyes %d x %d\n", session->runtime_name().c_str(), facts.width, facts.height);
     if (o.game.empty()) load(o.level);
     // The game's own frames, when it runs here: its camera, and the level it is in.
-    GameHost* const game = o.game.empty() ? nullptr : &GameHost::start(o.game, o.player, o.game_settings);
+    // Its menus, films and on-screen text go to a layer of their own (tools/recomp/runtime/quest_ui.c), as large as its window.
+    int screen = -1;
+    void* window = nullptr;
+#ifdef SDL_PLATFORM_ANDROID
+    if (void* surface = nullptr; !o.game.empty()) {
+        screen = session->add_surface_picture(1920, 1080, &surface);
+        JNIEnv* const env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
+        if (screen >= 0 && surface) window = ANativeWindow_fromSurface(env, static_cast<jobject>(surface));
+        if (!window) std::printf("no layer for the game's interface\n");
+    }
+#endif
+    ScreenPlace place;
+    Uint64 last_scene = 0;
+    bool was_dark = true;
+    GameHost* const game = o.game.empty() ? nullptr : &GameHost::start(o.game, o.player, o.game_settings, window);
     LiveFrame live{};
     std::string live_level;
     int scenes = 0;
@@ -327,8 +378,9 @@ int run_headset(Options& o) {
         o.frames = int(checks.size()) * 12;
     }
     std::vector<SDL_Gamepad*> pads; // all of them: the controllers' own is seldom the first a headset has
-    bool turned = false, open = true, moved_pad = false;
-    uint32_t buttons_said = 0; // (the buttons the game was last told)
+    bool turned = false, open = true;
+    TouchPad touch;
+    Presses presses(o.press);
     Uint64 last_frame = 0;
     double last_cpu_ms = 0;
     int drawn = 0;
@@ -348,12 +400,7 @@ int run_headset(Options& o) {
                 if (SDL_Gamepad* p = SDL_OpenGamepad(e.gdevice.which)) pads.push_back(p), std::printf("gamepad: %s (the window %s the keyboard)\n", SDL_GetGamepadName(p), SDL_GetKeyboardFocus() ? "has" : "does not have");
             if (e.type == SDL_EVENT_GAMEPAD_REMOVED)
                 std::erase_if(pads, [&](SDL_Gamepad* p) { return SDL_GetGamepadID(p) == e.gdevice.which && (SDL_CloseGamepad(p), true); });
-            if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
-                // (The game has every button: there it is both sticks pressed in.)
-                SDL_Gamepad* const p = SDL_GetGamepadFromID(e.gbutton.which);
-                const int b = e.gbutton.button, other = b == SDL_GAMEPAD_BUTTON_LEFT_STICK ? SDL_GAMEPAD_BUTTON_RIGHT_STICK : b == SDL_GAMEPAD_BUTTON_RIGHT_STICK ? SDL_GAMEPAD_BUTTON_LEFT_STICK : -1;
-                if (game ? other >= 0 && p && SDL_GetGamepadButton(p, SDL_GamepadButton(other)) : b == SDL_GAMEPAD_BUTTON_NORTH || b == SDL_GAMEPAD_BUTTON_START) panel_open = !panel_open;
-            }
+            if (!game && e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && (e.gbutton.button == SDL_GAMEPAD_BUTTON_NORTH || e.gbutton.button == SDL_GAMEPAD_BUTTON_START)) panel_open = !panel_open;
         }
         if (!session->begin_frame()) { SDL_Delay(5); continue; }
         const float dt = float(session->frame_interval()) * float(session->refreshes_per_frame());
@@ -382,16 +429,25 @@ int run_headset(Options& o) {
             for (SDL_Gamepad* p : pads) if (const float v = float(SDL_GetGamepadAxis(p, a)) / 32767; std::abs(v) > std::abs(most)) most = v;
             return std::abs(most) < 0.15f ? 0.0f : most;
         };
-        if (game && !pads.empty()) {
-            int16_t axes[6] = {};
-            uint32_t buttons = 0;
-            if (!panel_open) for (SDL_Gamepad* p : pads) {
-                for (int a = 0; a < 6; a++) if (const Sint16 v = SDL_GetGamepadAxis(p, SDL_GamepadAxis(a)); std::abs(int(v)) > std::abs(int(axes[a]))) axes[a] = v;
-                for (int b = 0; b < 15; b++) buttons |= uint32_t(SDL_GetGamepadButton(p, SDL_GamepadButton(b))) << b;
+        if (game) {
+            Pad all;
+            auto add = [&](const Pad& p) { // (of two that push a stick, the one pushed farthest)
+                for (int a = 0; a < 6; a++) if (std::abs(int(p.axes[a])) > std::abs(int(all.axes[a]))) all.axes[a] = p.axes[a];
+                all.buttons |= p.buttons;
+            };
+            Pad held; // the headset's own controllers
+            const double seconds = double(SDL_GetTicksNS()) / 1e9;
+            for (SDL_Gamepad* p : pads) {
+                Pad one;
+                for (int a = 0; a < 6; a++) one.axes[a] = SDL_GetGamepadAxis(p, SDL_GamepadAxis(a));
+                for (int b = 0; b < 15; b++) one.buttons |= uint32_t(SDL_GetGamepadButton(p, SDL_GamepadButton(b))) << b;
+                if (SDL_GamepadHasButton(p, SDL_GAMEPAD_BUTTON_DPAD_UP)) add(one); // (a whole one)
+                else held = one;
             }
-            if (buttons_said != buttons || std::any_of(axes, axes + 6, [](int16_t v) { return std::abs(int(v)) > 3000; }) || moved_pad) game->pad(axes, buttons);
-            moved_pad = std::any_of(axes, axes + 6, [](int16_t v) { return std::abs(int(v)) > 3000; });
-            buttons_said = buttons;
+            presses.add(held, seconds);
+            if (touch.frame(held, seconds)) panel_open = !panel_open;
+            add(held);
+            game->pad(panel_open ? Pad{} : all);
         }
         const float turn = game ? 0 : stick(SDL_GAMEPAD_AXIS_RIGHTX);
         if (std::abs(turn) > 0.6f && !turned) {
@@ -400,7 +456,7 @@ int run_headset(Options& o) {
         }
         if (std::abs(turn) < 0.3f) turned = false;
         if (game) for (GameHost::Scene& s : game->take()) {
-            live = s.frame, scenes++;
+            live = s.frame, scenes++, last_scene = SDL_GetTicksNS();
             if (live_level != live.level) { // (another level: what it holds is all told again, each object with its new parts)
                 live_level = live.level;
                 std::string folder = live_level;
@@ -413,6 +469,19 @@ int run_headset(Options& o) {
             const Uint64 began = SDL_GetTicksNS();
             if (level) level->follow(s.frame, s.changed.data(), s.removed.data(), s.bones.data());
             follow_ms += double(SDL_GetTicksNS() - began) / 1e6;
+        }
+        // A film or a wait: the game draws no world, and neither do we.
+        const bool interface = game && game->interface_shown(), dark = game && interface && SDL_GetTicksNS() - last_scene > 500'000'000;
+        if (interface && screen >= 0) {
+            const gt3r::xr::Pose at = session->head();
+            const gr::Mat4 m = at.matrix();
+            place.frame(std::atan2(m.at(0, 2), m.at(2, 2)), at.pos.x, at.pos.y, at.pos.z, dt, dark != was_dark);
+            was_dark = dark;
+            constexpr float kAhead = 2.4f, kWidth = 2.9f; // (62 degrees across: whole at a glance, and as sharp as its pixels allow)
+            gt3r::xr::Pose pose;
+            pose.pos = {place.x(kAhead), place.y(), place.z(kAhead)};
+            pose.qw = std::cos(place.yaw() / 2), pose.qy = std::sin(place.yaw() / 2);
+            session->show_picture(screen, pose, kWidth);
         }
         // The seat: its origin at `at`, facing the heading. A seated point's z runs backwards, the game's ahead.
         const float r = o.heading * 0.0174533f;
@@ -469,14 +538,14 @@ int run_headset(Options& o) {
                 const SDL_GPUViewport view{float(at.x), float(at.y), float(at.w), float(at.h), 0, 1};
                 SDL_SetGPUViewport(pass, &view);
                 SDL_SetGPUScissor(pass, &at);
-                const DrawStats stats = level ? level->draw(cmd, pass, drawn_views, o.look) : DrawStats{};
+                const DrawStats stats = level && !dark ? level->draw(cmd, pass, drawn_views, o.look) : DrawStats{};
                 draws += stats.batches; triangles += stats.triangles; cull_ms += stats.cull_ms;
                 SDL_EndGPURenderPass(pass);
             };
             SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device);
             timer.time(cmd, facts.now);
             const Views drawn_views = temporal->jittered(views, o.temporal);
-            if (level) level->prepare(cmd, views);
+            if (level && !dark) level->prepare(cmd, views);
             const bool last = shot && drawn + 1 == most;
             pass_into(cmd, drawn_views, temporal->color());
             if (session->space_warp()) {

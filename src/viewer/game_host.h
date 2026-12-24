@@ -4,6 +4,7 @@
 // code is the player's own, recompiled (tools/recomp): a folder of libraries, none of them part of this program.
 
 #include "scene/live.h"
+#include "viewer/touch_pad.h"
 
 #include <mutex>
 #include <string>
@@ -17,13 +18,16 @@ public:
 
     // `libraries`: libgame.so, lifted.so and the rest; `player`: the install (bin, lib, share); `settings`: NAME=VALUE for it.
     // Throws when it cannot start. One a process, and it stays until the process ends.
-    static GameHost& start(const std::string& libraries, const std::string& player, const std::vector<std::string>& settings);
+    static GameHost& start(const std::string& libraries, const std::string& player, const std::vector<std::string>& settings, void* screen = nullptr);
+
+    // Its interface, drawn into `screen` (an ANativeWindow): whether its last frame had any.
+    bool interface_shown() const;
 
     // The scenes since the last call, in their order: each says only what changed.
     std::vector<Scene> take();
 
-    // The player's controller: SDL's axes and buttons, by their numbers.
-    void pad(const int16_t (&axes)[6], uint32_t buttons);
+    // The player's controller, as it is now.
+    void pad(const Pad& pad);
 
 private:
     static void scene(const LiveFrame* frame, const LiveObject* changed, const uint64_t* removed, const float* bones);
