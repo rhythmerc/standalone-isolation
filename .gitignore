@@ -12,3 +12,8 @@ __pycache__/
 *.hkx*
 AlienIsolation
 AI.exe
+android/third_party/
+android/.gradle/
+android/app/.cxx/
+android/local.properties
+*.apk

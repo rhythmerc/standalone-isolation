@@ -18,11 +18,11 @@ layout(set = 2, binding = 2) uniform sampler2D t_specular;
 layout(set = 2, binding = 3) uniform sampler2D t_alpha;
 
 struct Light {
-    vec4 place;     // position, where it ends
+    vec4 place;     // position, how far it reaches
     vec4 color;     // color, where the fall begins
     vec4 direction; // a spot's way or a strip's line; the type
     vec4 shape;     // cosines of the outer and inner half angles (a strip: half its length), softness, gloss scale (0: no specular)
-    vec4 more;      // defocus
+    vec4 more;      // defocus, where it ends
 };
 layout(std430, set = 2, binding = 4) readonly buffer Lights { Light lights[]; };
 layout(std430, set = 2, binding = 5) readonly buffer Cells { uvec2 cells[]; }; // first, count
@@ -55,7 +55,7 @@ float lobe(float n_h, float gloss) {
 
 float fall_off(float d, Light l) {
     const float past = max(d - l.color.w, 0.0);
-    return (1.0 - smoothstep(0.0, 1.0, past / max(l.place.w - l.color.w, 1e-4))) / (past * past + max(l.more.x, 1e-4));
+    return (1.0 - smoothstep(0.0, 1.0, past / max(l.more.y - l.color.w, 1e-4))) / (past * past + max(l.more.x, 1e-4));
 }
 
 // The angle to a strip's end, about.
@@ -106,18 +106,21 @@ void main() {
     vec3 lit = vec3(look.y) * (0.75 + 0.25 * n.y);
     vec3 gleam = vec3(0.0);
     const ivec3 cell = ivec3(floor((v_pos - grid_origin.xyz) / grid_origin.w));
-    if (all(greaterThanEqual(cell, ivec3(0))) && all(lessThan(cell, grid_size.xyz))) {
+    if (look.w < 0.5 && all(greaterThanEqual(cell, ivec3(0))) && all(lessThan(cell, grid_size.xyz))) {
         const uvec2 list = cells[cell.x + grid_size.x * (cell.y + grid_size.y * cell.z)];
         for (uint i = 0u; i < list.y; ++i) {
-            const Light l = lights[lists[list.x + i]];
-            const vec3 way = l.place.xyz - v_pos;
+            const uint id = lists[list.x + i];
+            const vec4 place = lights[id].place; // (alone first: most of a cell's lights end before here)
+            const vec3 way = place.xyz - v_pos;
+            if (dot(way, way) >= place.w * place.w) continue;
+            const Light l = lights[id];
             const float gloss_here = gloss * l.shape.w;
             if (l.direction.w < 1.5) { // a strip
                 const vec3 a = l.direction.xyz;
                 const float along = dot(way, a), half_length = l.shape.x;
                 const vec3 out_way = way - a * along;
                 const float away = max(length(out_way), 1e-3), d = length(vec2(along - clamp(along, -half_length, half_length), away));
-                if (d >= l.place.w) continue;
+                if (d >= l.more.y) continue;
                 const vec3 q = out_way / away;
                 const float n_q = dot(n, q), n_a = dot(n, a);
                 // The part of it above the surface.
@@ -138,7 +141,7 @@ void main() {
                 continue;
             }
             const float d = length(way);
-            if (d >= l.place.w) continue;
+            if (d >= l.more.y) continue;
             const vec3 w = way / max(d, 1e-4);
             float fall = fall_off(d, l);
             if (l.direction.w > 2.5) fall *= smoothstep(0.0, 1.0, (clamp(-dot(w, l.direction.xyz), 0.0, 1.0) - l.shape.x) / max(l.shape.y - l.shape.x, 1e-4));

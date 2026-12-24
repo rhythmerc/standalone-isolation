@@ -1,0 +1,45 @@
+# The Quest app
+
+The viewer as an immersive app for a Meta Quest 3 (arm64, OpenXR, both eyes in one pass), in `android/`. It holds none of
+the game's files: a level is copied from the player's install to the app's own storage.
+
+## Building
+
+Android SDK 35, NDK 27.0.12077973, CMake 3.22.1, JDK 17 (here: the `melee-xr` distrobox, `xr-toolchain/env.sh`).
+
+    android/fetch-sdl.sh                      # SDL at the engine's commit with the engine's patches
+    cd android && ./gradlew assembleDebug
+
+## Running
+
+The headset in developer mode, connected to adb (USB, or `adb connect <address>:<port>` for wireless debugging).
+
+    tools/quest.sh install
+    tools/quest.sh push "<install>/share/data/data/env" tech_hub    # 750 MB, only the files the viewer reads
+    tools/quest.sh run tech_hub --at 31.3,20.83,-0.9 --heading 90
+    tools/quest.sh log
+
+`run` writes the options, the viewer's own, to `args.txt` in the app's files; the app adds `--xr --foveation 2` before them.
+Its messages are in `viewer.log` there: every two seconds the frames drawn a second, the GPU's time, the CPU's, the draws.
+
+The GPU's time a drawn frame is the share of time it was busy over the frames drawn, the compositor's work in it. The
+runtime's own figure (`App=` in VrApi's log) averages in the frames shown twice and so reads about half.
+
+## Measured (Quest 3, 2026-12-23)
+
+tech_hub at `--at 31.3,20.83,-0.9 --heading 90`, 1680 x 1760 an eye, 36 frames a second wanted (27.8 ms), about 900 draws
+and 430k triangles. One view, the headset lying as it was: not the worst of the game.
+
+| | Drawn a second | GPU, a drawn frame |
+|---|---|---|
+| MSAA 4x, everything culled off | 13 | not measured |
+| MSAA 4x, culling | 23 | 40 ms |
+| and foveation 2 | 31 | 29 ms |
+| and a light's distance tested before the rest of it is read, spots only in cells they reach | **36** | **19.5 ms** |
+| the same, MSAA 2x | 36 | 18.7 ms |
+| the same, MSAA 4x, eyes at 0.8 | 36 | 17 ms |
+| the same, MSAA 4x, no lights at all | 36 | 11 ms |
+
+- Recording a frame takes 4.6 ms of the CPU, 2.7 of it culling.
+- The GPU reads the game's BC textures as they are (632 of tech_hub's 687; the others are not in blocks we read so).
+- Not tried: other levels, heat over a long session, memory with the game's own code beside it.

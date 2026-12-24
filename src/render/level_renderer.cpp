@@ -43,7 +43,8 @@ SDL_GPUTextureFormat block_format(const Texture& t) {
 SDL_GPUTexture* LevelRenderer::texture(gr::Uploader& up, const TexturePack& pack, const Texture& t) {
     if (t.state & (2 | 16)) return nullptr; // cubes and volumes: not surfaces' own pictures
     SDL_GPUTexture* made = nullptr;
-    if (const SDL_GPUTextureFormat format = block_format(t); format != SDL_GPU_TEXTUREFORMAT_INVALID) {
+    if (const SDL_GPUTextureFormat format = block_format(t); format != SDL_GPU_TEXTUREFORMAT_INVALID && SDL_GPUTextureSupportsFormat(gpu_.device(), format, SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TEXTUREUSAGE_SAMPLER)) {
+        blocks_++;
         const Image& top = t.best();
         // The streamed picture's smaller mips are the small picture's.
         const bool both = t.large.length && t.small.length && t.small.width == std::max(1, t.large.width >> t.large.mips) &&
@@ -63,11 +64,12 @@ SDL_GPUTexture* LevelRenderer::texture(gr::Uploader& up, const TexturePack& pack
         std::memcpy(texels.data(), px.rgba.data(), px.rgba.size());
         made = up.texture_rgba(px.width, px.height, texels.data(), true);
     }
+    // (else: a device without these blocks, or a format that is none, unpacked)
     if (made) textures_.push_back(made);
     return made;
 }
 
-LevelRenderer::LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& folder, SDL_GPUTextureFormat color, SDL_GPUTextureFormat depth, SDL_GPUSampleCount samples, int views)
+LevelRenderer::LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& folder, SDL_GPUTextureFormat color, SDL_GPUTextureFormat depth, SDL_GPUSampleCount samples, int views, bool foveated)
     : gpu_(gpu) {
     // The textures all levels share: env/global, beside env/production (the add-ons' levels are a folder deeper).
     std::filesystem::path global;
@@ -298,11 +300,11 @@ LevelRenderer::LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& f
     instances_ = SDL_CreateGPUBuffer(gpu.device(), &bi);
     staging_ = SDL_CreateGPUTransferBuffer(gpu.device(), &ti);
     if (!vertices_ || !indices_ || !instances_ || !staging_) fail("buffers");
-    make_pipelines(color, depth, samples, views);
+    make_pipelines(color, depth, samples, views, foveated);
     char text[300];
     std::snprintf(text, sizeof text, "%zu parts in %zu batches, %zu surfaces, %zu textures, %.1fM vertices, %.1fM triangles", parts_.size(), batches_.size(), surfaces_.size(),
                   textures_.size(), double(vertices.size()) / 1e6, double(indices.size()) / 3e6);
-    summary_ = text + summary_ + "; " + std::to_string(occluders_.size()) + " occluder triangles, " + std::to_string(groups_.size()) + " models with LODs";
+    summary_ = text + summary_ + "; " + std::to_string(occluders_.size()) + " occluder triangles, " + std::to_string(groups_.size()) + " models with LODs; " + std::to_string(blocks_) + " of " + std::to_string(textures_.size()) + " textures in blocks";
 }
 
 void LevelRenderer::make_grid(const std::vector<Light>& lights, gr::Vec3 low, gr::Vec3 high) {
@@ -318,12 +320,12 @@ void LevelRenderer::make_grid(const std::vector<Light>& lights, gr::Vec3 low, gr
         if (most <= 0 || l.end <= 0 || l.type < Light::Strip || l.type > Light::Spot) continue; // (off until a script lights it)
         const auto& line = l.axis[l.type == Light::Strip ? 0 : 2];
         const Uint32 id = Uint32(records.size());
-        records.push_back({{l.position[0], l.position[1], l.position[2], l.end},
+        const float reach = l.end + (l.type == Light::Strip ? l.outer : 0);
+        records.push_back({{l.position[0], l.position[1], l.position[2], reach},
                            {l.color[0] * l.visibility, l.color[1] * l.visibility, l.color[2] * l.visibility, std::min(l.begin, l.end)},
                            {line[0], line[1], line[2], float(l.type)},
                            {l.outer, l.inner, l.features & Light::SoftDiffuse ? l.softness : 0.0f, l.features & Light::Specular ? l.gloss : 0.0f},
-                           {l.defocus, 0, 0, 0}});
-        const float reach = l.end + (l.type == Light::Strip ? l.outer : 0);
+                           {l.defocus, l.end, 0, 0}});
         int from[3], to[3];
         for (size_t a = 0; a < 3; a++) {
             from[a] = std::max(0, int(std::floor((l.position[a] - reach - grid_[a]) / kCell)));
@@ -340,6 +342,15 @@ void LevelRenderer::make_grid(const std::vector<Light>& lights, gr::Vec3 low, gr
                     }
                     away = std::sqrt(away);
                     if (away >= reach) continue;
+                    if (l.type == Light::Spot && l.outer > 0) { // a cell its cone misses (the ball around the cell against it)
+                        const float ball = kCell * 0.867f;
+                        float along = 0, whole = 0;
+                        for (size_t a = 0; a < 3; a++) {
+                            const float v = grid_[a] + (float(at[a]) + 0.5f) * kCell - l.position[a];
+                            along += v * line[a], whole += v * v;
+                        }
+                        if (l.outer * std::sqrt(std::max(whole - along * along, 0.0f)) - along * std::sqrt(std::max(1 - l.outer * l.outer, 0.0f)) > ball) continue;
+                    }
                     const float past = std::max(away - l.begin, 0.0f), part = std::min(past / std::max(reach - l.begin, 1e-4f), 1.0f);
                     const float fall = (1 - part * part * (3 - 2 * part)) / (past * past + std::max(l.defocus, 1e-4f));
                     cells[size_t(x) + size_t(grid_size_[0]) * (size_t(y) + size_t(grid_size_[1]) * size_t(z))].push_back({most * fall, id});
@@ -369,7 +380,7 @@ void LevelRenderer::make_grid(const std::vector<Light>& lights, gr::Vec3 low, gr
     if (!up.submit() || !lights_ || !cells_ || !lists_) fail("the lights' grid");
 }
 
-void LevelRenderer::make_pipelines(SDL_GPUTextureFormat color, SDL_GPUTextureFormat depth, SDL_GPUSampleCount samples, int views) {
+void LevelRenderer::make_pipelines(SDL_GPUTextureFormat color, SDL_GPUTextureFormat depth, SDL_GPUSampleCount samples, int views, [[maybe_unused]] bool foveated) {
     auto shader = [&](const unsigned char* code, size_t size, bool vertex) {
         SDL_GPUShader* s = gpu_.create_shader({code, size, "", "", "", ""}, vertex, vertex ? 0 : 4, vertex ? 1 : 2, vertex ? 0 : 3);
         if (!s) fail("a shader");
@@ -415,6 +426,9 @@ void LevelRenderer::make_pipelines(SDL_GPUTextureFormat color, SDL_GPUTextureFor
             info.props = SDL_CreateProperties();
             SDL_SetNumberProperty(info.props, SDL_PROP_GPU_GRAPHICSPIPELINE_CREATE_VIEW_COUNT_NUMBER, views);
         }
+#endif
+#ifdef SDL_PROP_GPU_GRAPHICSPIPELINE_CREATE_FRAGMENT_DENSITY_MAP_BOOLEAN
+        if (foveated && info.props) SDL_SetBooleanProperty(info.props, SDL_PROP_GPU_GRAPHICSPIPELINE_CREATE_FRAGMENT_DENSITY_MAP_BOOLEAN, true);
 #endif
         pipelines_[k][front] = SDL_CreateGPUGraphicsPipeline(gpu_.device(), &info);
         if (info.props) SDL_DestroyProperties(info.props);

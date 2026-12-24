@@ -27,7 +27,7 @@ struct DrawStats { size_t batches = 0, instances = 0, triangles = 0; double cull
 class LevelRenderer {
 public:
     // Reads and uploads the level; throws what it cannot read. `samples`, `views`: the passes it will draw in.
-    LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& level_folder, SDL_GPUTextureFormat color, SDL_GPUTextureFormat depth, SDL_GPUSampleCount samples, int views);
+    LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& level_folder, SDL_GPUTextureFormat color, SDL_GPUTextureFormat depth, SDL_GPUSampleCount samples, int views, bool foveated = false);
     ~LevelRenderer();
     LevelRenderer(const LevelRenderer&) = delete;
     LevelRenderer& operator=(const LevelRenderer&) = delete;
@@ -48,7 +48,7 @@ private:
     struct Batch { int geometry, surface; size_t first, count; };              // of parts_
     struct Drawn { int geometry, surface; Uint32 first, count; float nearest; }; // of the instances uploaded
 
-    void make_pipelines(SDL_GPUTextureFormat color, SDL_GPUTextureFormat depth, SDL_GPUSampleCount samples, int views);
+    void make_pipelines(SDL_GPUTextureFormat color, SDL_GPUTextureFormat depth, SDL_GPUSampleCount samples, int views, bool foveated);
     void make_grid(const std::vector<Light>& lights, gr::Vec3 low, gr::Vec3 high);
     SDL_GPUTexture* texture(gr::Uploader& up, const TexturePack& pack, const Texture& t);
 
@@ -72,6 +72,7 @@ private:
     std::vector<char> cell_seen_;
     std::array<OcclusionView, 2> occlusion_;
     double cull_ms_ = 0;
+    size_t blocks_ = 0; // textures the GPU reads in the game's own blocks
     float grid_[4] = {};
     Sint32 grid_size_[4] = {};
     std::string summary_;

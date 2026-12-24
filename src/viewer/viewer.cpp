@@ -6,11 +6,16 @@
 #include "xr/xr_session.h"
 #endif
 
+#include <SDL3/SDL_main.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#ifdef SDL_PLATFORM_ANDROID
+#include <unistd.h>
+#endif
 
 using namespace iso;
 
@@ -150,7 +155,7 @@ int run_headset(Options& o) {
     const SDL_GPUTextureFormat format = session->eye_format();
     const int w = session->eye(0).width, h = session->eye(0).height;
     o.look.srgb_target = format == SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB || format == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB;
-    LevelRenderer level(*gpu, o.level, format, gpu->depth_format(), gpu->sample_count(), 2);
+    LevelRenderer level(*gpu, o.level, format, gpu->depth_format(), gpu->sample_count(), 2, session->foveated());
     level.culling = o.culling;
     std::printf("%s; eyes %d x %d, %s\n", session->runtime_name().c_str(), w, h, level.summary().c_str());
     auto both_eyes = [&](SDL_GPUTextureFormat f, SDL_GPUTextureUsageFlags usage, SDL_GPUSampleCount samples) {
@@ -165,9 +170,12 @@ int run_headset(Options& o) {
     SDL_Gamepad* pad = nullptr;
     bool turned = false, open = true;
     int drawn = 0;
-    double app_ms = 0, record_ms = 0, cull_ms = 0;
+    double busy = 0, record_ms = 0, cull_ms = 0;
     int loads = 0;
     size_t draws = 0, triangles = 0;
+    struct { double record = 0, cull = 0; size_t draws = 0, triangles = 0; } before;
+    int said = 0;
+    Uint64 since = SDL_GetTicksNS();
     const int most = o.shot.empty() ? o.frames : std::max(o.frames, 10);
     while (open && !session->exit_requested() && (most == 0 || drawn < most)) {
         session->poll();
@@ -233,8 +241,16 @@ int run_headset(Options& o) {
             SDL_SubmitGPUCommandBuffer(cmd);
             session->submit_stereo();
         }
-        if (const auto load = session->gpu_load(); load.app_ms > 0) app_ms += load.app_ms, loads++;
-        if (drawn && drawn % 360 == 0) SDL_Log("viewer: GPU %.1f ms, recording %.2f ms a frame, %zu draws; --at %.2f,%.2f,%.2f --heading %.0f", loads ? app_ms / loads : -1.0, record_ms / drawn, draws / size_t(drawn), double(o.at.x), double(o.at.y), double(o.at.z), double(o.heading));
+        if (const auto load = session->gpu_load(); load.app_ms > 0) busy += load.busy, loads++;
+        if (const Uint64 now = SDL_GetTicksNS(); drawn > said && now - since > 2'000'000'000) { // (each figure: since the last line)
+            // The GPU: the time it was busy over the frames drawn (the compositor's work in it). The runtime's own time a
+            // frame averages in the frames shown twice.
+            const int n = drawn - said;
+            std::printf("viewer: %.1f frames/s, GPU %.1f ms a drawn frame (busy %.0f%%), recording %.2f ms (culling %.2f), %zu draws, %zuk triangles; --at %.2f,%.2f,%.2f --heading %.0f\n", n * 1e9 / double(now - since), loads ? busy / loads * double(now - since) / 1e6 / n : -1.0, loads ? busy / loads * 100 : -1.0,
+                        (record_ms - before.record) / n, (cull_ms - before.cull) / n, (draws - before.draws) / size_t(n), (triangles - before.triangles) / size_t(n) / 1000, double(o.at.x), double(o.at.y), double(o.at.z), double(o.heading));
+            said = drawn, since = now, busy = 0, loads = 0;
+            before = {record_ms, cull_ms, draws, triangles};
+        }
         SDL_SetRenderTarget(gpu->renderer2d(), session->canvas()); // (the panel in front: empty)
         SDL_SetRenderDrawColor(gpu->renderer2d(), 0, 0, 0, 0);
         SDL_RenderClear(gpu->renderer2d());
@@ -312,6 +328,21 @@ void check_culling(gr::GpuContext& gpu, LevelRenderer& level, const Target& targ
 } // namespace
 
 int main(int argc, char** argv) try {
+#ifdef SDL_PLATFORM_ANDROID
+    // The Quest app: its options are args.txt's lines, its messages go to viewer.log, both in the app's files.
+    const std::filesystem::path files = SDL_GetAndroidExternalStoragePath();
+    if (!std::freopen((files / "viewer.log").c_str(), "w", stdout)) SDL_Log("viewer: no viewer.log");
+    std::setvbuf(stdout, nullptr, _IOLBF, 0);
+    dup2(fileno(stdout), fileno(stderr));
+    std::vector<std::string> lines{"viewer", "--xr", "--foveation", "2"};
+    std::ifstream args(files / "args.txt");
+    for (std::string line; std::getline(args, line);) if (!line.empty()) lines.push_back(line);
+    std::vector<char*> pointers;
+    for (std::string& line : lines) pointers.push_back(line.data());
+    std::filesystem::current_path(files);
+    argc = int(pointers.size());
+    argv = pointers.data();
+#endif
     Options o = read_options(argc, argv);
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) throw std::runtime_error(SDL_GetError());
     if (o.xr) {
@@ -408,5 +439,6 @@ int main(int argc, char** argv) try {
     SDL_DestroyWindow(window);
     SDL_Quit();
 } catch (const std::exception& e) {
+    SDL_Log("viewer: %s", e.what());
     return std::fprintf(stderr, "viewer: %s\n", e.what()), 1;
 }

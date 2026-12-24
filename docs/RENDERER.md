@@ -106,5 +106,4 @@ RTX 3060 Ti, 30 places in each of 33 levels (all but the menu's), means a level,
 | Culling on the CPU | | 0.55 ms | 1.4 ms (sci_androidlab) |
 
 In stereo (tech_hub, a wide view, 1680 x 1080 an eye, simulated headset): 5,060 draws and 4.5M triangles become 781 and
-0.36M; recording a frame 2.7 ms becomes 1.9, of which culling is 1.5. Not measured on a Quest, whose CPU is slower:
-culling is what to watch there.
+0.36M; recording a frame 2.7 ms becomes 1.9, of which culling is 1.5. On a Quest 3: `docs/QUEST.md`.
