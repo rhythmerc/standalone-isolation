@@ -36,6 +36,8 @@ public:
     void prepare(SDL_GPUCommandBuffer* cmd, const Views& views);
     // In a pass of `views` with reversed depth cleared to 0.
     DrawStats draw(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Views& views, const Look& look);
+    // Another number of samples for the passes from here on (none being drawn): the pipelines made again.
+    void set_samples(SDL_GPUSampleCount samples);
     std::string summary() const { return summary_; }
     Culling culling;
 
@@ -53,6 +55,7 @@ private:
     SDL_GPUTexture* texture(gr::Uploader& up, const TexturePack& pack, const Texture& t);
 
     gr::GpuContext& gpu_;
+    struct { SDL_GPUTextureFormat color, depth; int views; bool foveated; } made_{}; // what the pipelines are for
     SDL_GPUGraphicsPipeline* pipelines_[Kinds][2] = {}; // both faces, the front alone
     SDL_GPUBuffer *vertices_ = nullptr, *indices_ = nullptr, *instances_ = nullptr;
     SDL_GPUBuffer *lights_ = nullptr, *cells_ = nullptr, *lists_ = nullptr;

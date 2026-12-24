@@ -17,8 +17,12 @@ layout(set = 3, binding = 0) uniform Temporal {
                     // unused; how much of the trust stays as it moves
     vec4 near, far, corners; // the samples' weights: own, above, below, right; left; the corners
 };
+#ifdef HISTORY_ALONE // (temporal_sharpen.frag then writes the target)
+layout(location = 0) out highp vec4 o_history;
+#else
 layout(location = 0) out mediump vec4 o_color;
 layout(location = 1) out highp vec4 o_history;
+#endif
 
 // Luma and two chromas: the colors around a pixel vary mostly in luma, so a box in these fits them closely.
 mediump vec3 to_ycc(mediump vec3 c) { return vec3(dot(c, vec3(0.25, 0.5, 0.25)), 0.5 * (c.r - c.b), dot(c, vec3(-0.25, 0.5, -0.25))); }
@@ -80,6 +84,8 @@ void main() {
             c = max(from_ycc(mix(held, y, mix(share.y, mix(share.x, motion.x, moving), same))), vec3(0.0));
         }
     }
+#ifndef HISTORY_ALONE
     o_color = vec4(share.w > 0.5 ? c * c : pow(c, vec3(2.0 / 2.2)), 1.0);
+#endif
     o_history = vec4(c, depth);
 }

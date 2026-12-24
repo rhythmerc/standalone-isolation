@@ -20,7 +20,8 @@ struct TemporalOptions {
     float spread = -1;    // the jitter's reach, of a pixel (below 0: half of one with MSAA, else all of it)
     // How fast a sample's weight falls with its distance from the pixel's middle: higher is sharper. Low enough that an
     // edge does not step from pixel to pixel as the head moves, which a headset's lenses show.
-    float fall = 1;
+    float fall = 2.3f;
+    float sharpen = 0;    // what is shown (not the history), after AMD's RCAS: its strength, 0..1
     float bias = 0;   // the pictures' mip level
     bool sharp = true;    // the history read with a Catmull-Rom filter, else bilinear
 };
@@ -36,7 +37,7 @@ public:
 
     SDL_GPUTexture* color() const { return color_; } // the frame is drawn into this (a layer a view), Look::depth_in_alpha
     Views jittered(const Views& views, const TemporalOptions& options);
-    // color() blended into the history and written to `target`. `views`: the frame's, without the jitter.
+    // color() blended into the history (or, after restart(), taken as it is) and written to `target`. `views`: the frame's, without the jitter.
     void resolve(SDL_GPUCommandBuffer* cmd, const Views& views, SDL_GPUTexture* target, const TemporalOptions& options);
     // Space warp's pictures (the engine's Session::SpaceWarpTargets) from color()'s depths, before resolve(): each texel's
     // movement since the last frame, of what is nearest in and around it, and its depth. No geometry is drawn again.
@@ -49,7 +50,7 @@ private:
     gr::GpuContext& gpu_;
     bool srgb_;
     int views_, w_, h_, last_ = 0;
-    SDL_GPUGraphicsPipeline *pipeline_ = nullptr, *motion_ = nullptr;
+    SDL_GPUGraphicsPipeline *pipeline_ = nullptr, *history_alone_ = nullptr, *sharpen_ = nullptr, *motion_ = nullptr;
     SDL_GPUSampler *point_ = nullptr, *linear_ = nullptr;
     SDL_GPUTexture *color_ = nullptr, *history_[2] = {};
     Views before_;

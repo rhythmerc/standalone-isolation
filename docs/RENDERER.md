@@ -83,6 +83,8 @@ the last and blended into the frames before it.
 - **No MSAA** with it: each pixel then has one surface's depth and not a mean of two, and the jitter covers all of it.
 - The matrix from a frame to the last is worked out in double.
 
+`--sharpen rcas --rcas 0.5` sharpens what is shown, not the history (`temporal_sharpen.frag`, after AMD's RCAS).
+
 `--check-shimmer 1` measures it. Crawl is how much what is shown changes from a frame to the next, each pixel followed to
 where its surface was (root mean square, of 255). A sharp picture crawls even if every pixel is exactly right, as edges
 step from pixel to pixel, and a headset's lenses show that. The other figures are against the true picture (32 frames drawn
@@ -95,8 +97,8 @@ pixels a degree, tech_hub `--at 31.3,20.83,-0.9 --heading 90`:
 | The true picture | 1.7 | 3.2 | 4.3 | 3.9 | 100 |
 | MSAA 2x, unfiltered | 1.1 | 2.1 | 2.4 | 2.2 | 99 |
 | One sample, unfiltered | 1.3 | 2.5 | 2.7 | 2.6 | 94 |
-| **One sample, filtered (fall 1)** | **0.6** | **1.1** | **1.6** | **1.2** | 73 |
-| The same, fall 2.3 | 0.7 | 1.5 | 1.9 | 1.6 | 83 |
+| One sample, filtered, fall 1 | 0.6 | 1.1 | 1.6 | 1.2 | 73 |
+| **The same, fall 2.3 (the default, chosen in the headset)** | **0.7** | **1.5** | **1.9** | **1.6** | 83 |
 | MSAA 2x, filtered | 0.4 | 0.9 | 1.4 | 1.0 | 73 |
 
 The check has no foveation and no space warp. Tried without gain: highlights widened by the normal's turning, cut-outs by

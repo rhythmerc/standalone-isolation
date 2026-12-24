@@ -2,6 +2,7 @@
 // down, Shift faster, - and = the exposure, L the lights off. --shot takes a picture and ends. --xr: in the headset, the
 // left stick to move where the head looks, the right one to turn and to rise and sink.
 #include "render/temporal.h"
+#include "viewer/debug_panel.h"
 #if GT3R_XR
 #include "xr/xr_session.h"
 #endif
@@ -21,7 +22,9 @@
 using namespace iso;
 
 namespace {
-struct Options { std::filesystem::path level; std::string shot; gr::Vec3 at; float heading = 0, pitch = 0; int width = 1600, height = 900, msaa = 4, frames = 0, foveation = 0; float eye_scale = 1; int check = 0; bool xr = false, half_rate = true; bool taa = false, space_warp = false, unfoveated = false, check_shimmer = false; TemporalOptions temporal; Culling culling; Look look; };
+constexpr const char* kKept = "display.txt"; // (the Quest app's, in its files)
+
+struct Options { std::filesystem::path level; std::string shot; gr::Vec3 at; float heading = 0, pitch = 0; int width = 1600, height = 900, msaa = 4, frames = 0, foveation = 0; float eye_scale = 1; int check = 0; bool xr = false, half_rate = true; bool taa = false, space_warp = false, check_shimmer = false, panel = false, check_display = false; Sharpening sharpening = Sharpening::Off; float rcas = 0.5f; bool qsr_quality = true; TemporalOptions temporal; Culling culling; Look look; };
 
 Options read_options(int argc, char** argv) {
     Options o;
@@ -44,13 +47,22 @@ Options read_options(int argc, char** argv) {
         else if (a == "--check-culling") o.check = std::atoi(next());
         else if (a == "--taa") o.taa = true;
         else if (a == "--no-taa") o.taa = false;
-        else if (a == "--space-warp") o.space_warp = o.taa = true; // (its motion is made from what the frame keeps for the other)
+        else if (a == "--space-warp") o.space_warp = true;
         else if (a == "--no-space-warp") o.space_warp = false;
         else if (a == "--taa-blend") o.temporal.blend = std::strtof(next(), nullptr);
         else if (a == "--taa-moving") o.temporal.moving = std::strtof(next(), nullptr);
         else if (a == "--taa-speed") o.temporal.speed = std::strtof(next(), nullptr);
         else if (a == "--taa-keep") o.temporal.keep = std::strtof(next(), nullptr);
-        else if (a == "--start-unfoveated") o.unfoveated = true; // (--foveation says what Y turns on)
+        else if (a == "--sharpen") {
+            const std::string how = next();
+            if (how != "off" && how != "rcas" && how != "qsr") throw std::runtime_error("--sharpen off, rcas or qsr");
+            o.sharpening = how == "rcas" ? Sharpening::Rcas : how == "qsr" ? Sharpening::Qsr : Sharpening::Off;
+        }
+        else if (a == "--rcas") o.rcas = std::strtof(next(), nullptr);
+        else if (a == "--qsr-quality") o.qsr_quality = true;
+        else if (a == "--qsr-fast") o.qsr_quality = false;
+        else if (a == "--panel") o.panel = true;
+        else if (a == "--check-display") o.check_display = true;
         else if (a == "--taa-fall") o.temporal.fall = std::strtof(next(), nullptr);
         else if (a == "--taa-trusted") o.temporal.trusted = std::strtof(next(), nullptr);
         else if (a == "--taa-floor") o.temporal.floor = std::strtof(next(), nullptr);
@@ -65,7 +77,8 @@ Options read_options(int argc, char** argv) {
         else if (a[0] == '-') throw std::runtime_error("unknown option " + a);
         else o.level = a;
     }
-    if (o.level.empty()) throw std::runtime_error("viewer <level folder> [--at x,y,z] [--heading d] [--pitch d] [--exposure e] [--ambient a] [--albedo] [--shot out.ppm] [--no-occlusion] [--no-lods] [--no-face-culling] [--lod-scale s] [--check-culling spots] [--taa] [--taa-blend share] [--space-warp] [--check-shimmer spots] [--xr [--full-rate] [--eye-scale s] [--foveation 0..3]]");
+    if (o.level.empty()) throw std::runtime_error("viewer <level folder> [--at x,y,z] [--heading d] [--pitch d] [--exposure e] [--ambient a] [--albedo] [--shot out.ppm] [--no-occlusion] [--no-lods] [--no-face-culling] [--lod-scale s] [--check-culling spots] [--taa] [--taa-blend share] [--taa-fall f] [--sharpen off|rcas|qsr] [--rcas strength] [--check-shimmer spots] [--xr [--full-rate] [--eye-scale s] [--foveation 0..3] [--space-warp] [--panel] [--check-display]]");
+    if (o.sharpening == Sharpening::Rcas) o.temporal.sharpen = o.rcas;
     return o;
 }
 
@@ -165,8 +178,8 @@ int run_headset(Options& o) {
     if (!gpu || !gpu->xr()) throw std::runtime_error(std::string("no headset: ") + SDL_GetError());
     gt3r::xr::Settings settings;
     settings.refresh_hz = 72;
-    settings.eye_scale = o.eye_scale;
-    settings.foveation = o.foveation;
+    settings.foveation = std::max(o.foveation, 1); // (above 0 as the session begins, so that it can be turned on later)
+    settings.hud_distance = 1.1f, settings.hud_width = 0.95f, settings.hud_drop = 0.35f; // the debug panel
     settings.half_rate = o.half_rate;
     settings.space_warp = o.space_warp;
     const std::unique_ptr<gt3r::xr::Session> session = gt3r::xr::Session::create(gpu->device(), gpu->renderer2d(), gpu->xr_request(), settings);
@@ -174,32 +187,75 @@ int run_headset(Options& o) {
     if (!session->multiview()) throw std::runtime_error("the device cannot draw both eyes in a pass");
     SDL_GPUDevice* device = gpu->device();
     const SDL_GPUTextureFormat format = session->eye_format();
-    const int w = session->eye(0).width, h = session->eye(0).height;
-    o.look.srgb_target = format == SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB || format == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB;
-    const SDL_GPUTextureFormat drawn_format = o.taa ? Temporal::kColor : format;
-    std::unique_ptr<Temporal> temporal;
-    if (o.taa) {
-        temporal = std::make_unique<Temporal>(*gpu, format, o.look.srgb_target, 2, w, h);
-        o.look.srgb_target = o.look.depth_in_alpha = true;
-        o.look.bias = o.temporal.bias;
-    }
-    LevelRenderer level(*gpu, o.level, drawn_format, gpu->depth_format(), gpu->sample_count(), 2, session->foveated());
+    const bool srgb = format == SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB || format == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB;
+    o.look.srgb_target = o.look.depth_in_alpha = true;
+    o.look.bias = o.temporal.bias;
+    Display display, wanted;
+    wanted.msaa = o.msaa, wanted.taa = o.taa, wanted.fall = o.temporal.fall, wanted.blend = o.temporal.blend, wanted.scale = o.eye_scale;
+    wanted.sharpening = o.sharpening, wanted.rcas = o.rcas, wanted.qsr_quality = o.qsr_quality, wanted.space_warp = o.space_warp, wanted.foveation = o.foveation;
+    wanted.msaa = gpu->msaa();
+    DebugPanel::Facts facts;
+    facts.width = session->eye(0).width, facts.height = session->eye(0).height, facts.msaa = gpu->msaa_levels(), facts.qsr = session->can_sharpen();
+    LevelRenderer level(*gpu, o.level, Temporal::kColor, gpu->depth_format(), gpu->sample_count(), 2, session->foveated());
     level.culling = o.culling;
-    std::printf("%s; eyes %d x %d, %s\n", session->runtime_name().c_str(), w, h, level.summary().c_str());
-    auto both_eyes = [&](SDL_GPUTextureFormat f, SDL_GPUTextureUsageFlags usage, SDL_GPUSampleCount samples) {
-        const SDL_GPUTextureCreateInfo i{SDL_GPU_TEXTURETYPE_2D_ARRAY, f, usage, Uint32(w), Uint32(h), 2, 1, samples, 0};
-        SDL_GPUTexture* t = SDL_CreateGPUTexture(device, &i);
-        if (!t) throw std::runtime_error(SDL_GetError());
-        return t;
+    std::printf("%s; eyes %d x %d, %s\n", session->runtime_name().c_str(), facts.width, facts.height, level.summary().c_str());
+    // Everything is drawn through this, with its blending or not: space warp and the sharpening come from it too.
+    std::unique_ptr<Temporal> temporal;
+    SDL_GPUTexture *samples = nullptr, *depth = nullptr, *shot = nullptr;
+    int w = 0, h = 0;
+    auto release = [&] {
+        for (SDL_GPUTexture** t : {&samples, &depth, &shot}) if (*t) SDL_ReleaseGPUTexture(device, *t), *t = nullptr;
     };
-    SDL_GPUTexture* samples = gpu->msaa() > 1 ? both_eyes(drawn_format, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, gpu->sample_count()) : nullptr;
-    SDL_GPUTexture* depth = both_eyes(gpu->depth_format(), SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET, gpu->sample_count());
-    SDL_GPUTexture* shot = o.shot.empty() ? nullptr : both_eyes(format, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER, SDL_GPU_SAMPLECOUNT_1);
+    // `wanted` taken up, between frames.
+    auto apply = [&] {
+        const bool first = !temporal;
+        if (!first && wanted == display) return;
+        if (!first && wanted.msaa != display.msaa) gpu->set_msaa(wanted.msaa), wanted.msaa = gpu->msaa(), level.set_samples(gpu->sample_count());
+        if (first || wanted.msaa != display.msaa || wanted.scale != display.scale) {
+            const float scale = std::min({wanted.scale, float(session->most_eye_width()) / float(facts.width), float(session->most_eye_height()) / float(facts.height)});
+            w = std::max(int(float(facts.width) * scale / 8) * 8, 64), h = std::max(int(float(facts.height) * scale / 8) * 8, 64);
+            SDL_WaitForGPUIdle(device);
+            release();
+            session->set_eye_array_size(w, h);
+            temporal.reset();
+            temporal = std::make_unique<Temporal>(*gpu, format, srgb, 2, w, h);
+            auto both_eyes = [&](SDL_GPUTextureFormat f, SDL_GPUTextureUsageFlags usage, SDL_GPUSampleCount count) {
+                const SDL_GPUTextureCreateInfo i{SDL_GPU_TEXTURETYPE_2D_ARRAY, f, usage, Uint32(w), Uint32(h), 2, 1, count, 0};
+                SDL_GPUTexture* t = SDL_CreateGPUTexture(device, &i);
+                if (!t) throw std::runtime_error(SDL_GetError());
+                return t;
+            };
+            if (gpu->msaa() > 1) samples = both_eyes(Temporal::kColor, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, gpu->sample_count());
+            depth = both_eyes(gpu->depth_format(), SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET, gpu->sample_count());
+            if (!o.shot.empty()) shot = both_eyes(format, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER, SDL_GPU_SAMPLECOUNT_1);
+        }
+        display = wanted;
+        o.temporal.fall = display.fall, o.temporal.blend = display.blend, o.temporal.moving = std::max(display.blend, 0.2f);
+        o.temporal.spread = display.taa ? -1.0f : 0.0f;
+        o.temporal.sharpen = display.sharpening == Sharpening::Rcas ? display.rcas : 0;
+        settings.sharpening = display.sharpening == Sharpening::Qsr ? display.qsr_quality ? 2 : 1 : 0;
+        settings.space_warp = display.space_warp, settings.foveation = display.foveation;
+        session->set_settings(settings);
+        std::printf("display: %d x %d", w, h);
+        for (const std::string& option : display.options()) std::printf(" %s", option.c_str());
+        std::printf("\n");
+    };
+    apply();
+    DebugPanel panel(gpu->renderer2d());
+    bool panel_open = o.panel;
+    // --check-display: every kind of change while it runs, a few frames each.
+    std::vector<Display> checks;
+    if (o.check_display) {
+        for (int msaa : {1, 2, 4}) for (bool taa : {true, false}) for (Sharpening sharpening : {Sharpening::Off, Sharpening::Rcas, Sharpening::Qsr}) {
+            Display d;
+            d.msaa = msaa, d.taa = taa, d.sharpening = sharpening, d.scale = msaa == 1 ? 1 : msaa == 2 ? 0.7f : 1.3f, d.foveation = taa ? 2 : 0, d.space_warp = sharpening != Sharpening::Rcas;
+            checks.push_back(d);
+        }
+        checks.push_back({});
+        o.frames = int(checks.size()) * 12;
+    }
     std::vector<SDL_Gamepad*> pads; // all of them: the controllers' own is seldom the first a headset has
-    if (o.unfoveated) settings.foveation = 0, session->set_settings(settings);
-    bool turned = false, open = true, blending = true;
-    int strength = 0;
-    TemporalOptions blend = o.temporal;
+    bool turned = false, open = true;
     int drawn = 0;
     double busy = 0, record_ms = 0, cull_ms = 0;
     int loads = 0;
@@ -217,24 +273,14 @@ int run_headset(Options& o) {
                 if (SDL_Gamepad* p = SDL_OpenGamepad(e.gdevice.which)) pads.push_back(p), std::printf("gamepad: %s (the window %s the keyboard)\n", SDL_GetGamepadName(p), SDL_GetKeyboardFocus() ? "has" : "does not have");
             if (e.type == SDL_EVENT_GAMEPAD_REMOVED)
                 std::erase_if(pads, [&](SDL_Gamepad* p) { return SDL_GetGamepadID(p) == e.gdevice.which && (SDL_CloseGamepad(p), true); });
-            // To compare by eye: A the next look (as set, softer, sharper), X the blending off and on, B space warp, Y foveation.
-            if (e.type != SDL_EVENT_GAMEPAD_BUTTON_DOWN || !temporal) continue;
-            if (e.gbutton.button == SDL_GAMEPAD_BUTTON_SOUTH) strength = (strength + 1) % 3, blending = true;
-            if (e.gbutton.button == SDL_GAMEPAD_BUTTON_WEST) blending = !blending;
-            if (e.gbutton.button == SDL_GAMEPAD_BUTTON_EAST) settings.space_warp = !settings.space_warp;
-            if (e.gbutton.button == SDL_GAMEPAD_BUTTON_NORTH) settings.foveation = settings.foveation ? 0 : o.foveation;
-            session->set_settings(settings);
-            const char* const looks[3] = {"as set", "softer", "sharper"};
-            blend = o.temporal;
-            if (strength == 1) blend.fall = 0.7f, blend.moving = blend.blend;
-            if (strength == 2) blend.fall = 2.3f;
-            if (!blending) blend.spread = blend.bias = 0;
-            o.look.bias = blend.bias;
-            std::printf("blending %s, %s; space warp %s; foveation %d\n", blending ? "on" : "off", looks[strength], settings.space_warp ? "on" : "off", settings.foveation);
+            if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && (e.gbutton.button == SDL_GAMEPAD_BUTTON_NORTH || e.gbutton.button == SDL_GAMEPAD_BUTTON_START)) panel_open = !panel_open;
         }
         if (!session->begin_frame()) { SDL_Delay(5); continue; }
         const float dt = float(session->frame_interval()) * float(session->refreshes_per_frame());
-        session->update_input(dt, false);
+        session->set_a_clicks(panel_open);
+        session->update_input(dt, panel_open);
+        if (!checks.empty()) wanted = checks[std::min(size_t(drawn / 12), checks.size() - 1)];
+        apply();
         auto stick = [&](SDL_GamepadAxis a) { // the one pushed farthest
             float most = 0;
             for (SDL_Gamepad* p : pads) if (const float v = float(SDL_GetGamepadAxis(p, a)) / 32767; std::abs(v) > std::abs(most)) most = v;
@@ -243,7 +289,7 @@ int run_headset(Options& o) {
         const float turn = stick(SDL_GAMEPAD_AXIS_RIGHTX);
         if (std::abs(turn) > 0.6f && !turned) {
             o.heading += turn > 0 ? 30.0f : -30.0f, turned = true;
-            if (temporal) temporal->restart();
+            temporal->restart();
         }
         if (std::abs(turn) < 0.3f) turned = false;
         // The seat: its origin at `at`, facing the heading. A seated point's z runs backwards, the game's ahead.
@@ -266,11 +312,11 @@ int run_headset(Options& o) {
                 views.eye[i] = o.at + to_world(eye.pose.pos);
             }
             const Uint64 began = SDL_GetTicksNS();
-            auto pass_into = [&](SDL_GPUCommandBuffer* cmd, const Views& drawn_views, SDL_GPUTexture* into, bool foveated) {
+            auto pass_into = [&](SDL_GPUCommandBuffer* cmd, const Views& drawn_views, SDL_GPUTexture* into) {
                 SDL_GPUColorTargetInfo c{};
                 c.texture = samples ? samples : into;
                 c.load_op = SDL_GPU_LOADOP_CLEAR;
-                c.clear_color = {0, 0, 0, temporal ? 0.0f : 1.0f};
+                c.clear_color = {0, 0, 0, 0};
                 c.store_op = samples ? SDL_GPU_STOREOP_RESOLVE : SDL_GPU_STOREOP_STORE;
                 c.resolve_texture = samples ? into : nullptr;
                 SDL_GPUDepthStencilTargetInfo d{};
@@ -279,7 +325,7 @@ int run_headset(Options& o) {
                 d.store_op = SDL_GPU_STOREOP_DONT_CARE;
                 d.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
                 d.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
-                if (foveated) session->use_foveation(cmd);
+                if (session->foveated()) session->use_foveation(cmd);
                 SDL_GPURenderPass* pass = SDL_BeginGPURenderPassWithViews(cmd, &c, 1, &d, 2);
                 if (!pass) throw std::runtime_error(SDL_GetError());
                 const DrawStats stats = level.draw(cmd, pass, drawn_views, o.look);
@@ -287,17 +333,17 @@ int run_headset(Options& o) {
                 SDL_EndGPURenderPass(pass);
             };
             SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device);
-            const Views drawn_views = temporal ? temporal->jittered(views, blend) : views;
+            const Views drawn_views = temporal->jittered(views, o.temporal);
             level.prepare(cmd, views);
             const bool last = shot && drawn + 1 == most;
-            pass_into(cmd, drawn_views, temporal ? temporal->color() : last ? shot : target, !last || temporal);
-            if (temporal && session->space_warp()) {
+            pass_into(cmd, drawn_views, temporal->color());
+            if (session->space_warp()) {
                 // (What the depths mean: 0 is the projection's 2000 m, 1 its 0.05.)
                 if (const auto warp = session->space_warp_targets(2000, 0.05f); warp.motion && warp.depth)
                     temporal->motion(cmd, views, warp.motion, warp.depth, warp.motion_format, warp.depth_format, warp.width, warp.height);
             }
-            if (temporal && !blending) temporal->restart();
-            if (temporal) temporal->resolve(cmd, views, last ? shot : target, blend);
+            if (!display.taa) temporal->restart(); // (no history: each frame as it is)
+            temporal->resolve(cmd, views, last ? shot : target, o.temporal);
             record_ms += double(SDL_GetTicksNS() - began) / 1e6;
             drawn++;
             SDL_SubmitGPUCommandBuffer(cmd);
@@ -310,12 +356,36 @@ int run_headset(Options& o) {
             const int n = drawn - said;
             std::printf("viewer: %.1f frames/s, GPU %.1f ms a drawn frame (busy %.0f%%), recording %.2f ms (culling %.2f), %zu draws, %zuk triangles; --at %.2f,%.2f,%.2f --heading %.0f\n", n * 1e9 / double(now - since), loads ? busy / loads * double(now - since) / 1e6 / n : -1.0, loads ? busy / loads * 100 : -1.0,
                         (record_ms - before.record) / n, (cull_ms - before.cull) / n, (draws - before.draws) / size_t(n), (triangles - before.triangles) / size_t(n) / 1000, double(o.at.x), double(o.at.y), double(o.at.z), double(o.heading));
+            char times[160];
+            std::snprintf(times, sizeof times, "%.0f frames/s drawn, GPU %.1f ms (%.0f%% busy), %zu draws, %zuk triangles", n * 1e9 / double(now - since), loads ? busy / loads * double(now - since) / 1e6 / n : 0.0, loads ? busy / loads * 100 : 0.0, (draws - before.draws) / size_t(n), (triangles - before.triangles) / size_t(n) / 1000);
+            facts.times = times;
             said = drawn, since = now, busy = 0, loads = 0;
             before = {record_ms, cull_ms, draws, triangles};
         }
-        SDL_SetRenderTarget(gpu->renderer2d(), session->canvas()); // (the panel in front: empty)
+        SDL_SetRenderTarget(gpu->renderer2d(), session->canvas()); // (the panel in front: empty but for the debug panel)
         SDL_SetRenderDrawColor(gpu->renderer2d(), 0, 0, 0, 0);
         SDL_RenderClear(gpu->renderer2d());
+        if (panel_open) {
+            DebugPanel::Pointer p;
+            gt3r::xr::Pose aim;
+            const bool tracked = session->aim(1, aim);
+            p.on = tracked && session->pointer(p.u, p.v, p.pressed);
+            if (panel.draw(wanted, facts, p, session->canvas_width(), session->canvas_height(), dt)) {
+#ifdef SDL_PLATFORM_ANDROID
+                std::ofstream kept(kKept);
+                for (const std::string& option : wanted.options()) kept << option << "\n";
+#endif
+            }
+            if (tracked) { // the beam, to the panel or 2 m out
+                gr::Vec3 to = aim.matrix().transform_point({0, 0, -2});
+                if (p.on) {
+                    const float pw = settings.hud_width, ph = pw * float(session->canvas_height()) / float(session->canvas_width()), tilt = -std::atan2(settings.hud_drop, settings.hud_distance);
+                    to = gr::Vec3{0, -settings.hud_drop, -settings.hud_distance} + gr::Vec3{1, 0, 0} * ((p.u - 0.5f) * pw) + gr::Vec3{0, std::cos(tilt), std::sin(tilt)} * ((0.5f - p.v) * ph);
+                }
+                session->show_pointer(aim.pos, to, p.on, {0.93f, 0.95f, 0.98f});
+            }
+            if (shot && drawn == most) if (SDL_Surface* s = SDL_RenderReadPixels(gpu->renderer2d(), nullptr)) SDL_SaveBMP(s, (o.shot + ".panel.bmp").c_str()), SDL_DestroySurface(s);
+        }
         SDL_SetRenderTarget(gpu->renderer2d(), nullptr);
         SDL_RenderPresent(gpu->renderer2d());
         gpu->frame_presented();
@@ -328,7 +398,7 @@ int run_headset(Options& o) {
         t.color = shot; t.w = w; t.h = h;
         write_picture(*gpu, t, o.shot + (eye ? ".right.ppm" : ".left.ppm"), Uint32(eye), format == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB || format == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM);
     }
-    for (SDL_GPUTexture* t : {samples, depth, shot}) if (t) SDL_ReleaseGPUTexture(device, t);
+    release();
     for (SDL_Gamepad* p : pads) SDL_CloseGamepad(p);
     return 0;
 }
@@ -556,12 +626,14 @@ int main(int argc, char** argv) try {
     if (!std::freopen((files / "viewer.log").c_str(), "w", stdout)) SDL_Log("viewer: no viewer.log");
     std::setvbuf(stdout, nullptr, _IOLBF, 0);
     dup2(fileno(stdout), fileno(stderr));
-    std::vector<std::string> lines{"viewer", "--xr", "--foveation", "2", "--start-unfoveated", "--msaa", "1", "--space-warp"};
+    std::filesystem::current_path(files);
+    std::vector<std::string> lines{"viewer", "--xr", "--msaa", "1", "--taa", "--space-warp"};
+    std::ifstream kept(kKept); // what the debug panel was left at (args.txt's own come after and win)
+    for (std::string line; std::getline(kept, line);) if (!line.empty()) lines.push_back(line);
     std::ifstream args(files / "args.txt");
     for (std::string line; std::getline(args, line);) if (!line.empty()) lines.push_back(line);
     std::vector<char*> pointers;
     for (std::string& line : lines) pointers.push_back(line.data());
-    std::filesystem::current_path(files);
     argc = int(pointers.size());
     argv = pointers.data();
 #endif

@@ -1,0 +1,126 @@
+#include "viewer/debug_panel.h"
+
+#include <imgui.h>
+#include <imgui_impl_sdlrenderer3.h>
+
+#include <algorithm>
+#include <cfloat>
+
+namespace iso {
+
+std::vector<std::string> Display::options() const {
+    return {"--msaa", std::to_string(msaa), taa ? "--taa" : "--no-taa", "--taa-fall", std::to_string(fall), "--taa-blend", std::to_string(blend), "--eye-scale", std::to_string(scale),
+            "--sharpen", sharpening == Sharpening::Rcas ? "rcas" : sharpening == Sharpening::Qsr ? "qsr" : "off", "--rcas", std::to_string(rcas), qsr_quality ? "--qsr-quality" : "--qsr-fast",
+            space_warp ? "--space-warp" : "--no-space-warp", "--foveation", std::to_string(foveation)};
+}
+
+DebugPanel::DebugPanel(SDL_Renderer* renderer) : renderer_(renderer) {
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = io.LogFilename = nullptr;
+    ImGui::StyleColorsDark();
+    ImGuiStyle& style = ImGui::GetStyle();
+    style.ScaleAllSizes(1.8f);
+    style.WindowRounding = 10, style.FrameRounding = 6, style.GrabMinSize = 30;
+    ImFontConfig font;
+    font.SizePixels = 28;
+    io.Fonts->AddFontDefaultVector(&font);
+    style.FontSizeBase = 28;
+    ImGui_ImplSDLRenderer3_Init(renderer_);
+}
+
+DebugPanel::~DebugPanel() {
+    ImGui_ImplSDLRenderer3_Shutdown();
+    ImGui::DestroyContext();
+}
+
+bool DebugPanel::draw(Display& d, const Facts& facts, const Pointer& pointer, int w, int h, float dt) {
+    const Display before = d;
+    ImGuiIO& io = ImGui::GetIO();
+    io.DisplaySize = ImVec2(float(w), float(h));
+    io.DeltaTime = std::clamp(dt, 1e-4f, 0.1f);
+    if (pointer.on) io.AddMousePosEvent(pointer.u * float(w), pointer.v * float(h));
+    else io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+    io.AddMouseButtonEvent(0, pointer.on && pointer.pressed);
+    ImGui_ImplSDLRenderer3_NewFrame();
+    ImGui::NewFrame();
+    ImGui::SetNextWindowPos({0, 0});
+    ImGui::SetNextWindowSize(io.DisplaySize);
+    ImGui::SetNextWindowBgAlpha(0.94f);
+    ImGui::Begin("Display", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse);
+    ImGui::TextUnformatted(facts.times.empty() ? "measuring..." : facts.times.c_str());
+    ImGui::Separator();
+    const float at = 260, wide = 560;
+    auto row = [&](const char* name) { ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(name); ImGui::SameLine(at); };
+    auto choice = [&](const char* name, bool on, bool can = true) {
+        ImGui::BeginDisabled(!can);
+        const bool taken = ImGui::RadioButton(name, on);
+        ImGui::EndDisabled();
+        ImGui::SameLine(0, 36);
+        return taken;
+    };
+    ImGui::PushItemWidth(wide);
+
+    row("MSAA");
+    ImGui::PushID("msaa");
+    for (int n : {1, 2, 4}) if (choice(n == 1 ? "Off" : n == 2 ? "2x" : "4x", d.msaa == n, std::find(facts.msaa.begin(), facts.msaa.end(), n) != facts.msaa.end())) d.msaa = n;
+    ImGui::PopID();
+    ImGui::NewLine();
+
+    row("TAA");
+    ImGui::Checkbox("##taa", &d.taa);
+    ImGui::BeginDisabled(!d.taa);
+    row("  Sharpness");
+    ImGui::SliderFloat("##fall", &d.fall, 0.5f, 6, "%.1f", ImGuiSliderFlags_AlwaysClamp);
+    row("  New frame");
+    float share = d.blend * 100;
+    if (ImGui::SliderFloat("##blend", &share, 3, 30, "%.0f%%", ImGuiSliderFlags_AlwaysClamp)) d.blend = share / 100;
+    ImGui::SameLine(), ImGui::TextDisabled("less: steadier");
+    ImGui::EndDisabled();
+
+    // (Set when it is let go: the frame's pictures are made again.)
+    row("Resolution");
+    float percent = (scale_ > 0 ? scale_ : d.scale) * 100;
+    if (ImGui::SliderFloat("##scale", &percent, 50, 150, "%.0f%%", ImGuiSliderFlags_AlwaysClamp)) scale_ = std::clamp(float(int(percent / 5 + 0.5f)) * 0.05f, 0.5f, 1.5f);
+    if (scale_ > 0 && !ImGui::IsItemActive()) d.scale = scale_, scale_ = 0;
+    const float scale = scale_ > 0 ? scale_ : d.scale;
+    ImGui::SameLine(), ImGui::TextDisabled("%.0f x %.0f", double(float(facts.width) * scale), double(float(facts.height) * scale));
+
+    row("Sharpening");
+    ImGui::PushID("sharpening");
+    if (choice("Off", d.sharpening == Sharpening::Off)) d.sharpening = Sharpening::Off;
+    if (choice("RCAS", d.sharpening == Sharpening::Rcas)) d.sharpening = Sharpening::Rcas;
+    if (choice("QSR", d.sharpening == Sharpening::Qsr, facts.qsr)) d.sharpening = Sharpening::Qsr;
+    ImGui::PopID();
+    ImGui::NewLine();
+    row("  Strength");
+    if (d.sharpening == Sharpening::Qsr) {
+        if (choice("Fast", !d.qsr_quality)) d.qsr_quality = false;
+        if (choice("Quality", d.qsr_quality)) d.qsr_quality = true;
+        ImGui::NewLine();
+    } else {
+        ImGui::BeginDisabled(d.sharpening == Sharpening::Off);
+        float strength = d.rcas * 100;
+        if (ImGui::SliderFloat("##rcas", &strength, 0, 100, "%.0f%%", ImGuiSliderFlags_AlwaysClamp)) d.rcas = strength / 100;
+        ImGui::EndDisabled();
+    }
+
+    row("Space warp");
+    ImGui::Checkbox("##warp", &d.space_warp);
+    row("Foveation");
+    ImGui::PushID("foveation");
+    for (int n = 0; n < 4; n++) if (choice(n == 0 ? "Off" : n == 1 ? "Low" : n == 2 ? "Medium" : "High", d.foveation == n)) d.foveation = n;
+    ImGui::PopID();
+    ImGui::NewLine();
+    ImGui::Spacing();
+    if (ImGui::Button("Defaults")) d = {}, scale_ = 0;
+    ImGui::SameLine(at), ImGui::AlignTextToFramePadding(), ImGui::TextDisabled("Kept for the next start. Y or Menu closes this.");
+    ImGui::PopItemWidth();
+    ImGui::End();
+    ImGui::Render();
+    ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer_);
+    return !(d == before);
+}
+
+} // namespace iso

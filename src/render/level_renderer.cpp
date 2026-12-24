@@ -381,6 +381,7 @@ void LevelRenderer::make_grid(const std::vector<Light>& lights, gr::Vec3 low, gr
 }
 
 void LevelRenderer::make_pipelines(SDL_GPUTextureFormat color, SDL_GPUTextureFormat depth, SDL_GPUSampleCount samples, int views, [[maybe_unused]] bool foveated) {
+    made_ = {color, depth, views, foveated};
     auto shader = [&](const unsigned char* code, size_t size, bool vertex) {
         SDL_GPUShader* s = gpu_.create_shader({code, size, "", "", "", ""}, vertex, vertex ? 0 : 4, vertex ? 1 : 2, vertex ? 0 : 3);
         if (!s) fail("a shader");
@@ -435,6 +436,12 @@ void LevelRenderer::make_pipelines(SDL_GPUTextureFormat color, SDL_GPUTextureFor
         if (!pipelines_[k][front]) fail("a pipeline");
     }
     for (SDL_GPUShader* s : {vs, fs, cut}) SDL_ReleaseGPUShader(gpu_.device(), s);
+}
+
+void LevelRenderer::set_samples(SDL_GPUSampleCount samples) {
+    SDL_WaitForGPUIdle(gpu_.device());
+    for (auto& kind : pipelines_) for (auto*& p : kind) SDL_ReleaseGPUGraphicsPipeline(gpu_.device(), p), p = nullptr;
+    make_pipelines(made_.color, made_.depth, samples, made_.views, made_.foveated);
 }
 
 LevelRenderer::~LevelRenderer() {

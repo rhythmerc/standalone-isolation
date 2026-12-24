@@ -19,11 +19,20 @@ The headset in developer mode, connected to adb (USB, or `adb connect <address>:
     tools/quest.sh run tech_hub --at 31.3,20.83,-0.9 --heading 90
     tools/quest.sh log
 
-`run` writes the options, the viewer's own, to `args.txt` in the app's files; the app adds
-`--xr --foveation 2 --start-unfoveated --msaa 1 --space-warp` before them.
-In the headset: the left stick walks, the right one turns and
-rises; A the next look of the temporal antialiasing (as set, softer, sharper), X that off and on, B space warp off and on, Y
-foveation on and off (it starts off).
+`run` writes the options, the viewer's own, to `args.txt` in the app's files; before them the app takes
+`--xr --msaa 1 --taa --space-warp`, then what the debug panel was left at (`display.txt`, there too). So a run to compare
+settings must name each of them, or start after `adb shell rm` of that file.
+
+In the headset: the left stick walks, the right one turns and rises. **Y or Menu opens the debug panel**: the right
+controller points, its trigger or A clicks. It sets MSAA, temporal antialiasing (its sharpness and the new frame's share),
+the resolution (taken up as the slider is let go), sharpening, space warp and foveation, all at once and kept.
+
+- **RCAS** is our own pass, with a strength.
+- **QSR** is the headset's compositor's filter (Meta Quest Super Resolution), which has two kinds and no strength.
+- Temporal antialiasing off still goes through its pass, which space warp and RCAS need: its cost stays.
+
+`--panel` starts with it open; `--check-display` takes up every kind of setting in turn and ends; `panel_check` (PC)
+works the panel with a made-up pointer.
 
 Its messages are in `viewer.log` there: every two seconds the frames drawn a second, the GPU's time, the CPU's, the draws.
 
