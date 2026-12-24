@@ -1,24 +1,37 @@
-"""The player's bin/AlienIsolation: its segments, and its functions from the unwind tables."""
-import struct
+"""The player's bin/AlienIsolation: its segments, and its functions from the unwind tables. Or one of the libraries it comes with
+(LIBRARIES), as if loaded at an address of ours."""
+import os, struct
 
 BUILD_ID = '4ba52f69a9166dedb039c705b7300a9417a8a5f2'
+# In lib/x86_64: Core Foundation for Linux and the ICU it uses. The last is data only. Where each is put (runtime/quest.c).
+LIBRARIES = {'libCoreFoundation.so.476': 0x10000000, 'libicuuc.so.51': 0x11000000, 'libicui18n.so.51': 0x12000000, 'libicudata.so.51': 0x13000000}
 
 
 class Image:
     def __init__(self, path):
         self.data = open(path, 'rb').read()
         d = self.data
-        if d[:5] != b'\x7fELF\x02' or bytes.fromhex(BUILD_ID) not in d[:0x1000]:
+        self.base = LIBRARIES.get(os.path.basename(path), 0)
+        if d[:5] != b'\x7fELF\x02' or (not self.base and bytes.fromhex(BUILD_ID) not in d[:0x1000]):
             raise SystemExit('not the known build of AlienIsolation (BuildID %s)' % BUILD_ID)
         phoff, = struct.unpack_from('<Q', d, 32)
         size, count = struct.unpack_from('<HH', d, 54)
         self.segments, self.unwind = [], None   # (va, file size, memory size, offset, flags)
         for i in range(count):
             kind, flags, off, va, _, filesz, memsz, _ = struct.unpack_from('<IIQQQQQQ', d, phoff + i * size)
+            va += self.base
             if kind == 1:
                 self.segments.append((va, filesz, memsz, off, flags))
             if kind == 0x6474E550:
                 self.unwind = va
+        if self.base: # its own pointers, as the loader makes them
+            at, length = self.section('.rela.dyn')
+            patched = bytearray(d)
+            for i in range(0, length, 24):
+                where, info, to = struct.unpack('<QQq', self.read(at + i, 24))
+                for lo, filesz, _, off, _ in self.segments:
+                    if info & 0xffffffff == 8 and lo <= where + self.base < lo + filesz: struct.pack_into('<Q', patched, off + where + self.base - lo, self.base + to)
+            self.data = bytes(patched)
         self.low = min(s[0] for s in self.segments)
         self.high = max(s[0] + s[2] for s in self.segments)
 
@@ -52,7 +65,7 @@ class Image:
         text, = struct.unpack_from('<Q', d, off + names * size + 24)
         for i in range(count):
             n, _, _, va, _, length = struct.unpack_from('<IIQQQQ', d, off + i * size)
-            if d[text + n:d.index(b'\0', text + n)].decode() == name: return va, length
+            if d[text + n:d.index(b'\0', text + n)].decode() == name: return va + self.base, length
         raise KeyError(name)
 
     def symbols(self):
@@ -61,7 +74,7 @@ class Image:
         names, _ = self.section('.dynstr')
         for i in range(0, length, 24):
             n, info, _, _, va, _ = struct.unpack('<IBBHQQ', self.read(at + i, 24))
-            yield self.text(names + n), va, info & 15
+            yield self.text(names + n), va and va + self.base, info & 15
 
     def text(self, va):
         got = b''
@@ -75,7 +88,7 @@ class Image:
         by_slot = {}
         for i in range(0, length, 24):
             slot, info, _ = struct.unpack('<QQq', self.read(rela + i, 24))
-            by_slot[slot] = names[info >> 32]
+            by_slot[slot + self.base] = names[info >> 32]
         plt, length = self.section('.plt')
         found = {}
         for va in range(plt + 16, plt + length, 16):

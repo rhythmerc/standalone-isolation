@@ -1,0 +1,270 @@
+// quest_run <folder with lifted.so, its libraries' and libgnustl_shared.so> <the player's folder: bin, lib/x86_64> [arguments]: starts the game's lifted code on Android.
+// What the binary imports is found here, then in the C++ library it was built with (GCC's, as the NDK had it until r17), then in
+// Android's own. Here is only what differs between glibc on x86-64 and Android's C library on ARM: layouts, numbers, checked forms.
+//
+//   ISO_GO_ON=1    an import that is missing gives 0, and is named once
+//   ISO_INIT=1     only the constructors of the game's globals
+#define _GNU_SOURCE
+#include "quest.h"
+#include <ctype.h>
+#include <dlfcn.h>
+#include <elf.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <link.h>
+#include <locale.h>
+#include <math.h>
+#include <sched.h>
+#include <semaphore.h>
+#include <signal.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+#include <wchar.h>
+#define SAY(...) dprintf(2, "lifted: " __VA_ARGS__)
+static __typeof__(guest_call)* call;
+static void* cxx;
+
+// ---- lists of arguments: x86-64's, as ARM's over the same memory ----
+typedef struct { uint32_t gp, fp; uint8_t *stacked, *saved; } GuestList;
+static va_list* arguments(va_list* to, const GuestList* g) {
+    struct { void *stack, *gr_top, *vr_top; int gr_offs, vr_offs; } a = {g->stacked, g->saved + 48, g->saved + 176, (int)g->gp - 48, (int)g->fp - 176};
+    _Static_assert(sizeof a == sizeof(va_list), "ARM64's va_list");
+    memcpy(to, &a, sizeof a);
+    return to;
+}
+#define LIST va_list l; arguments(&l, g)
+static int my_vsnprintf(char* to, size_t n, const char* f, const GuestList* g) { LIST; return vsnprintf(to, n, f, l); }
+static int my_vsnprintf_chk(char* to, size_t n, int flag, size_t room, const char* f, const GuestList* g) { (void)flag, (void)room; LIST; return vsnprintf(to, n, f, l); }
+static int my_vsprintf(char* to, const char* f, const GuestList* g) { LIST; return vsprintf(to, f, l); }
+static int my_vsprintf_chk(char* to, int flag, size_t room, const char* f, const GuestList* g) { (void)flag, (void)room; LIST; return vsprintf(to, f, l); }
+static int my_vfprintf_chk(FILE* to, int flag, const char* f, const GuestList* g) { (void)flag; LIST; return vfprintf(to, f, l); }
+static int my_vfscanf(FILE* from, const char* f, const GuestList* g) { LIST; return vfscanf(from, f, l); }
+static int my_vsscanf(const char* from, const char* f, const GuestList* g) { LIST; return vsscanf(from, f, l); }
+static int my_vswscanf(const wchar_t* from, const wchar_t* f, const GuestList* g) { LIST; return vswscanf(from, f, l); }
+#define GIVEN(last, expression) va_list l; va_start(l, last); const int r = expression; va_end(l); return r
+static int my_snprintf_chk(char* to, size_t n, int flag, size_t room, const char* f, ...) { (void)flag, (void)room; GIVEN(f, vsnprintf(to, n, f, l)); }
+static int my_sprintf_chk(char* to, int flag, size_t room, const char* f, ...) { (void)flag, (void)room; GIVEN(f, vsprintf(to, f, l)); }
+static int my_fprintf_chk(FILE* to, int flag, const char* f, ...) { (void)flag; GIVEN(f, vfprintf(to, f, l)); }
+static int my_printf_chk(int flag, const char* f, ...) { (void)flag; GIVEN(f, vprintf(f, l)); }
+static int my_dprintf_chk(int to, int flag, const char* f, ...) { (void)flag; GIVEN(f, vdprintf(to, f, l)); }
+
+// ---- the checked forms ----
+static void* my_memcpy_chk(void* to, const void* from, size_t n, size_t room) { (void)room; return memcpy(to, from, n); }
+static void* my_memset_chk(void* to, int v, size_t n, size_t room) { (void)room; return memset(to, v, n); }
+static char* my_strcpy_chk(char* to, const char* from, size_t room) { (void)room; return strcpy(to, from); }
+static char* my_stpcpy_chk(char* to, const char* from, size_t room) { (void)room; return stpcpy(to, from); }
+static char* my_strcat_chk(char* to, const char* from, size_t room) { (void)room; return strcat(to, from); }
+static char* my_strncpy_chk(char* to, const char* from, size_t n, size_t room) { (void)room; return strncpy(to, from, n); }
+static char* my_strncat_chk(char* to, const char* from, size_t n, size_t room) { (void)room; return strncat(to, from, n); }
+static long my_fdelt_chk(long d) { return d / 64; }
+static void my_assert_fail(const char* what, const char* file, unsigned line, const char* function) { SAY("assert: %s, %s:%u, %s\n", what, file, line, function); abort(); }
+
+// ---- files ----
+typedef struct { uint64_t dev, ino, nlink; uint32_t mode, uid, gid, pad; uint64_t rdev; int64_t size, blksize, blocks; struct timespec at, mt, ct; int64_t unused[3]; } GuestStat;
+_Static_assert(sizeof(GuestStat) == 144, "x86-64's struct stat");
+static int filled(int r, const struct stat* s, GuestStat* to) {
+    if (r) return r;
+    *to = (GuestStat){.dev = s->st_dev, .ino = s->st_ino, .nlink = s->st_nlink, .mode = s->st_mode, .uid = s->st_uid, .gid = s->st_gid, .rdev = s->st_rdev,
+                      .size = s->st_size, .blksize = s->st_blksize, .blocks = s->st_blocks, .at = s->st_atim, .mt = s->st_mtim, .ct = s->st_ctim};
+    return 0;
+}
+static int my_xstat(int version, const char* path, GuestStat* to) { (void)version; struct stat s; return filled(stat(path, &s), &s, to); }
+static int my_lxstat(int version, const char* path, GuestStat* to) { (void)version; struct stat s; return filled(lstat(path, &s), &s, to); }
+static int my_fxstat(int version, int fd, GuestStat* to) { (void)version; struct stat s; return filled(fstat(fd, &s), &s, to); }
+static int flags(int v) { // these four have other numbers on ARM
+    const int is = v & ~(0x4000 | 0x8000 | 0x10000 | 0x20000);
+    return is | (v & 0x4000 ? O_DIRECT : 0) | (v & 0x10000 ? O_DIRECTORY : 0) | (v & 0x20000 ? O_NOFOLLOW : 0);
+}
+static int my_open(const char* path, int how, unsigned mode) { return open(path, flags(how), mode); }
+static int my_open_2(const char* path, int how) { return open(path, flags(how), 0); }
+
+// ---- numbers that name something ----
+static long my_sysconf(int what) {
+    switch (what) {
+    case 2: return sysconf(_SC_CLK_TCK);
+    case 4: return sysconf(_SC_OPEN_MAX);
+    case 30: return sysconf(_SC_PAGESIZE);
+    case 83: return sysconf(_SC_NPROCESSORS_CONF);
+    case 84: return sysconf(_SC_NPROCESSORS_ONLN);
+    case 85: return sysconf(_SC_PHYS_PAGES);
+    case 86: return sysconf(_SC_AVPHYS_PAGES);
+    }
+    SAY("sysconf(%d) is not known here\n", what);
+    errno = EINVAL;
+    return -1;
+}
+static size_t my_confstr(int what, char* to, size_t room) { (void)what; if (room) *to = 0; return 0; }
+
+// ---- threads: Android's attributes for a mutex and a condition are 8 bytes, glibc's 4 ----
+static int my_mutexattr_init(int* a) { *a = PTHREAD_MUTEX_NORMAL; return 0; }
+static int my_mutexattr_settype(int* a, int type) { *a = type; return 0; } // (the same numbers)
+static int my_attr_none(void* a) { (void)a; return 0; }
+static int my_condattr_init(int* a) { *a = 0; return 0; }
+static int my_mutex_init(pthread_mutex_t* m, const int* type) {
+    pthread_mutexattr_t a;
+    pthread_mutexattr_init(&a);
+    if (type) pthread_mutexattr_settype(&a, *type);
+    return pthread_mutex_init(m, &a);
+}
+static int my_cond_init(pthread_cond_t* c, const int* a) { (void)a; return pthread_cond_init(c, NULL); }
+// Every library's threads too: one may come to run the game's code, and lifted code needs more stack than Android's 1 MB.
+SHARED int pthread_create(pthread_t* to, const pthread_attr_t* how, void* (*function)(void*), void* with) {
+    static int (*real)(pthread_t*, const pthread_attr_t*, void* (*)(void*), void*);
+    if (!real) real = (__typeof__(real))dlsym(RTLD_NEXT, "pthread_create");
+    pthread_attr_t a;
+    int state = PTHREAD_CREATE_JOINABLE;
+    if (how) pthread_attr_getdetachstate(how, &state);
+    pthread_attr_init(&a);
+    pthread_attr_setdetachstate(&a, state);
+    pthread_attr_setstacksize(&a, 16 << 20);
+    const int r = real(to, &a, function, with);
+    pthread_attr_destroy(&a);
+    return r;
+}
+typedef struct { uint64_t to, with; } Start;
+static void* thread(void* given) { const Start s = *(Start*)given; free(given); return (void*)(uintptr_t)call(s.to, s.with, 0, 0); }
+static int my_thread(pthread_t* to, const pthread_attr_t* how, uint64_t function, uint64_t with) {
+    Start* const s = malloc(sizeof *s);
+    *s = (Start){function, with};
+    const int r = pthread_create(to, how, thread, s);
+    if (r) free(s);
+    return r;
+}
+static uint64_t (*thread_at)(void);
+static uint64_t my_tls(const uint64_t* index) { return thread_at() - 0x710 + index[1]; }
+static void my_once_proxy(void) { call(*(uint64_t*)(uintptr_t)(my_tls((uint64_t[2]){0}) - 16), 0, 0, 0); } // (std::__once_call: quest.c puts it there)
+
+// ---- letters: glibc's tables ----
+static uint16_t kinds[384];
+static int32_t lower[384], upper[384];
+static const uint16_t *kinds_at = kinds + 128;
+static const int32_t *lower_at = lower + 128, *upper_at = upper + 128;
+static const uint16_t** my_ctype_b(void) { return &kinds_at; }
+static const int32_t** my_ctype_lower(void) { return &lower_at; }
+static const int32_t** my_ctype_upper(void) { return &upper_at; }
+static void letters(void) {
+    for (int c = -128; c < 256; c++) {
+        lower[c + 128] = c >= 0 && c < 128 ? tolower(c) : c, upper[c + 128] = c >= 0 && c < 128 ? toupper(c) : c;
+        if (c < 0 || c > 127) continue;
+        kinds[c + 128] = (uint16_t)((isupper(c) ? 1 << 8 : 0) | (islower(c) ? 1 << 9 : 0) | (isalpha(c) ? 1 << 10 : 0) | (isdigit(c) ? 1 << 11 : 0) | (isxdigit(c) ? 1 << 12 : 0)
+            | (isspace(c) ? 1 << 13 : 0) | (isprint(c) ? 1 << 14 : 0) | (isgraph(c) ? 1 << 15 : 0) | (isblank(c) ? 1 : 0) | (iscntrl(c) ? 2 : 0) | (ispunct(c) ? 4 : 0) | (isalnum(c) ? 8 : 0));
+    }
+}
+
+static int nothing(void) { return 0; }
+static void my_uuid(uint8_t* to) { arc4random_buf(to, 16); to[6] = (uint8_t)((to[6] & 15) | 64), to[8] = (uint8_t)((to[8] & 63) | 128); }
+static void* my_rawmemchr(const void* from, int c) { return memchr(from, c, SIZE_MAX / 2); }
+static int my_ftime(struct { time_t t; uint16_t ms; int16_t zone, dst; }* to) { struct timespec n; clock_gettime(CLOCK_REALTIME, &n); to->t = n.tv_sec, to->ms = (uint16_t)(n.tv_nsec / 1000000), to->zone = to->dst = 0; return 0; }
+static char* my_gcvt(double v, int digits, char* to) { sprintf(to, "%.*g", digits, v); return to; }
+static int my_popcount(uint64_t v) { return __builtin_popcountll(v); }
+static void* my_dlopen(const char* name, int how) { SAY("dlopen %s\n", name ? name : "itself"); (void)how; return NULL; }
+static void my_exit(int code) { SAY("exit(%d)\n", code); _exit(code); }
+
+static const struct { const char* name; void* here; } ours[] = {
+#define F(name, here) {name, (void*)(here)}
+    F("vsnprintf", my_vsnprintf), F("__vsnprintf_chk", my_vsnprintf_chk), F("vsprintf", my_vsprintf), F("__vsprintf_chk", my_vsprintf_chk), F("__vfprintf_chk", my_vfprintf_chk),
+    F("vfscanf", my_vfscanf), F("vsscanf", my_vsscanf), F("vswscanf", my_vswscanf), F("__snprintf_chk", my_snprintf_chk), F("__sprintf_chk", my_sprintf_chk),
+    F("__fprintf_chk", my_fprintf_chk), F("__printf_chk", my_printf_chk), F("__dprintf_chk", my_dprintf_chk), F("__memcpy_chk", my_memcpy_chk), F("__memset_chk", my_memset_chk),
+    F("__strcpy_chk", my_strcpy_chk), F("__stpcpy_chk", my_stpcpy_chk), F("__strcat_chk", my_strcat_chk), F("__strncpy_chk", my_strncpy_chk), F("__strncat_chk", my_strncat_chk),
+    F("__fdelt_chk", my_fdelt_chk), F("__assert_fail", my_assert_fail), F("__atan2f_finite", atan2f), F("__powf_finite", powf),
+    F("__xstat", my_xstat), F("__xstat64", my_xstat), F("__lxstat64", my_lxstat), F("__fxstat64", my_fxstat), F("open", my_open), F("open64", my_open), F("__open64_2", my_open_2),
+    F("sysconf", my_sysconf), F("confstr", my_confstr), F("__errno_location", __errno), F("ftime", my_ftime), F("gcvt", my_gcvt), F("__popcountdi2", my_popcount),
+    F("pthread_mutexattr_init", my_mutexattr_init), F("pthread_mutexattr_settype", my_mutexattr_settype), F("pthread_mutexattr_destroy", my_attr_none),
+    F("pthread_condattr_init", my_condattr_init), F("pthread_condattr_destroy", my_attr_none), F("pthread_mutex_init", my_mutex_init), F("pthread_cond_init", my_cond_init),
+    F("pthread_create", my_thread), F("__pthread_key_create", pthread_key_create), F("__tls_get_addr", my_tls), F("__once_proxy", my_once_proxy),
+    F("__ctype_b_loc", my_ctype_b), F("__ctype_tolower_loc", my_ctype_lower), F("__ctype_toupper_loc", my_ctype_upper), F("dlopen", my_dlopen), F("exit", my_exit),
+    F("uuid_generate_random", my_uuid), F("uuid_generate_time", my_uuid), F("__rawmemchr", my_rawmemchr), F("__fxstat", my_fxstat),
+    F("__timezone", &timezone), F("__tzname", tzname), F("sigaction", nothing), F("signal", nothing), // (its handler for faults would take ours away)
+};
+
+// Each side has its own copy of the C++ library's data the game copies (the empty string that is never freed, for one): theirs is
+// made the game's, through the library's table of addresses, as the PC's loader does.
+static void one_copy(uint64_t theirs, uint64_t games, uint64_t bytes) {
+    Dl_info d;
+    if (!dladdr((void*)(uintptr_t)theirs, &d)) return;
+    const uint64_t base = (uint64_t)(uintptr_t)d.dli_fbase;
+    const Elf64_Ehdr* const head = (const Elf64_Ehdr*)d.dli_fbase;
+    const Elf64_Phdr* const parts = (const Elf64_Phdr*)(uintptr_t)(base + head->e_phoff);
+    const Elf64_Dyn* dynamic = NULL;
+    for (int i = 0; i < head->e_phnum; i++) if (parts[i].p_type == PT_DYNAMIC) dynamic = (const Elf64_Dyn*)(uintptr_t)(base + parts[i].p_vaddr);
+    const Elf64_Rela* r = NULL;
+    uint64_t size = 0;
+    for (; dynamic && dynamic->d_tag; dynamic++) {
+        if (dynamic->d_tag == DT_RELA) r = (const Elf64_Rela*)(uintptr_t)(base + dynamic->d_un.d_ptr);
+        if (dynamic->d_tag == DT_RELASZ) size = dynamic->d_un.d_val;
+    }
+    for (uint64_t i = 0; i < size / sizeof *r; i++) {
+        if (ELF64_R_TYPE(r[i].r_info) != R_AARCH64_RELATIVE || base + (uint64_t)r[i].r_addend - theirs >= bytes) continue;
+        uint64_t* const at = (uint64_t*)(uintptr_t)(base + r[i].r_offset);
+        mprotect((void*)((uintptr_t)at & ~4095ull), 8192, PROT_READ | PROT_WRITE);
+        *at = games + (base + (uint64_t)r[i].r_addend - theirs);
+    }
+}
+
+static uint64_t resolve(const char* name, uint64_t data, uint64_t bytes) {
+    for (unsigned i = 0; i < sizeof ours / sizeof *ours; i++) if (!strcmp(ours[i].name, name)) return (uint64_t)(uintptr_t)ours[i].here;
+    if (!strcmp(name, "longjmp") || !strcmp(name, "__longjmp_chk")) return (uint64_t)(uintptr_t)dlsym(RTLD_DEFAULT, "guest_longjmp");
+    static FILE* standard[3];
+    standard[0] = stdin, standard[1] = stdout, standard[2] = stderr;
+    if (data && !strcmp(name, "stdin")) return (uint64_t)(uintptr_t)&standard[0];
+    if (data && !strcmp(name, "stdout")) return (uint64_t)(uintptr_t)&standard[1];
+    if (data && !strcmp(name, "stderr")) return (uint64_t)(uintptr_t)&standard[2];
+    void* at = dlsym(cxx, name); // (its own and, after it, what it needs: Android's libc and libm)
+    if (!at) at = dlsym(RTLD_DEFAULT, name);
+    const size_t n = strlen(name);
+    if (!at && n > 2 && !strcmp(name + n - 2, "64")) { // off_t is 64 bits in both
+        char shorter[64];
+        snprintf(shorter, sizeof shorter, "%.*s", (int)n - 2, name);
+        at = dlsym(RTLD_DEFAULT, shorter);
+    }
+    if (at && data > 1 && !strncmp(name, "_Z", 2)) one_copy((uint64_t)(uintptr_t)at, data, bytes);
+    return (uint64_t)(uintptr_t)at;
+}
+
+int main(int count, char** given) {
+    if (count < 3) return dprintf(2, "quest_run <folder> <binary> [arguments]\n"), 2;
+    setvbuf(stdout, NULL, _IOLBF, 0);
+    char path[512];
+    snprintf(path, sizeof path, "%s/libgnustl_shared.so", given[1]);
+    if (!(cxx = dlopen(path, RTLD_NOW | RTLD_GLOBAL))) return SAY("%s\n", dlerror()), 1;
+    dlopen("libz.so", RTLD_NOW | RTLD_GLOBAL);
+    snprintf(path, sizeof path, "%s/lifted.so", given[1]);
+    void* const lifted = dlopen(path, RTLD_NOW | RTLD_GLOBAL);
+    if (!lifted) return SAY("%s\n", dlerror()), 1;
+    call = (__typeof__(call))dlsym(lifted, "guest_call"), thread_at = (uint64_t (*)(void))dlsym(lifted, "guest_thread_at");
+    letters();
+    #define IN_LIFTED(name) ((__typeof__(name)*)dlsym(lifted, #name))
+    // The game, and the libraries it comes with: at the addresses tools/recomp/image.py gives them. The one with a "-" is only data.
+    static const struct { const char *code, *file; uint64_t base; } all[] = {
+        {"lifted.so", "bin/AlienIsolation", 0}, {"libcf.so", "lib/x86_64/libCoreFoundation.so.476", 0x10000000}, {"libi18n.so", "lib/x86_64/libicui18n.so.51", 0x12000000},
+        {"libuc.so", "lib/x86_64/libicuuc.so.51", 0x11000000}, {"-", "lib/x86_64/libicudata.so.51", 0x13000000}};
+    for (unsigned i = 0; i < sizeof all / sizeof *all; i++) {
+        const GuestImage* code = NULL;
+        if (*all[i].code != '-') {
+            snprintf(path, sizeof path, "%s/%s", given[1], all[i].code);
+            void* const library = dlopen(path, RTLD_NOW);
+            if (!library || !(code = dlsym(library, "guest_image"))) return SAY("%s\n", dlerror()), 1;
+        }
+        snprintf(path, sizeof path, "%s/%s", given[2], all[i].file);
+        if (!IN_LIFTED(guest_map)(path, all[i].base, code)) return 1;
+    }
+    if (!IN_LIFTED(guest_link)(resolve, getenv("ISO_GO_ON") != NULL)) return 1;
+
+    // Its start: the constructors of its globals, then main, as __libc_start_main is given them.
+    struct timespec a, b;
+    clock_gettime(CLOCK_MONOTONIC, &a);
+    extern char** environ;
+    IN_LIFTED(guest_construct)(count - 2, given + 2, environ, getenv("ISO_VERBOSE") != NULL);
+    clock_gettime(CLOCK_MONOTONIC, &b);
+    SAY("constructed, %.1f ms\n", (double)(b.tv_sec - a.tv_sec) * 1e3 + (double)(b.tv_nsec - a.tv_nsec) / 1e6);
+    if (getenv("ISO_INIT")) _exit(0);
+    const int code = (int)call(0x4eb810, (uint64_t)count - 2, (uint64_t)(uintptr_t)(given + 2), (uint64_t)(uintptr_t)environ);
+    SAY("main ended: %d\n", code);
+    _exit(code);
+}

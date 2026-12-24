@@ -2,6 +2,8 @@
 
   python lift_all.py <bin/AlienIsolation> <out folder> [--jobs 10] [--cc clang]
 
+Or, for the headset, one of the libraries it comes with (image.py: LIBRARIES).
+
 Everything written is derived from the game: it goes to an ignored folder and stays there.
 """
 import argparse, bisect, collections, concurrent.futures, os, re, struct, subprocess, sys, time
@@ -24,7 +26,8 @@ def add_unlisted(lifter):
     gaps.append((image.section('.fini')[0], end))
     gaps.append((image.section('.init')[0], sum(image.section('.init'))))
     inside = lambda va: next((g for g in gaps if g[0] <= va < g[1]), None)
-    entry, = struct.unpack_from('<Q', image.data, 24)
+    entry = struct.unpack_from('<Q', image.data, 24)[0] or image.section('.init')[0]
+    if image.base: entry = image.section('.init')[0]
     starts = {va for _, va, kind in image.symbols() if va and inside(va)} | {entry, image.section('.init')[0], image.section('.fini')[0]}
     # Calls and jumps into the gaps: every four bytes that would be the distance to one, then the function around it read to be sure.
     text, text_size = image.section('.text')
@@ -73,7 +76,7 @@ def write(k):
 def compile_one(k):
     source, to = os.path.join(a.out, 'src', 'part%04d.c' % k), os.path.join(a.out, 'obj', 'part%04d.o' % k)
     with open(source) as f: text = f.read()
-    includes = ['guest.h'] + ['x87.h'] * ('X87 ' in text or 'guest_x87' in text) + ['mmx.h'] * ('"mmx.h"' in text)
+    includes = ['guest.h', 'memory.h'] + ['x87.h'] * ('X87 ' in text or 'guest_x87' in text) + ['mmx.h'] * ('"mmx.h"' in text)
     newest = max(os.path.getmtime(p) for p in [source, *(os.path.join(HERE, 'runtime', h) for h in includes)])
     if os.path.exists(to) and os.path.getmtime(to) > newest: return 0
     print('.', end='', flush=True)
@@ -85,6 +88,8 @@ if __name__ == '__main__':
     ap.add_argument('--jobs', type=int, default=10); ap.add_argument('--cc', default='clang')
     ap.add_argument('--only-files', type=int, help='stop after so many files, to time them')
     a = ap.parse_args()
+    arm64 = 'aarch64' in os.path.basename(a.cc) # for the headset: its CPU has cheap ordered reads and writes, and atomics
+    if arm64: FLAGS += ['-march=armv8.4-a']
     began = time.time()
     for d in ('src', 'obj'): os.makedirs(os.path.join(a.out, d), exist_ok=True)
     CLAMP = PRELUDE.splitlines()[-1] + '\n'
@@ -93,8 +98,9 @@ if __name__ == '__main__':
     imports = lifter.image.imports()
     extra = add_unlisted(lifter)
     order = sorted(lifter.sizes)
-    groups = [[] for _ in range(order[-1] // EACH + 1)]
-    for va in order: groups[va // EACH].append(va)
+    first = lifter.image.base // EACH
+    groups = [[] for _ in range(order[-1] // EACH - first + 1)]
+    for va in order: groups[va // EACH - first].append(va)
     files = [k for k, g in enumerate(groups) if g][:a.only_files]
     largest = sorted(files, key=lambda k: -max(lifter.sizes[v] for v in groups[k])) # (these first: the others fill in beside them)
     print('%d functions (%d not in the unwind tables), %d files, %.0f s' % (len(order), extra, len(files), time.time() - began), flush=True)
@@ -109,11 +115,15 @@ if __name__ == '__main__':
         f.write('void (*const guest_lifted[])() = {%s};\n' % ','.join('M_%X' % v for v in order))
         text = lifter.image.section('.init')[0], sum(lifter.image.section('.fini'))
         f.write('const uint64_t guest_text[2] = {%#x, %#x}, guest_plt[2] = {%#x, %#x};\n' % (*text, imports and min(imports), max(imports) + 16))
+    with open(table, 'a') as f: # (how runtime/quest.c finds it, in this library or another)
+        f.write('typedef struct { uint32_t count; const uint32_t* at; void (*const* lifted)(); const uint64_t *text, *plt; } GuestImage;\n'
+                '__attribute__((visibility("default"))) const GuestImage guest_image = {%d, guest_at, guest_lifted, guest_text, guest_plt};\n' % len(order))
     with concurrent.futures.ThreadPoolExecutor(a.jobs) as pool: failed = sum(1 for r in pool.map(compile_one, largest) if r)
     print('compiled, %.0f s; %d files failed' % (time.time() - began, failed), flush=True)
     if failed or a.only_files: sys.exit(failed != 0)
     objects = [os.path.join(a.out, 'obj', 'part%04d.o' % k) for k in files]
     with open(os.path.join(a.out, 'objects'), 'w') as f: f.write('\n'.join(objects))
+    if arm64: sys.exit() # (runtime/quest.c is linked with them by itself)
     subprocess.run([a.cc, *FLAGS, '-g', '-shared', '-I', RUNTIME, '-I', os.path.join(HERE, 'runtime'), table, os.path.join(HERE, 'runtime', 'pc.c'),
                     '@' + os.path.join(a.out, 'objects'), '-Wl,-z,noexecstack', '-lm', '-ldl', '-lpthread', '-o', os.path.join(a.out, 'lifted.so')], check=True)
     print('linked, %.0f s' % (time.time() - began))

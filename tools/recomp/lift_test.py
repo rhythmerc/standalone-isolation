@@ -98,7 +98,7 @@ with open(sources[-1], 'w') as f:
 sources.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'harness.c'))
 
 exe = os.path.join(a.out, 'lift_test')
-FLAGS = '-O2 -fPIE -fwrapv -fno-strict-aliasing -ffp-contract=off -w'.split()
+FLAGS = os.environ.get('ISO_CFLAGS', '').split() + '-O2 -fPIE -fwrapv -fno-strict-aliasing -ffp-contract=off -w'.split()
 def compile_one(job):
     compiler, source, to = job
     return subprocess.run([compiler, *FLAGS, '-I', RUNTIME, '-I', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'runtime'), '-c', source, '-o', to]).returncode

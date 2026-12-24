@@ -1,0 +1,14 @@
+// Between runtime/quest.c (the lifted code's side) and runtime/quest_run.c (what the game's imports find on Android).
+#pragma once
+#include <pthread.h>
+#include <stdint.h>
+#define GUEST_SLOT(stub) ((stub) + 6 + (uint64_t)(int64_t)*(const int32_t*)(uintptr_t)((stub) + 2)) // what a stub of an import jumps through
+#define SHARED __attribute__((visibility("default")))
+// One recompiled binary: the game, or a library it comes with. Written by lift_all.py into table.c.
+typedef struct { uint32_t count; const uint32_t* at; void (*const* lifted)(); const uint64_t *text, *plt; } GuestImage;
+SHARED int guest_map(const char* path, uint64_t base, const GuestImage* code); // the game first; code may be NULL: data only
+SHARED int guest_link(uint64_t (*resolve)(const char* name, uint64_t data, uint64_t bytes), int keep_going); // all of them, to each other and to Android
+SHARED void guest_construct(int count, char** given, char** environment, int verbose);
+SHARED uint64_t guest_call(uint64_t to, uint64_t a, uint64_t b, uint64_t c);
+SHARED void guest_longjmp(void* buffer, int value);
+SHARED uint64_t guest_thread_at(void); // this thread's fs:0

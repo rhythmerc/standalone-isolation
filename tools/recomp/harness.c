@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <setjmp.h>
 #include <signal.h>
+#include "unaligned.h"
 #include <stddef.h>
 #include <stdio.h>
 #include <sys/mman.h>
@@ -27,7 +28,13 @@ enum { ARENA = 1 << 17, STACK = ARENA - 8192 };
 static uint8_t *arena, start_mem[ARENA], native_mem[ARENA];
 __thread uint16_t guest_x87_control = 0x37F; // (runtime/x87.h)
 static sigjmp_buf escape;
-static void on_signal(int s) { siglongjmp(escape, s); }
+static void on_signal(int s, siginfo_t* info, void* context) {
+#ifdef __aarch64__
+    if (s == SIGBUS && finish_unaligned(info, context)) return;
+#endif
+    (void)info, (void)context;
+    siglongjmp(escape, s);
+}
 #ifdef __x86_64__
 static uint64_t host_rsp __attribute__((used)), target __attribute__((used)); // the assembly's
 
@@ -171,7 +178,7 @@ int main(int argc, char** argv) {
     arena = around + guard;
     stack_t alt = {.ss_sp = malloc(1 << 16), .ss_size = 1 << 16};
     sigaltstack(&alt, NULL);
-    struct sigaction a = {.sa_handler = on_signal, .sa_flags = SA_ONSTACK | SA_NODEFER};
+    struct sigaction a = {.sa_sigaction = on_signal, .sa_flags = SA_ONSTACK | SA_NODEFER | SA_SIGINFO};
     const int caught[] = {SIGSEGV, SIGBUS, SIGFPE, SIGILL, SIGTRAP, SIGPROF, SIGABRT};
     for (int i = 0; i < 7; i++) sigaction(caught[i], &a, NULL);
 

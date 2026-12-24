@@ -222,7 +222,9 @@ class GameLifter(Lifter):
             out.append('    dispatch(c, 0x%Xull); return;' % (insns[-1].address + insns[-1].size))
         if any('mm64[' in line for line in out): out.insert(0, '    uint64_t mm64[8] = {0};')
         if any('x87' in line for line in out): out.insert(0, '    X87 x87 = {0};')
-        return '\n'.join(out)
+        never_written = max(va + size for va, size, _, _, flags in self.image.segments if not flags & 2)
+        text = re.sub(r'\b([rw])[dr](8|16|32|64)\((?=\(*c->rsp\b)', r'\1s\2(', '\n'.join(out))
+        return re.sub(r'\brd(8|16|32|64)\((?=\(*GVA\(0x([0-9A-F]+)\)\)*[,;)])', lambda m: m[0] if int(m[2], 16) >= never_written else 'rs%s(' % m[1], text)
 
     def plain(self, va, body):
         """L_: every register read from and written to the CPU struct, as it goes."""
@@ -274,7 +276,7 @@ PRELUDE = '''#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #define inline inline __attribute__((always_inline))
-#include "cpu64.h"
+#include "memory.h"
 #define g_image_delta 0
 #include "x87.h"
 #include "mmx.h"

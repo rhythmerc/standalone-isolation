@@ -127,10 +127,27 @@ come to the waking in the pod. Every shader the lifted game had made in 20 s was
   27.8 ms a frame has at 36 fps. OpenGL's threads go, as the renderer is ours, and its own time comes on top. This room is a small
   one, with no other characters; heavier levels are not measured.
 
+## On the headset (2026-12-24)
+
+`build_quest.sh` lifts and builds all of it for ARM64: 947 files, about 5 minutes with 11 jobs on a Ryzen 5 5600X. Run from a shell so far:
+`quest_run <folder with what it built> <the player's folder> [arguments]`, with `ISO_GO_ON=1` to go on past missing imports.
+All 1,134 constructors of the game's globals run, in 83 ms, and `main` starts; it then waits for an event from SDL, which is not there yet.
+
+- **The original's code addresses** (`runtime/quest.c`): the binary is mapped where it wants to be, for its data. Its x86 code is
+  never run: an ARM jump is written over the start of each function, so a callback out of a library comes to the lifted function
+  with no fault. 2,883 of 144,210 starts have no room or alignment for one, and come in by a fault.
+- **Memory order** (`runtime/memory.h`): x86 shows each thread's reads and writes to the others in order, ARM does not. Lifted
+  whole-number reads are acquires and writes releases, but for a function's own stack and what is never written. Cost on the
+  Quest, middle function of the samples: 6% (calling others) and 9% (calling nothing). They fault where they cross 16 bytes,
+  which `runtime/unaligned.h` finishes. 1,500 sampled functions: 0 differ.
+- **Libraries**: the C++ library is GCC's 4.9 for ARM64, as the NDK had it until r17: the same names and layouts as the game was
+  built with. The game's copies of its data are made the library's own. Core Foundation and ICU 51, which come with the game,
+  are lifted like the game. What differs between glibc and Android's C library is in `runtime/quest_run.c`.
+- **Still missing**: 193 imports, nearly all of SDL 2, SDL_image, FreeType, Fontconfig, curl, libjpeg, PCRE and Vorbis. All have source.
+
 ## Next
 
-1. The first level walked, and compared with the original.
-2. C++ exceptions: throwing through lifted functions is not done yet. A signal handler of the game's that interrupts lifted
-   code would use the wrong place on the C stack.
-3. How much CPU time a frame of the game takes on the PC, original and lifted, for a forecast.
-4. The 828 imports on Android, and memory ordering between threads on ARM.
+1. SDL and the other libraries for Android; then a window, or something that stands for one.
+2. C++ exceptions: throwing through lifted functions is not done yet.
+3. A frame of the game timed on the Quest.
+4. On the PC, the same jumps in place of faults at the way in.

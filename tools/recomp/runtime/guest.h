@@ -6,7 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #define inline inline __attribute__((always_inline))
-#include "cpu64.h"
+#include "memory.h"
 #undef inline
 #define g_image_delta 0
 #include "x87.h"
@@ -38,5 +38,12 @@ static __attribute__((always_inline)) inline uint64_t guest_fs(void) {
 #endif
 }
 // setjmp's place in lifted code is the C function's own: the jump comes back into it with the registers as they were.
+#ifdef __aarch64__
+#include <setjmp.h>
+#define __builtin_setjmp _setjmp // (clang has its own for x86 only)
+#define __builtin_longjmp _longjmp
+typedef struct GuestJump { uint64_t key; jmp_buf at; CPU saved; } GuestJump;
+#else
 typedef struct GuestJump { uint64_t key; void* at[5]; CPU saved; } GuestJump;
+#endif
 GuestJump* guest_jump(CPU* c); // for the buffer in rdi
