@@ -73,7 +73,7 @@ private:
     struct Batch { int geometry, surface; size_t first, count; };              // of parts_
     struct Drawn { int geometry, surface; Uint32 first, count; float nearest; bool skinned = false; }; // of the instances uploaded
 
-    struct Mover { float now[12], was[12]; };                                   // rows (a character's: first bones)
+    struct Mover { float now[12], was[12], through; };                          // through: 1 if seen through; rows (a character's: first bones)
     struct Moved { int geometry; bool skinned; };                               // of movers_, one each
     struct Place { int first, count; float rows[12]; uint64_t owner = 0; bool shown = true; std::vector<int> parts, groups; bool loose = false; }; // a placement of the level; loose: some of it is in no lightmap
     struct FigurePart { int geometry, renderable; float from, to, reach; }; // reach: how far from the character's own place it may be

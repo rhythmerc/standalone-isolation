@@ -11,6 +11,7 @@ layout(location = 3) in vec4 a_now2;
 layout(location = 4) in vec4 a_was0; // and in the last frame drawn
 layout(location = 5) in vec4 a_was1;
 layout(location = 6) in vec4 a_was2;
+layout(location = 9) in float a_through; // 1: seen through
 #ifdef SKINNED
 layout(location = 7) in uvec4 a_bones;
 layout(location = 8) in vec4 a_weights;
@@ -26,6 +27,7 @@ vec3 bent(uint first) {
 layout(set = 1, binding = 0) uniform Views { mat4 now[2]; mat4 was[2]; };
 layout(location = 0) out vec4 v_now;
 layout(location = 1) out vec4 v_was;
+layout(location = 2) flat out float v_through;
 
 void main() {
 #ifdef MULTIVIEW
@@ -41,5 +43,7 @@ void main() {
 #endif
     v_now = now[view] * vec4(here, 1.0);
     v_was = was[view] * vec4(there, 1.0);
+    v_through = a_through;
     gl_Position = v_now;
+    if (a_through > 0.5) gl_Position.z = 1e-6 * v_now.w; // (behind all that is solid and moves, whose motion is surer)
 }

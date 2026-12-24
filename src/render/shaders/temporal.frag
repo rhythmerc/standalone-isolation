@@ -115,7 +115,7 @@ void main() {
                 // What a mover was in front of in the last frame: next to nothing of the history there is this surface's, though one
                 // of the four depths may be. Only by movers: elsewhere all is as it was.
                 const vec4 before_it = textureGather(u_left, vec3(clamp(was * left.xy, vec2(1.0), left.xy - 1.0) * left.zw, float(v_layer)), 3);
-                if (any(greaterThan(before_it, vec4(1.02 * expected)))) same = 0.0, fresh = 0.8;
+                if (any(greaterThan(abs(before_it), vec4(1.02 * expected)))) same = 0.0, fresh = 0.8;
             }
             const mediump float moving = min(length((was - uv) * size.xy) * motion.y, 1.0), still = same * mix(1.0, motion.w, moving);
             const mediump vec3 most = deviation * mix(reach.y, reach.x, still) + reach.z * still;

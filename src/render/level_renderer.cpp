@@ -965,17 +965,19 @@ void LevelRenderer::make_mover_pipelines(int views) {
     SDL_GPUShader *const vs[2] = {ISO_SHADER(movers_vert, 0), ISO_SHADER(movers_vert_skinned, 1)}, *const fs = shader(shaders::movers_frag_spv, sizeof shaders::movers_frag_spv, false, 0);
 #undef ISO_SHADER
     const SDL_GPUVertexBufferDescription buffers[3] = {{0, sizeof(Vertex), SDL_GPU_VERTEXINPUTRATE_VERTEX, 0}, {1, sizeof(Mover), SDL_GPU_VERTEXINPUTRATE_INSTANCE, 0}, {2, sizeof(Skin), SDL_GPU_VERTEXINPUTRATE_VERTEX, 0}};
-    SDL_GPUVertexAttribute attributes[9] = {{0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 0}};
+    SDL_GPUVertexAttribute attributes[10] = {{0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 0}};
     for (Uint32 k = 0; k < 6; k++) attributes[1 + k] = {1 + k, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, k * 16};
-    attributes[7] = {7, 2, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4, 0};
     attributes[8] = {8, 2, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM, 4};
+    const SDL_GPUVertexAttribute through{9, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT, 96};
     for (int skinned = 0; skinned < (skin_ ? 2 : 1); skinned++) {
+        attributes[skinned ? 9 : 7] = through;
+        if (skinned) attributes[7] = {7, 2, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4, 0};
         SDL_GPUColorTargetDescription target{};
         target.format = kMoved;
         SDL_GPUGraphicsPipelineCreateInfo info{};
         info.vertex_shader = vs[skinned];
         info.fragment_shader = fs;
-        info.vertex_input_state = {buffers, skinned ? 3u : 2u, attributes, skinned ? 9u : 7u};
+        info.vertex_input_state = {buffers, skinned ? 3u : 2u, attributes, skinned ? 10u : 8u};
         info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
         info.rasterizer_state.enable_depth_clip = true;
         info.depth_stencil_state.enable_depth_test = info.depth_stencil_state.enable_depth_write = true;
@@ -1091,9 +1093,9 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
         if (p.radius < 0.002f * away) return false; // under about a pixel or two
         if (!in_view(p.center, p.half, p.radius)) return false;
         out[at++] = p.instance;
-        if (!blended && !rows_before_.empty())
+        if (!rows_before_.empty())
             if (const auto was = rows_before_.find(int(i)); was != rows_before_.end())
-                if (Mover* m = mover(p.geometry, false)) std::copy_n(p.instance.rows, 12, m->now), std::copy_n(was->second.data(), 12, m->was);
+                if (Mover* m = mover(p.geometry, false)) std::copy_n(p.instance.rows, 12, m->now), std::copy_n(was->second.data(), 12, m->was), m->through = blended;
         nearest = std::min(nearest, away);
         return true;
     };
@@ -1139,8 +1141,8 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
             set_constants(i, o.constants);
             const int surface = figure_surfaces_[size_t(p.renderable)];
             drawn_.push_back({p.geometry, surface, at++, 1, distance, true});
-            if (moves && surfaces_[size_t(surface)].kind != Blended)
-                if (Mover* m = mover(p.geometry, true)) *m = {{float(o.pose)}, {float(kMostBones + before->second)}};
+            if (moves)
+                if (Mover* m = mover(p.geometry, true)) *m = {{float(o.pose)}, {float(kMostBones + before->second)}, surfaces_[size_t(surface)].kind == Blended ? 1.0f : 0.0f};
         }
     }
     SDL_UnmapGPUTransferBuffer(gpu_.device(), staging_);

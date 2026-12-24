@@ -208,10 +208,13 @@ Trails came from places where a mover's pixel did not find its motion and was ta
 - The last frame's picture of movers is kept. Where one was in front of a pixel that stands still, the history is not this surface's: the new
   frame counts for 0.8. A mover's own history must be as deep within about 1%: an arm passes close before a coat.
 
-All of it only where something moves or just did; a still view is as before (5 of 1.2 million pixels one step of 255 off). Tried, and
-worse: motion for characters' see-through parts (hair, badges: larger than what they show, so they drag along what is behind).
-In a made-up test, a character before a wall in the first room, pixels off by more than 12 of 255 from the same moment held still: walking
-1536 to 879, slowly 954 to 383, turning 2221 to 1510. Things seen through (glass, some small ones) still have no motion.
+- What is seen through and moves (the nodding bird's glass, the ID card, hair) is in that picture too, its depth below 0 and behind all that is
+  solid there: where nothing solid moves, the pixel moves with it. (Laid over the solid ones it dragged skin and badges along.)
+
+All of it only where something moves or just did; a still view is as before (5 of 1.2 million pixels one step of 255 off). In a made-up
+test before a wall in the first room, pixels off by more than 12 of 255 from the same moment held still: a character walking 1536 to 881,
+slowly 954 to 382, turning 2221 to 1504; the bird rocking 4573 (solid parts' motion alone) to 1111. On the Quest: 15.55 to 15.76 million cycles a
+frame where nothing moves.
 
 ## Dynamic resolution
 
