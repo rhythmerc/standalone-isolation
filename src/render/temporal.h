@@ -1,8 +1,8 @@
 #pragma once
 
 // Temporal antialiasing after open-ac's (MIT; docs/RENDERER.md, Temporal antialiasing): each frame is drawn a part of a
-// pixel off the last and blended into the frames before it. The world stands still, so where a pixel was comes from its
-// depth, which the frame has in its alpha; the history has its depth too, and is trusted far where it is the same surface.
+// pixel off the last and blended into the frames before it. Where a pixel of what stands still was comes from its
+// depth, which the frame has in its alpha, and of what moves from a picture of that alone (movers()); the history has its depth too, and is trusted far where it is the same surface.
 
 #include "render/level_renderer.h"
 
@@ -51,6 +51,8 @@ public:
     Views jittered(const Views& views, const TemporalOptions& options);
     // color() blended into the history (or, after restart(), taken as it is) and written to `target`. `views`: the frame's, without the jitter.
     void resolve(SDL_GPUCommandBuffer* cmd, const Views& views, SDL_GPUTexture* target, const TemporalOptions& options);
+    // After the frame's pass, before the two below: what moved by itself since the last frame, drawn small. (Else: nothing did.)
+    void movers(SDL_GPUCommandBuffer* cmd, LevelRenderer& level, const Views& views);
     // Space warp's pictures (the engine's Session::SpaceWarpTargets) from color()'s depths, before resolve(): each texel's
     // movement since the last frame, of what is nearest in and around it, and its depth. No geometry is drawn again.
     void motion(SDL_GPUCommandBuffer* cmd, const Views& views, SDL_GPUTexture* motion, SDL_GPUTexture* depth, SDL_GPUTextureFormat motion_format, SDL_GPUTextureFormat depth_format, int width, int height);
@@ -67,6 +69,8 @@ private:
     SDL_GPUGraphicsPipeline *sharpen_ = nullptr, *motion_ = nullptr;
     SDL_GPUSampler *point_ = nullptr, *linear_ = nullptr;
     SDL_GPUTexture *color_ = nullptr, *history_[2] = {};
+    SDL_GPUTexture *moved_ = nullptr, *moved_depth_ = nullptr;
+    float moved_size_[4] = {}; // of the part drawn, and one over all; 0: nothing moved
     Views before_;
     bool valid_ = false;
     float jitter_[2] = {}; // pixels

@@ -8,6 +8,11 @@
 #include "render/shaders/spirv/level_vert_multiview.h"
 #include "render/shaders/spirv/level_vert_skinned.h"
 #include "render/shaders/spirv/level_vert_skinned_multiview.h"
+#include "render/shaders/spirv/movers_frag.h"
+#include "render/shaders/spirv/movers_vert.h"
+#include "render/shaders/spirv/movers_vert_multiview.h"
+#include "render/shaders/spirv/movers_vert_skinned.h"
+#include "render/shaders/spirv/movers_vert_skinned_multiview.h"
 
 #include <algorithm>
 #include <bit>
@@ -23,6 +28,7 @@ namespace {
 struct Vertex { float position[3]; int8_t normal[4], tangent[4]; float uv[2]; uint8_t color[4]; };
 static_assert(sizeof(Vertex) == 32);
 struct Skin { std::array<uint8_t, 4> bones, weights; };
+constexpr Uint32 kMostMovers = 1024;
 constexpr Uint32 kMostBones = 7200, kMostFigureParts = 4096; // (the first as the game has it)
 enum Flag : Uint32 { Normal = 1, Dielectric = 2, MetalMask = 4, Emissive = 8, AlphaMap = 16, AlphaRed = 32, Glass = 64, VertexColor = 128, Gray = 256, IsBlended = 512, Eye = 1024, Dirt = 2048, DirtOver = 4096, Noise = 8192, Shaded = 16384, NoiseCuts = 32768, VertexAlpha = 65536 }; // level.frag's
 
@@ -393,11 +399,18 @@ LevelRenderer::LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& f
     instances_ = SDL_CreateGPUBuffer(gpu.device(), &bi);
     staging_ = SDL_CreateGPUTransferBuffer(gpu.device(), &ti);
     if (skin_) {
-        const SDL_GPUBufferCreateInfo b{SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, kMostBones * 48, 0};
-        const SDL_GPUTransferBufferCreateInfo t{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, kMostBones * 48, 0};
+        const SDL_GPUBufferCreateInfo b{SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, kMostBones * 2 * 48, 0}; // (this frame's, then the last one's)
+        const SDL_GPUTransferBufferCreateInfo t{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, kMostBones * 2 * 48, 0};
         bones_ = SDL_CreateGPUBuffer(gpu.device(), &b);
         bone_staging_ = SDL_CreateGPUTransferBuffer(gpu.device(), &t);
         if (!bones_ || !bone_staging_) fail("buffers");
+    }
+    if (live) {
+        const SDL_GPUBufferCreateInfo b{SDL_GPU_BUFFERUSAGE_VERTEX, kMostMovers * Uint32(sizeof(Mover)), 0};
+        const SDL_GPUTransferBufferCreateInfo t{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, b.size, 0};
+        movers_ = SDL_CreateGPUBuffer(gpu.device(), &b);
+        mover_staging_ = SDL_CreateGPUTransferBuffer(gpu.device(), &t);
+        if (!movers_ || !mover_staging_) fail("buffers");
     }
     if (!vertices_ || !indices_ || !instances_ || !staging_) fail("buffers");
     make_pipelines(color, depth, samples, views, foveated);
@@ -478,9 +491,16 @@ void LevelRenderer::follow(const LiveFrame& frame, const LiveObject* changed, co
         }
         if (it->second < 0) continue;
         Place& p = places_[size_t(it->second)];
+        const bool seen = p.owner == o.id && p.shown; // (else where it was is not where it was seen)
         p.owner = o.id;
         p.shown = !o.hidden;
         const bool moved = std::memcmp(p.rows, o.rows, sizeof p.rows) != 0;
+        const bool jumped = std::hypot(p.rows[3] - o.rows[3], p.rows[7] - o.rows[7], p.rows[11] - o.rows[11]) > 1;
+        if (moved && seen && !jumped) for (const int k : p.parts) {
+            std::array<float, 12> was;
+            std::copy_n(parts_[size_t(k)].instance.rows, 12, was.begin());
+            rows_before_.try_emplace(k, was); // (the first since then counts)
+        } else if (moved) for (const int k : p.parts) rows_before_.erase(k);
         std::memcpy(p.rows, o.rows, sizeof p.rows);
         for (const int k : p.parts) {
             Part& part = parts_[size_t(k)];
@@ -681,6 +701,66 @@ void LevelRenderer::make_pipelines(SDL_GPUTextureFormat color, SDL_GPUTextureFor
         if (!pipelines_[skinned][k][front]) fail("a pipeline");
     }
     for (SDL_GPUShader* s : {vs, bent, fs, cut}) SDL_ReleaseGPUShader(gpu_.device(), s);
+    if (live_ && !mover_pipelines_[0]) make_mover_pipelines(views);
+}
+
+void LevelRenderer::make_mover_pipelines(int views) {
+    auto shader = [&](const unsigned char* code, size_t size, bool vertex, Uint32 buffers) {
+        SDL_GPUShader* s = gpu_.create_shader({code, size, "", "", "", ""}, vertex, 0, vertex ? 1 : 0, buffers);
+        if (!s) fail("a shader");
+        return s;
+    };
+#define ISO_SHADER(name, buffers) (views > 1 ? shader(shaders::name##_multiview_spv, sizeof shaders::name##_multiview_spv, true, buffers) : shader(shaders::name##_spv, sizeof shaders::name##_spv, true, buffers))
+    SDL_GPUShader *const vs[2] = {ISO_SHADER(movers_vert, 0), ISO_SHADER(movers_vert_skinned, 1)}, *const fs = shader(shaders::movers_frag_spv, sizeof shaders::movers_frag_spv, false, 0);
+#undef ISO_SHADER
+    const SDL_GPUVertexBufferDescription buffers[3] = {{0, sizeof(Vertex), SDL_GPU_VERTEXINPUTRATE_VERTEX, 0}, {1, sizeof(Mover), SDL_GPU_VERTEXINPUTRATE_INSTANCE, 0}, {2, sizeof(Skin), SDL_GPU_VERTEXINPUTRATE_VERTEX, 0}};
+    SDL_GPUVertexAttribute attributes[9] = {{0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 0}};
+    for (Uint32 k = 0; k < 6; k++) attributes[1 + k] = {1 + k, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, k * 16};
+    attributes[7] = {7, 2, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4, 0};
+    attributes[8] = {8, 2, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM, 4};
+    for (int skinned = 0; skinned < (skin_ ? 2 : 1); skinned++) {
+        SDL_GPUColorTargetDescription target{};
+        target.format = kMoved;
+        SDL_GPUGraphicsPipelineCreateInfo info{};
+        info.vertex_shader = vs[skinned];
+        info.fragment_shader = fs;
+        info.vertex_input_state = {buffers, skinned ? 3u : 2u, attributes, skinned ? 9u : 7u};
+        info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+        info.rasterizer_state.enable_depth_clip = true;
+        info.depth_stencil_state.enable_depth_test = info.depth_stencil_state.enable_depth_write = true;
+        info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_GREATER_OR_EQUAL;
+        info.target_info = {&target, 1, kMovedDepth, true, 0, 0, 0};
+#ifdef SDL_PROP_GPU_GRAPHICSPIPELINE_CREATE_VIEW_COUNT_NUMBER
+        if (views > 1) {
+            info.props = SDL_CreateProperties();
+            SDL_SetNumberProperty(info.props, SDL_PROP_GPU_GRAPHICSPIPELINE_CREATE_VIEW_COUNT_NUMBER, views);
+        }
+#endif
+        mover_pipelines_[skinned] = SDL_CreateGPUGraphicsPipeline(gpu_.device(), &info);
+        if (info.props) SDL_DestroyProperties(info.props);
+        if (!mover_pipelines_[skinned]) fail("a pipeline");
+    }
+    for (SDL_GPUShader* s : {vs[0], vs[1], fs}) SDL_ReleaseGPUShader(gpu_.device(), s);
+}
+
+void LevelRenderer::draw_movers(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Views& now, const Views& last) {
+    const int other = now.count > 1 ? 1 : 0;
+    const gr::Mat4 matrices[4] = {now.view_proj[0], now.view_proj[other], last.view_proj[0], last.view_proj[other]};
+    SDL_PushGPUVertexUniformData(cmd, 0, matrices, sizeof matrices);
+    int bound = -1;
+    for (size_t i = 0; i < moved_.size(); i++) {
+        const Moved& m = moved_[i];
+        if (bound != int(m.skinned)) {
+            bound = m.skinned;
+            SDL_BindGPUGraphicsPipeline(pass, mover_pipelines_[bound]);
+            const SDL_GPUBufferBinding vb[3] = {{vertices_, 0}, {movers_, 0}, {skin_, 0}}, ib{indices_, 0};
+            SDL_BindGPUVertexBuffers(pass, 0, vb, m.skinned ? 3 : 2);
+            if (m.skinned) SDL_BindGPUVertexStorageBuffers(pass, 0, &bones_, 1);
+            SDL_BindGPUIndexBuffer(pass, &ib, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+        }
+        const Geometry& g = geometry_[size_t(m.geometry)];
+        SDL_DrawGPUIndexedPrimitives(pass, g.index_count, 1, g.first_index, g.vertex, Uint32(i));
+    }
 }
 
 void LevelRenderer::set_samples(SDL_GPUSampleCount samples) {
@@ -692,7 +772,9 @@ void LevelRenderer::set_samples(SDL_GPUSampleCount samples) {
 LevelRenderer::~LevelRenderer() {
     SDL_GPUDevice* d = gpu_.device();
     for (auto& skinned : pipelines_) for (auto& kind : skinned) for (auto* p : kind) SDL_ReleaseGPUGraphicsPipeline(d, p);
-    for (auto* b : {vertices_, indices_, instances_, skin_, bones_, lights_, cells_, lists_}) SDL_ReleaseGPUBuffer(d, b);
+    for (auto* p : mover_pipelines_) if (p) SDL_ReleaseGPUGraphicsPipeline(d, p);
+    if (mover_staging_) SDL_ReleaseGPUTransferBuffer(d, mover_staging_);
+    for (auto* b : {vertices_, indices_, instances_, movers_, skin_, bones_, lights_, cells_, lists_}) SDL_ReleaseGPUBuffer(d, b);
     SDL_ReleaseGPUTransferBuffer(d, staging_);
     if (bone_staging_) SDL_ReleaseGPUTransferBuffer(d, bone_staging_);
     if (light_staging_) SDL_ReleaseGPUTransferBuffer(d, light_staging_);
@@ -711,6 +793,7 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
             for (int c = 0; c < 4; c++) p[c] /= len;
         }
     drawn_.clear();
+    moved_.clear();
     const Uint64 began = SDL_GetTicksNS();
     const gr::Vec3 eye = views.count > 1 ? (views.eye[0] + views.eye[1]) * 0.5f : views.eye[0];
     if (live_) light_around(cmd, eye);
@@ -740,6 +823,12 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
     }
     auto* out = static_cast<Instance*>(SDL_MapGPUTransferBuffer(gpu_.device(), staging_, true));
     if (!out) return;
+    auto* movers = live_ ? static_cast<Mover*>(SDL_MapGPUTransferBuffer(gpu_.device(), mover_staging_, true)) : nullptr;
+    auto mover = [&](int geometry, bool skinned) -> Mover* {
+        if (!movers || moved_.size() >= kMostMovers) return nullptr;
+        moved_.push_back({geometry, skinned});
+        return &movers[moved_.size() - 1];
+    };
     Uint32 at = 0;
     for (const Batch& b : batches_) {
         const Uint32 first = at;
@@ -755,6 +844,9 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
             const bool seen = in_view(p.center, p.half, p.radius);
             if (!seen) continue;
             out[at++] = p.instance;
+            if (!blended && !rows_before_.empty())
+                if (const auto was = rows_before_.find(int(i)); was != rows_before_.end())
+                    if (Mover* m = mover(b.geometry, false)) std::copy_n(p.instance.rows, 12, m->now), std::copy_n(was->second.data(), 12, m->was);
             // What is seen through is drawn one by one, so that its order never hangs on what else is in view.
             if (blended) drawn_.push_back({b.geometry, b.surface, at - 1, 1, gr::length(p.center - eye)});
             nearest = std::min(nearest, away);
@@ -762,12 +854,18 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
         if (at > first && !blended) drawn_.push_back({b.geometry, b.surface, first, at - first, nearest});
     }
     const Uint32 figures_from = at;
+    std::unordered_map<uint64_t, Uint32> poses;
     for (const auto& [id, f] : figures_) {
         const LiveObject& o = f.object;
         if ((o.hidden & ~LIVE_OWN) || (o.hidden && !own_body) || !o.bones || size_t(o.pose + o.bones) * 12 > posed_.size()) continue;
         const gr::Vec3 center{o.rows[3], o.rows[7], o.rows[11]};
         const float distance = gr::length(center - eye);
         const float away = culling.lods ? distance * culling.lod_scale : 0;
+        const auto before = pose_before_.find(id);
+        const float* const pose = posed_.data() + size_t(o.pose) * 12;
+        const float* const then = before != pose_before_.end() && size_t(before->second + o.bones) * 12 <= posed_before_.size() ? posed_before_.data() + size_t(before->second) * 12 : nullptr;
+        const bool moves = then && std::memcmp(pose, then, size_t(o.bones) * 48) != 0 && std::hypot(pose[3] - then[3], pose[7] - then[7], pose[11] - then[11]) < 1; // (else put elsewhere)
+        poses.emplace(id, o.pose);
         for (const FigurePart& p : f.parts) {
             if (away < p.from || away >= p.to || at - figures_from >= kMostFigureParts || p.reach < 0.002f * (distance - p.reach)) continue;
             const gr::Vec3 half[3] = {{p.reach, 0, 0}, {0, p.reach, 0}, {0, 0, p.reach}};
@@ -777,9 +875,14 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
             i.rows[0] = float(o.pose);
             set_constants(i, o.constants);
             drawn_.push_back({p.geometry, p.surface, at++, 1, distance, true});
+            if (moves && surfaces_[size_t(p.surface)].kind != Blended)
+                if (Mover* m = mover(p.geometry, true)) *m = {{float(o.pose)}, {float(kMostBones + before->second)}};
         }
     }
     SDL_UnmapGPUTransferBuffer(gpu_.device(), staging_);
+    if (movers) SDL_UnmapGPUTransferBuffer(gpu_.device(), mover_staging_);
+    rows_before_.clear();
+    pose_before_ = std::move(poses);
     cull_ms_ = double(SDL_GetTicksNS() - began) / 1e6;
     // Solid ones first, the nearest first; blended ones last, the farthest first.
     std::stable_sort(drawn_.begin(), drawn_.end(), [&](const Drawn& a, const Drawn& b) {
@@ -788,10 +891,12 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
     });
     if (!at) return;
     const bool bent = at > figures_from;
+    const size_t old_bones = std::any_of(moved_.begin(), moved_.end(), [](const Moved& m) { return m.skinned; }) ? posed_before_.size() * 4 : 0;
     if (bent) {
-        void* const to = SDL_MapGPUTransferBuffer(gpu_.device(), bone_staging_, true);
+        auto* const to = static_cast<Uint8*>( SDL_MapGPUTransferBuffer(gpu_.device(), bone_staging_, true));
         if (!to) return;
         std::memcpy(to, posed_.data(), posed_.size() * 4);
+        if (old_bones) std::memcpy(to + kMostBones * 48, posed_before_.data(), old_bones);
         SDL_UnmapGPUTransferBuffer(gpu_.device(), bone_staging_);
     }
     SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
@@ -799,7 +904,16 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
         const SDL_GPUTransferBufferLocation from{bone_staging_, 0};
         const SDL_GPUBufferRegion to{bones_, 0, Uint32(posed_.size() * 4)};
         SDL_UploadToGPUBuffer(copy, &from, &to, true);
+        const SDL_GPUTransferBufferLocation old{bone_staging_, kMostBones * 48};
+        const SDL_GPUBufferRegion old_to{bones_, kMostBones * 48, Uint32(old_bones)};
+        if (old_bones) SDL_UploadToGPUBuffer(copy, &old, &old_to, false);
     }
+    if (!moved_.empty()) {
+        const SDL_GPUTransferBufferLocation old{mover_staging_, 0};
+        const SDL_GPUBufferRegion old_to{movers_, 0, Uint32(moved_.size() * sizeof(Mover))};
+        SDL_UploadToGPUBuffer(copy, &old, &old_to, true);
+    }
+    posed_before_ = posed_;
     const SDL_GPUTransferBufferLocation from{staging_, 0};
     const SDL_GPUBufferRegion to{instances_, 0, Uint32(at * sizeof(Instance))};
     SDL_UploadToGPUBuffer(copy, &from, &to, true);

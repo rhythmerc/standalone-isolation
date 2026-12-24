@@ -1,0 +1,11 @@
+// Where a point was in the last frame, normalized device coordinates: `last` if it stands still, else by the picture of what
+// moved (movers.frag) where that has a point as deep as this one.
+vec3 moved_from(highp sampler2DArray movers, vec4 picture, vec2 uv, float layer, vec3 now, vec3 last) { // picture: its size, one over it
+    const vec2 at = clamp(uv * picture.xy, vec2(1.0), picture.xy - 1.0);
+    const vec4 off = abs(textureGather(movers, vec3(at * picture.zw, layer), 3) - now.z); // left below, right below, right above, left above
+    const float least = min(min(off.x, off.y), min(off.z, off.w));
+    if (least >= 0.01 * now.z) return last;
+    const ivec2 corner = ivec2(floor(at - 0.5));
+    const ivec2 to = off.x == least ? ivec2(0, 1) : off.y == least ? ivec2(1, 1) : off.z == least ? ivec2(1, 0) : ivec2(0, 0);
+    return now - texelFetch(movers, ivec3(corner + to, int(layer)), 0).xyz;
+}

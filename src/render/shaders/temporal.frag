@@ -1,4 +1,5 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
 // Temporal antialiasing (render/temporal.h), after open-ac's (MIT): the new frame blended into the last ones, each pixel's
 // history from where its depth says it was. Worked in about the display's space (square roots). Colors in half precision,
 // places and depths in full.
@@ -9,6 +10,8 @@ layout(location = 1) in vec2 v_ndc;
 
 layout(set = 2, binding = 0) uniform highp sampler2DArray u_color;   // linear; alpha: the depth (reversed: 0 nothing drawn)
 layout(set = 2, binding = 1) uniform highp sampler2DArray u_history; // square roots; alpha: its depth
+layout(set = 2, binding = 2) uniform highp sampler2DArray u_movers;  // what moved by itself (movers.frag)
+#include "movers.glsl"
 
 layout(set = 3, binding = 0) uniform Temporal {
     mat4 was_at[2]; // clip space this frame -> the last
@@ -21,6 +24,7 @@ layout(set = 3, binding = 0) uniform Temporal {
     vec4 before; // the part of u_history the last frame filled, and one over all of it
     vec4 near, far, corners; // the samples' weights: own, above, below, right; left; the corners
     vec4 up;                 // UPSCALE: the jitter, the frame's pixels; how fast a sample's weight falls; and the new frame's share
+    vec4 movers;             // the size of u_movers and one over it; 0: nothing moved
 };
 #ifdef HISTORY_ALONE // (temporal_sharpen.frag then writes the target)
 layout(location = 0) out highp vec4 o_history;
@@ -93,10 +97,12 @@ void main() {
         const float nearest = max(max(n.a, s.a), max(e.a, w.a));
         if (nearest > depth * 1.1) depth = nearest;
         const vec4 last = was_at[v_layer] * vec4(v_ndc, depth, 1.0);
-        const vec2 was = vec2(last.x, -last.y) / last.w * 0.5 + 0.5;
+        vec3 there = last.xyz / last.w;
+        if (movers.x > 0.0) there = moved_from(u_movers, movers, uv, float(v_layer), vec3(v_ndc, depth), there);
+        const vec2 was = vec2(there.x, -there.y) * 0.5 + 0.5;
         if (last.w > 0.0 && all(greaterThanEqual(was, vec2(0.0))) && all(lessThanEqual(was, vec2(1.0)))) {
             // The same surface when one of the four depths there is what this one's was.
-            const float expected = last.z / last.w;
+            const float expected = there.z;
             const vec4 off = abs(textureGather(u_history, vec3(clamp(was * before.xy, vec2(1.0), before.xy - 1.0) * before.zw, float(v_layer)), 3) - expected);
             const mediump float apart = min(min(off.x, off.y), min(off.z, off.w)) / max(expected, 1e-5);
             const mediump float same = depth > 0.0 ? 1.0 - smoothstep(0.02, 0.06, apart) : 0.0;

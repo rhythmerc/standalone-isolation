@@ -31,7 +31,7 @@ using namespace iso;
 namespace {
 constexpr const char* kKept = "display.txt"; // (the Quest app's, in its files)
 
-struct Options { std::filesystem::path level; std::string shot, live, game, player; std::vector<std::string> game_settings; std::string press; int live_at = 0; gr::Vec3 at; float heading = 0, pitch = 0; int width = 1600, height = 900, msaa = 4, frames = 0, foveation = 0; float eye_scale = 1; int check = 0; bool xr = false, half_rate = true; bool taa = false, space_warp = false, check_shimmer = false, panel = false, check_display = false, dynamic = false, check_dynamic = false, made_head = false; bool upscale = false; float dynamic_least = 0.85f, part = 0; Sharpening sharpening = Sharpening::Off; float rcas = 0.5f; bool qsr_quality = true; std::string trace; Comfort comfort; TemporalOptions temporal; Culling culling; Look look; };
+struct Options { std::filesystem::path level; std::string shot, live, game, player; std::vector<std::string> game_settings; std::string press, go; int live_at = 0, live_run = 0; bool movers = true; gr::Vec3 at; float heading = 0, pitch = 0; int width = 1600, height = 900, msaa = 4, frames = 0, foveation = 0; float eye_scale = 1; int check = 0; bool xr = false, half_rate = true; bool taa = false, space_warp = false, check_shimmer = false, panel = false, check_display = false, dynamic = false, check_dynamic = false, made_head = false; bool upscale = false; float dynamic_least = 0.85f, part = 0; Sharpening sharpening = Sharpening::Off; float rcas = 0.5f; bool qsr_quality = true; std::string trace; Comfort comfort; TemporalOptions temporal; Culling culling; Look look; };
 
 Options read_options(int argc, char** argv) {
     Options o;
@@ -44,7 +44,10 @@ Options read_options(int argc, char** argv) {
         else if (a == "--game-set") o.game_settings.push_back(next());
         else if (a == "--trace") o.trace = next(); // (a line a frame: where the eyes are, and where the game's camera is)
         else if (a == "--press") o.press = next(); // the controllers, by themselves: "62:up*3 66:menu 68:a*0.2" (seconds from the start; class Presses)
+        else if (a == "--go") o.go = next(); // walks by itself while the player has control, with --turn smooth: "4.3,10.4 5.6,10.2*8" (x and z, seconds to stay)
         else if (a == "--live") o.live = next();
+        else if (a == "--live-run") o.live_run = std::atoi(next()); // so many of its last frames drawn one after another
+        else if (a == "--no-movers") o.movers = false;
         else if (a == "--live-at") o.live_at = std::atoi(next());
         else if (a == "--heading") o.heading = std::strtof(next(), nullptr);
         else if (a == "--pitch") o.pitch = std::strtof(next(), nullptr);
@@ -163,13 +166,15 @@ public:
             const size_t colon = one.find(':'), star = one.find('*');
             const auto it = colon == std::string::npos ? names.end() : names.find(one.substr(colon + 1, star == std::string::npos ? star : star - colon - 1));
             if (it == names.end()) throw std::runtime_error("--press: " + one);
-            all_.push_back({std::stod(one), star == std::string::npos ? 0.15 : std::stod(one.substr(star + 1)), it->second, one, false});
+            const bool own = one.starts_with("own+");
+            all_.push_back({std::stod(own ? one.substr(4) : one), star == std::string::npos ? 0.15 : std::stod(one.substr(star + 1)), it->second, one, false, own});
         }
     }
-    void add(Pad& pad, double seconds) {
+    // `since`: when the player got control; the seconds of "own+3:up" count from then.
+    void add(Pad& pad, double seconds, double since) {
         if (began_ < 0) began_ = seconds;
         for (One& p : all_) {
-            const double t = seconds - began_ - p.at;
+            const double t = seconds - (p.own ? since : began_) - p.at;
             if (t < 0 || t >= p.held) continue;
             if (!p.said) p.said = true, std::printf("press: %s\n", p.text.c_str());
             if (p.what[0] >= 0) pad.axes[p.what[0]] = int16_t(p.what[1]);
@@ -177,7 +182,7 @@ public:
         }
     }
 private:
-    struct One { double at, held; std::array<int, 3> what; std::string text; bool said; };
+    struct One { double at, held; std::array<int, 3> what; std::string text; bool said, own; };
     std::vector<One> all_;
     double began_ = -1;
 };
@@ -391,6 +396,14 @@ int run_headset(Options& o) {
     bool turned = false, open = true;
     TouchPad touch;
     Presses presses(o.press);
+    double own_since = 0, stay_until = 0;
+    std::vector<std::array<float, 3>> way; // x, z, seconds to stay
+    size_t way_at = 0;
+    for (std::istringstream in(o.go); in.good();) {
+        std::string one;
+        std::array<float, 3> to{};
+        if (in >> one && std::sscanf(one.c_str(), "%f,%f*%f", &to[0], &to[1], &to[2]) >= 2) way.push_back(to);
+    }
     Uint64 last_frame = 0;
     double last_cpu_ms = 0;
     int drawn = 0;
@@ -455,7 +468,7 @@ int run_headset(Options& o) {
                 if (SDL_GamepadHasButton(p, SDL_GAMEPAD_BUTTON_DPAD_UP)) add(one); // (a whole one)
                 else held = one;
             }
-            presses.add(held, seconds);
+            presses.add(held, seconds, person.on() ? own_since : 1e18);
             if (touch.frame(held, seconds)) panel_open = !panel_open;
             add(held);
             if (person.on() && !(live.flags & LIVE_PAUSED)) { // the right stick turns, and nothing else
@@ -477,9 +490,15 @@ int run_headset(Options& o) {
             const gr::Mat4 m = at.matrix();
             at_head = {at.pos.x, at.pos.y, at.pos.z, std::atan2(m.at(0, 2), m.at(2, 2))}, head_up = std::asin(std::clamp(-m.at(1, 2), -1.0f, 1.0f));
         }
+        if (person.on() && way_at < way.size() && double(SDL_GetTicksNS()) / 1e9 > stay_until) { // --go
+            const float dx = way[way_at][0] - live.body[0], dz = way[way_at][1] - live.body[2];
+            const float off = std::remainder(std::atan2(dx, dz) - person.heading(at_head), 6.2831853f);
+            if (std::hypot(dx, dz) < 0.25f) stay_until = double(SDL_GetTicksNS()) / 1e9 + double(way[way_at][2]), std::printf("--go: at %.2f %.2f\n", live.body[0], live.body[2]), way_at++;
+            else turning = std::clamp(off * 2, -1.0f, 1.0f), walk[1] = std::abs(off) < 0.15f ? 1.0f : 0.0f;
+        }
         if (game) for (GameHost::Scene& s : game->take()) {
             const bool own = s.frame.flags & LIVE_FIRST_PERSON;
-            if (own && !person.on()) person.begin(s.frame.body[3] + scripted.left, at_head);
+            if (own && !person.on()) person.begin(s.frame.body[3] + scripted.left, at_head), own_since = double(SDL_GetTicksNS()) / 1e9;
             if (!own && (person.on() || !scenes || SDL_GetTicksNS() - last_scene > 500'000'000)) person.end(), scripted = at_head;
             if (own) person.scene(s.frame.body, s.frame.eye[1] - s.frame.body[1]);
             live = s.frame, scenes++, last_scene = SDL_GetTicksNS();
@@ -600,6 +619,7 @@ int run_headset(Options& o) {
             if (level && !dark) level->prepare(cmd, views);
             const bool last = shot && drawn + 1 == most;
             pass_into(cmd, drawn_views, temporal->color());
+            if (level && !dark && o.movers) temporal->movers(cmd, *level, views);
             if (session->space_warp()) {
                 // (What the depths mean: 0 is the projection's 2000 m, 1 its 0.05.)
                 if (const auto warp = session->space_warp_targets(2000, 0.05f); warp.motion && warp.depth)
@@ -963,6 +983,7 @@ int main(int argc, char** argv) try {
         };
         auto frame = [&](SDL_GPUCommandBuffer* cmd, const Views& views) {
             const DrawStats stats = draw(cmd, level, target, temporal ? temporal->jittered(views, o.temporal) : views, o.look, temporal ? temporal->color() : nullptr);
+            if (temporal && o.movers) temporal->movers(cmd, level, views);
             if (temporal) temporal->resolve(cmd, views, target.color, o.temporal);
             return stats;
         };
@@ -984,13 +1005,19 @@ int main(int argc, char** argv) try {
                     const Uint64 t = SDL_GetTicksNS();
                     level.follow(r.frame, r.changed.data(), r.removed.data(), r.bones.data());
                     spent += double(SDL_GetTicksNS() - t) / 1e6, read++;
+                    if (r.frame.number + uint32_t(o.live_run) <= uint32_t(o.live_at)) continue;
+                    SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(gpu->device());
+                    frame(cmd, o.at.x == 0 && o.at.y == 0 && o.at.z == 0 ? view_from(r.frame, float(o.width) / float(o.height)) : views);
+                    SDL_SubmitGPUCommandBuffer(cmd);
+                    SDL_WaitForGPUIdle(gpu->device());
+                    std::printf("frame %u: %zu parts moved\n", r.frame.number, level.movers());
                 }
                 if (o.at.x == 0 && o.at.y == 0 && o.at.z == 0) views = view_from(r.frame, float(o.width) / float(o.height)); // (--at: from there instead)
                 std::printf("live: frame %u of %s, %u objects, %zu are placements, %zu characters' parts; others by type:", r.frame.number, r.frame.level, r.frame.objects, level.live_stats().followed, level.live_stats().figures);
                 for (size_t n : level.live_stats().strangers) std::printf(" %zu", n);
                 std::printf("; following %.3f ms a frame\n", spent / std::max(read, 1));
             }
-            const int frames = std::max(o.frames, 1);
+            const int frames = o.live_run ? -1 : std::max(o.frames, 1);
             Uint64 start = 0;
             for (int f = 0; f <= frames; f++) { // (the first, which also builds, left out of the time)
                 SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(gpu->device());

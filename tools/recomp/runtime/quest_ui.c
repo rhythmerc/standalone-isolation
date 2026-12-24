@@ -1,7 +1,8 @@
 // The game's interface on a headset. The game asks OpenGL for its whole picture; ours comes from our own renderer (src/render), and
 // what the game asks goes nowhere (quest_sdl.c), but for its interface: menus, films, subtitles, prompts. Those are the indexed draws
 // onto the finished picture, the one it copies to its window at the end of a frame: some tens of small draws, each with one or two
-// blocks of constants and up to a few textures. They are done here with the headset's OpenGL ES, into the surface the app gives
+// blocks of constants and up to a few textures; and before them all it draws into textures of 8 bits a color, which are the
+// interface's alone: text with a shadow or a glow, and the screens inside the world. They are done here with the headset's OpenGL ES, into the surface the app gives
 // (player_screen), which the headset shows as a layer of its own.
 //
 // All that is drawn comes from one thread, in order. State is only noted, and set for the draws that are done; the game's
@@ -19,15 +20,15 @@
 #include <unistd.h>
 
 #define SAY(...) dprintf(2, "interface: " __VA_ARGS__)
-enum { NAMES = 1 << 20, UNITS = 16, ATTRIBUTES = 16, BLOCKS = 14, SHADER_MOST = 8192 }; // (longer shaders are the world's)
+enum { NAMES = 1 << 20, UNITS = 16, ATTRIBUTES = 16, BLOCKS = 42, SHADER_MOST = 8192 }; // (BLOCKS: 14 for each kind of shader; longer shaders are the world's)
 static int says;
 
 // ---- What the game has said ----
 
-typedef struct { uint32_t format; int32_t width, height, levels; GLuint real; void* packed; uint32_t of; uint8_t missed; } Texture;
+typedef struct { uint32_t format; int32_t width, height, levels; GLuint real, target, stencil; void* packed; uint32_t of; uint8_t missed; } Texture; // target: a framebuffer onto it, once drawn into
 typedef struct { uint8_t smallest, largest, wrap_s, wrap_t; } Sampler; // 1: linear; wrap 0 repeat, 1 clamp, 2 mirror
 typedef struct { char* name; int32_t whole; float four[4]; uint8_t set; } Uniform; // set: 1 whole, 2 four
-typedef struct { uint32_t shaders[4]; int count; Uniform* uniforms; int uniform_count; char* blocks[BLOCKS]; uint8_t block_at[BLOCKS]; int block_count; GLuint real; int8_t made; } Program;
+typedef struct { uint32_t shaders[4]; int count; Uniform* uniforms; int uniform_count; char* blocks[BLOCKS]; uint8_t block_at[BLOCKS]; int block_count; GLuint real; GLint over; int8_t made; } Program;
 typedef struct { int32_t size; uint32_t type; uint8_t normal, whole, on; uint32_t buffer; uint64_t at; int32_t stride; } Attribute;
 
 // By name; a page of each is made when a name in it is first used.
@@ -67,7 +68,7 @@ static ANativeWindow* window; // from the app, before the game starts
 static EGLDisplay display;
 static EGLSurface surface;
 static int state; // 0 not tried, 1 there, -1 not to be had
-static int width, height, draws, last_draws, begun;
+static int width, height, draws, last_draws, begun, into; // into: draws into textures
 static unsigned shown; // frames with something on them
 static GLuint block_buffer[BLOCKS];
 static GLint block_most;
@@ -144,7 +145,12 @@ static const uint8_t* pixels(const void* from, size_t size) {
     return buffer ? (const uint8_t*)gl_memory(buffer, (size_t)(uintptr_t)from + size) + (uintptr_t)from : from;
 }
 
-static void drop(Texture* t) { if (t->real && state > 0) glDeleteTextures(1, &t->real); free(t->packed); memset(t, 0, sizeof *t); }
+static GLuint onto; // the framebuffer that is bound (0: the surface)
+static void drop(Texture* t) {
+    if (t->real && state > 0) glDeleteTextures(1, &t->real);
+    if (t->target && state > 0) glDeleteFramebuffers(1, &t->target), glDeleteRenderbuffers(1, &t->stencil), onto = ~0u;
+    free(t->packed); memset(t, 0, sizeof *t);
+}
 
 static void tex_storage(uint32_t target, int32_t levels, uint32_t format, int32_t w, int32_t h) {
     Texture* const t = bound(target);
@@ -286,16 +292,20 @@ static GLuint compile(const char* source) {
         sprintf(text + strlen(text), "#define %.*s uvec4(gl_InstanceID)\n", (int)(at - name), name);
         strcat(text, at + sizeof instance - 1);
     } else strcat(text, rest);
+    // (A picture drawn into a texture has its top in the first row, as those that are uploaded: for ES it is turned over.)
+    char* const start = vertex ? strstr(text, "void main()") : NULL;
+    if (start) memcpy(start, "void Main()", 11), strcat(text, "\nuniform float iso_over;\nvoid main() { Main(); gl_Position.y *= iso_over; }\n");
+    for (char* m = text; (m = strstr(m, "-1 * ")); m++) memcpy(m, "-1.* ", 5); // (ES makes no float of a whole number by itself)
     const GLuint s = glCreateShader(vertex ? GL_VERTEX_SHADER : GL_FRAGMENT_SHADER);
     const char* const whole = text;
     glShaderSource(s, 1, &whole, NULL), glCompileShader(s);
     GLint good = 0;
     glGetShaderiv(s, GL_COMPILE_STATUS, &good);
-    if (!good) { char log[800] = ""; glGetShaderInfoLog(s, sizeof log, NULL, log); SAY("a shader is not to be had: %s\n", log); }
+    if (!good) { char log[800] = ""; glGetShaderInfoLog(s, sizeof log, NULL, log); SAY("a shader is not to be had: %s\n", log); if (says) dprintf(2, "%s\n", text); }
     free(text);
     return s;
 }
-static int use(uint32_t name) {
+static int use(uint32_t name, int inside) {
     Program* const p = program_of(name);
     if (!p->made) {
         p->made = -1, p->real = glCreateProgram();
@@ -313,10 +323,12 @@ static int use(uint32_t name) {
             const GLuint b = glGetUniformBlockIndex(p->real, p->blocks[i]);
             if (b != GL_INVALID_INDEX) glUniformBlockBinding(p->real, b, p->block_at[i]);
         }
+        p->over = glGetUniformLocation(p->real, "iso_over");
         p->made = 1;
     }
     if (p->made < 0) return 0;
     glUseProgram(p->real);
+    glUniform1f(p->over, inside ? -1 : 1), glFrontFace(inside ? GL_CW : GL_CCW);
     for (int i = 0; i < p->uniform_count; i++) {
         const Uniform* const u = &p->uniforms[i];
         const GLint at = u->set ? glGetUniformLocation(p->real, u->name) : -1;
@@ -384,25 +396,68 @@ static void framebuffer_texture(uint32_t target, uint32_t at, uint32_t texture, 
 }
 // ---- Drawing ----
 
-static int telling; // this frame's draws are said and its picture kept (keep_picture)
+static int telling; // this frame's draws are said and its pictures kept (keep_picture)
+static uint32_t drawn_into[64]; // the textures it drew into
+static int drawn_into_count;
 
 static void begin(void) {
     if (begun) return;
     begun = 1;
+    if (onto) glBindFramebuffer(GL_FRAMEBUFFER, onto = 0);
     glDisable(GL_SCISSOR_TEST), glColorMask(1, 1, 1, 1), glStencilMask(~0u);
     glClearColor(0, 0, 0, 0), glClearStencil(0), glClear(GL_COLOR_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
 }
+// What a draw goes to: the surface (0), a texture of the interface's, or neither (below 0: the world's).
+static int aim(void) {
+    const uint32_t name = drawn_to[slot(draw_buffer)].colour;
+    if (!final_picture || !draw_buffer || !name) return -1;
+    GLuint to = 0;
+    Texture* t = NULL;
+    if (name != final_picture) {
+        t = texture_of(name);
+        if (t->of) t = texture_of(t->of);
+        if (t->format != GL_RGBA8 || t->levels != 1) return -1;
+    }
+    if (!ready()) return -1;
+    if (t && !t->target) {
+        if (!t->real) allocate(t);
+        glGenFramebuffers(1, &t->target), glBindFramebuffer(GL_FRAMEBUFFER, t->target);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t->real, 0);
+        glGenRenderbuffers(1, &t->stencil), glBindRenderbuffer(GL_RENDERBUFFER, t->stencil);
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, t->width, t->height);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, t->stencil);
+        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) SAY("texture %u (%dx%d) cannot be drawn into\n", name, t->width, t->height);
+        onto = t->target;
+        glDisable(GL_SCISSOR_TEST), glColorMask(1, 1, 1, 1), glStencilMask(~0u);
+        glClearColor(0, 0, 0, 0), glClearStencil(0), glClear(GL_COLOR_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+    }
+    if (t) to = t->target;
+    if (to != onto) glBindFramebuffer(GL_FRAMEBUFFER, onto = to);
+    if (!to) begin();
+    return to != 0;
+}
 static void switched(GLenum what, int is) { if (is) glEnable(what); else glDisable(what); }
 
+// Whether a draw shows a texture the interface drew into. Those without indices onto the finished picture are else the world's.
+static int shows_ours(void) {
+    const Program* const p = program_of(program);
+    for (int i = 0; i < p->uniform_count; i++) if (p->uniforms[i].set == 1 && p->uniforms[i].whole >= 0 && p->uniforms[i].whole < UNITS && bound_texture[p->uniforms[i].whole]) {
+        const Texture* t = texture_of(bound_texture[p->uniforms[i].whole]);
+        if (t->of) t = texture_of(t->of);
+        if (t->target) return 1;
+    }
+    return 0;
+}
+
 static void draw(uint32_t mode, int32_t count, uint32_t type, const void* indices, int32_t instances, int32_t base) {
-    if (!final_picture || count <= 0 || drawn_to[slot(draw_buffer)].colour != final_picture || !ready()) return;
-    if (type != GL_UNSIGNED_SHORT && type != GL_UNSIGNED_INT) return;
-    begin();
-    if (!use(program)) return;
+    if (count <= 0 || (type && type != GL_UNSIGNED_SHORT && type != GL_UNSIGNED_INT)) return; // (type 0: without indices, from vertex `base`)
+    if (!type && drawn_to[slot(draw_buffer)].colour == final_picture && !shows_ours()) return;
+    const int inside = aim();
+    if (inside < 0 || !use(program, inside)) return;
     const size_t each = type == GL_UNSIGNED_SHORT ? 2 : 4;
-    const uint8_t* const list = (const uint8_t*)gl_memory(gl_bound(GL_ELEMENT_ARRAY_BUFFER), (size_t)(uintptr_t)indices + (size_t)count * each) + (uintptr_t)indices;
-    uint32_t most = 0;
-    for (int i = 0; i < count; i++) { const uint32_t v = each == 2 ? ((const uint16_t*)(const void*)list)[i] : ((const uint32_t*)(const void*)list)[i]; if (v > most) most = v; }
+    const uint8_t* const list = !type ? NULL : (const uint8_t*)gl_memory(gl_bound(GL_ELEMENT_ARRAY_BUFFER), (size_t)(uintptr_t)indices + (size_t)count * each) + (uintptr_t)indices;
+    uint32_t most = type ? 0 : (uint32_t)count - 1;
+    for (int i = 0; type && i < count; i++) { const uint32_t v = each == 2 ? ((const uint16_t*)(const void*)list)[i] : ((const uint32_t*)(const void*)list)[i]; if (v > most) most = v; }
     for (GLuint i = 0; i < ATTRIBUTES; i++) { // (from the game's memory: the driver takes what a draw needs)
         const Attribute* const a = attribute_of(i);
         if (!a->on || !a->buffer) { glDisableVertexAttribArray(i); continue; }
@@ -434,19 +489,21 @@ static void draw(uint32_t mode, int32_t count, uint32_t type, const void* indice
     glActiveTexture(GL_TEXTURE0);
     switched(GL_BLEND, on.blend), switched(GL_SCISSOR_TEST, on.scissor), switched(GL_STENCIL_TEST, on.stencil);
     // What covers the world is kept as alpha, whatever the game does with its own: its window has none.
-    glBlendFuncSeparate(blend[0], blend[1], blend[1] == GL_ONE_MINUS_SRC_ALPHA ? GL_ONE : blend[2], blend[1] == GL_ONE_MINUS_SRC_ALPHA ? GL_ONE_MINUS_SRC_ALPHA : blend[3]);
+    if (inside) glBlendFuncSeparate(blend[0], blend[1], blend[2], blend[3]);
+    else glBlendFuncSeparate(blend[0], blend[1], blend[1] == GL_ONE_MINUS_SRC_ALPHA ? GL_ONE : blend[2], blend[1] == GL_ONE_MINUS_SRC_ALPHA ? GL_ONE_MINUS_SRC_ALPHA : blend[3]);
     glBlendEquationSeparate(blend_how[0], blend_how[1]);
-    glColorMask(colour_mask[0], colour_mask[1], colour_mask[2], colour_mask[0] | colour_mask[3]);
+    glColorMask(colour_mask[0], colour_mask[1], colour_mask[2], inside ? colour_mask[3] : colour_mask[0] | colour_mask[3]);
     glStencilMask(stencil_mask);
     for (int i = 0; i < 2; i++) {
         glStencilFuncSeparate(i ? GL_BACK : GL_FRONT, stencil_func[i][0], (GLint)stencil_func[i][1], stencil_func[i][2]);
         glStencilOpSeparate(i ? GL_BACK : GL_FRONT, stencil_op[i][0], stencil_op[i][1], stencil_op[i][2]);
     }
     // The game counts rows from the top, and so does what it draws: its clip space's top is this surface's.
-    glViewport((GLint)viewport[0], height - (GLint)(viewport[1] + viewport[3]), (GLsizei)viewport[2], (GLsizei)viewport[3]);
-    glScissor(scissor[0], height - scissor[1] - scissor[3], scissor[2], scissor[3]);
+    // (A texture's rows are as the game has them.)
+    glViewport((GLint)viewport[0], inside ? (GLint)viewport[1] : height - (GLint)(viewport[1] + viewport[3]), (GLsizei)viewport[2], (GLsizei)viewport[3]);
+    glScissor(scissor[0], inside ? scissor[1] : height - scissor[1] - scissor[3], scissor[2], scissor[3]);
     if (telling) {
-        dprintf(2, "interface: draw %d: program %u, %d indices, %d instances, base %d; view %g %g %g %g, cut %d (%d %d %d %d); blend %d %#x %#x, stencil %d %#x %u op %#x, mask %d%d%d%d\n", draws, program, count, instances, base, (double)viewport[0], (double)viewport[1],
+        dprintf(2, "interface: draw %d%s: program %u, %d indices, %d instances, base %d; view %g %g %g %g, cut %d (%d %d %d %d); blend %d %#x %#x, stencil %d %#x %u op %#x, mask %d%d%d%d\n", inside ? into : draws, inside ? " into a texture" : "", program, count, instances, base, (double)viewport[0], (double)viewport[1],
                 (double)viewport[2], (double)viewport[3], on.scissor, scissor[0], scissor[1], scissor[2], scissor[3], on.blend, blend[0], blend[1], on.stencil, stencil_func[0][0], stencil_func[0][1], stencil_op[0][2], colour_mask[0], colour_mask[1], colour_mask[2], colour_mask[3]);
         for (int i = 0; i < ATTRIBUTES; i++) if (attributes[i].on) dprintf(2, "interface:   %d: %d of %#x%s, buffer %u from %#lx, each %d\n", i, attributes[i].size, attributes[i].type, attributes[i].whole ? " whole" : "", attributes[i].buffer, (unsigned long)attributes[i].at, attributes[i].stride);
         for (int i = 0; i < p->uniform_count; i++) if (p->uniforms[i].set == 1) { const uint32_t n = bound_texture[p->uniforms[i].whole % UNITS]; const Texture* const x = texture_of(n); dprintf(2, "interface:   %s = unit %d: texture %u (of %u) %#x %dx%d real %u\n", p->uniforms[i].name, p->uniforms[i].whole, n, x->of, x->format, x->width, x->height, x->real); }
@@ -455,22 +512,49 @@ static void draw(uint32_t mode, int32_t count, uint32_t type, const void* indice
         const float* const v = (const float*)(const void*)((const uint8_t*)gl_memory(a->buffer, a->at + 64) + a->at);
         if (a->type == GL_FLOAT) dprintf(2, "interface:   first %g %g\n", (double)v[0], (double)v[1]);
     }
-    if (instances > 1) glDrawElementsInstanced(mode, count, type, list, instances); else glDrawElements(mode, count, type, list);
+    if (!type) { if (instances > 1) glDrawArraysInstanced(mode, 0, count, instances); else glDrawArrays(mode, 0, count); }
+    else if (instances > 1) glDrawElementsInstanced(mode, count, type, list, instances); else glDrawElements(mode, count, type, list);
     if (says) { const GLenum e = glGetError(); static int errors; if (e && errors++ < 8) SAY("error %#x in program %u: blend %#x %#x %#x %#x, %#x %#x; stencil %#x %#x %#x %#x; mode %#x, type %#x\n", e, program, blend[0], blend[1], blend[2], blend[3], blend_how[0], blend_how[1], stencil_func[0][0], stencil_op[0][0], stencil_op[0][1], stencil_op[0][2], mode, type); }
-    draws++;
+    if (inside) into++; else draws++;
+    if (inside && telling) {
+        const uint32_t name = drawn_to[slot(draw_buffer)].colour;
+        int i = 0;
+        while (i < drawn_into_count && drawn_into[i] != name) i++;
+        if (i == drawn_into_count && i < 64) drawn_into[drawn_into_count++] = name;
+    }
 }
 static void draw_elements(uint32_t mode, int32_t count, uint32_t type, const void* indices) { draw(mode, count, type, indices, 1, 0); }
 static void draw_elements_base(uint32_t mode, int32_t count, uint32_t type, const void* indices, int32_t base) { draw(mode, count, type, indices, 1, base); }
 static void draw_elements_instances(uint32_t mode, int32_t count, uint32_t type, const void* indices, int32_t instances) { draw(mode, count, type, indices, instances, 0); }
 static void draw_elements_instances_base(uint32_t mode, int32_t count, uint32_t type, const void* indices, int32_t instances, int32_t base) { draw(mode, count, type, indices, instances, base); }
+static void draw_arrays(uint32_t mode, int32_t first, int32_t count) { draw(mode, count, 0, NULL, 1, first); }
 static void clear_stencil(int32_t to) {
-    if (!begun || state <= 0 || !draws) return; // (once the interface is being drawn, only its own masks are cleared)
+    if (state <= 0) return;
+    const int inside = drawn_to[slot(draw_buffer)].colour != final_picture;
+    if (inside ? aim() < 1 : !begun || !draws || aim()) return; // (once the interface is being drawn, only its own masks are cleared)
     glDisable(GL_SCISSOR_TEST), glStencilMask(~0u), glClearStencil(to), glClear(GL_STENCIL_BUFFER_BIT);
 }
 static void clear_whole(uint32_t what, int32_t which, const int32_t* v) { (void)which; if (what == GL_STENCIL) clear_stencil(*v); }
+static void clear_real(uint32_t what, int32_t which, const float* v) { // (the finished picture's color is the world's)
+    if (what != GL_COLOR || which || drawn_to[slot(draw_buffer)].colour == final_picture || aim() < 1) return;
+    glDisable(GL_SCISSOR_TEST), glColorMask(1, 1, 1, 1), glClearBufferfv(GL_COLOR, 0, v);
+}
 static void clear_both(uint32_t what, int32_t which, float depth, int32_t v) { (void)what, (void)which, (void)depth; clear_stencil(v); }
 
-// ISO_UI_AT="24 66": the interface at those seconds after its first frame, as ui_<second>.ppm in the home folder, and what it is drawn with.
+static void keep(const char* path, GLuint from, int w, int h) { // (the surface's rows are from the bottom, a texture's as they are)
+    uint8_t* const p = malloc((size_t)w * (size_t)h * 4);
+    FILE* const f = p ? fopen(path, "wb") : NULL;
+    if (f) {
+        glBindFramebuffer(GL_FRAMEBUFFER, onto = from);
+        glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, p);
+        fprintf(f, "P6\n%d %d\n255\n", w, h);
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) fwrite(p + ((size_t)(from ? y : h - 1 - y) * (size_t)w + (size_t)x) * 4, 1, 3, f);
+        fclose(f);
+    }
+    free(p);
+}
+
+// ISO_UI_AT="24 66": the interface at those seconds after its first frame, as ui_<second>.ppm in the home folder, the textures it drew into beside it, and what it is drawn with.
 static void keep_picture(void) {
     static char* rest;
     static double next, began;
@@ -482,15 +566,14 @@ static void keep_picture(void) {
         telling = 0;
         char path[512];
         snprintf(path, sizeof path, "%s/ui_%g.ppm", getenv("HOME"), next);
-        uint8_t* const p = malloc((size_t)width * (size_t)height * 4);
-        FILE* const f = p ? fopen(path, "wb") : NULL;
-        if (f) {
-            glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, p);
-            fprintf(f, "P6\n%d %d\n255\n", width, height);
-            for (int y = height - 1; y >= 0; y--) for (int x = 0; x < width; x++) fwrite(p + ((size_t)y * (size_t)width + (size_t)x) * 4, 1, 3, f);
-            fclose(f);
+        keep(path, 0, width, height);
+        for (int i = 0; i < drawn_into_count; i++) {
+            Texture* t = texture_of(drawn_into[i]);
+            if (t->of) t = texture_of(t->of);
+            snprintf(path, sizeof path, "%s/ui_%g_%u.ppm", getenv("HOME"), next, drawn_into[i]);
+            if (t->target) keep(path, t->target, t->width, t->height);
         }
-        free(p);
+        drawn_into_count = 0;
         next = *rest ? strtod(rest, &rest) : 1e18;
         if (next == 0) next = 1e18;
     } else if (now - began >= next) telling = 1; // (the next frame)
@@ -500,6 +583,7 @@ static void keep_picture(void) {
 static void present(void) {
     if (!ready()) return;
     keep_picture();
+    if (onto) glBindFramebuffer(GL_FRAMEBUFFER, onto = 0);
     if (draws || last_draws) { // (one empty frame, so that nothing of the last stays)
         begin();
         eglSwapBuffers(display, surface);
@@ -512,7 +596,7 @@ static void present(void) {
         if (!!draws != !!last_draws) SAY("%d draws\n", draws);
     }
     __atomic_store_n(&last_draws, draws, __ATOMIC_RELAXED);
-    draws = begun = 0;
+    draws = begun = into = 0;
 }
 
 // The finished picture goes to the window: the last the game does in a frame. (It tells SDL of the frame's end on another thread.)
@@ -569,7 +653,7 @@ void* ui_find(const char* name) {
         F("glViewportArrayv", viewport_all), F("glScissor", scissor_all),
         F("glVertexAttribPointer", attribute_real), F("glVertexAttribIPointer", attribute_whole), F("glEnableVertexAttribArray", attribute_on), F("glDisableVertexAttribArray", attribute_off), F("glBindVertexBuffer", vertex_buffer),
         F("glBindVertexArray", bind_vertex_array), F("glBindFramebuffer", framebuffer), F("glFramebufferTexture", framebuffer_texture), F("glBlitFramebuffer", blit), F("glClearBufferiv", clear_whole), F("glClearBufferfi", clear_both),
-        F("glDrawElements", draw_elements), F("glDrawElementsBaseVertex", draw_elements_base), F("glDrawElementsInstanced", draw_elements_instances), F("glDrawElementsInstancedBaseVertex", draw_elements_instances_base),
+        F("glDrawArrays", draw_arrays), F("glClearBufferfv", clear_real), F("glDrawElements", draw_elements), F("glDrawElementsBaseVertex", draw_elements_base), F("glDrawElementsInstanced", draw_elements_instances), F("glDrawElementsInstancedBaseVertex", draw_elements_instances_base),
 #undef F
     };
     for (unsigned i = 0; i < sizeof all / sizeof *all; i++) if (!strcmp(all[i].name, name)) return all[i].here;

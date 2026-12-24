@@ -46,6 +46,11 @@ public:
     void prepare(SDL_GPUCommandBuffer* cmd, const Views& views);
     // In a pass of `views` with reversed depth cleared to 0.
     DrawStats draw(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Views& views, const Look& look);
+    // What moved by itself since the last frame prepared, and is in view: drawn again with how far it moved (movers.frag), in a
+    // pass of `views` over kMoved and a depth of its own cleared to 0. `now`, `last`: the views, without jitter.
+    static constexpr SDL_GPUTextureFormat kMoved = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, kMovedDepth = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+    size_t movers() const { return moved_.size(); }
+    void draw_movers(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Views& now, const Views& last);
     // Another number of samples for the passes from here on (none being drawn): the pipelines made again.
     void set_samples(SDL_GPUSampleCount samples);
     std::string summary() const { return summary_; }
@@ -61,10 +66,13 @@ private:
     struct Batch { int geometry, surface; size_t first, count; };              // of parts_
     struct Drawn { int geometry, surface; Uint32 first, count; float nearest; bool skinned = false; }; // of the instances uploaded
 
+    struct Mover { float now[12], was[12]; };                                   // rows (a character's: first bones)
+    struct Moved { int geometry; bool skinned; };                               // of movers_, one each
     struct Place { int first, count; float rows[12]; uint64_t owner = 0; bool shown = true; std::vector<int> parts, groups; }; // a placement of the level
     struct FigurePart { int geometry, surface; float from, to, reach; }; // reach: how far from the character's own place it may be
     struct Figure { LiveObject object; std::vector<FigurePart> parts; };  // one of the running game's characters' parts
     void put(Part& part) const; // its bounds, from where its instance is
+    void make_mover_pipelines(int views);
     void make_pipelines(SDL_GPUTextureFormat color, SDL_GPUTextureFormat depth, SDL_GPUSampleCount samples, int views, bool foveated);
     struct LightRecord { float place[4], color[4], direction[4], shape[4], more[4]; };
     struct Grid { std::vector<LightRecord> records; std::vector<Uint32> table, lists; std::vector<std::array<Uint32, 3>> entries; size_t fullest = 0, cut = 0; }; // entries: cell, weight, light
@@ -96,7 +104,13 @@ private:
     Level level_;                       // (live alone, without the meshes' own bytes)
     std::vector<int> figure_surfaces_;  // by renderable: a character's surface, or -1
     std::unordered_map<uint64_t, Figure> figures_;
-    std::vector<float> posed_;          // the frame's bones, 12 numbers each
+    std::vector<float> posed_, posed_before_; // the frame's bones, 12 numbers each; the last one's drawn
+    std::unordered_map<uint64_t, Uint32> pose_before_; // a character's part -> its first bone in those
+    std::unordered_map<int, std::array<float, 12>> rows_before_; // the parts moved since the last frame drawn: where they were in it
+    std::vector<Moved> moved_;
+    SDL_GPUBuffer* movers_ = nullptr;
+    SDL_GPUTransferBuffer* mover_staging_ = nullptr;
+    SDL_GPUGraphicsPipeline* mover_pipelines_[2] = {}; // placed, skinned
     std::vector<Light> lit_;
     Grid now_;
     SDL_GPUTransferBuffer* light_staging_ = nullptr;
