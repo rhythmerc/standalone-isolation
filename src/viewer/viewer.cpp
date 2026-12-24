@@ -627,7 +627,8 @@ int main(int argc, char** argv) try {
     std::setvbuf(stdout, nullptr, _IOLBF, 0);
     dup2(fileno(stdout), fileno(stderr));
     std::filesystem::current_path(files);
-    std::vector<std::string> lines{"viewer", "--xr", "--msaa", "1", "--taa", "--space-warp"};
+    std::vector<std::string> lines{"viewer", "--xr"};
+    for (const std::string& option : Display{}.options()) lines.push_back(option);
     std::ifstream kept(kKept); // what the debug panel was left at (args.txt's own come after and win)
     for (std::string line; std::getline(kept, line);) if (!line.empty()) lines.push_back(line);
     std::ifstream args(files / "args.txt");

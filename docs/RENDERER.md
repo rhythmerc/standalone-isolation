@@ -98,7 +98,9 @@ pixels a degree, tech_hub `--at 31.3,20.83,-0.9 --heading 90`:
 | MSAA 2x, unfiltered | 1.1 | 2.1 | 2.4 | 2.2 | 99 |
 | One sample, unfiltered | 1.3 | 2.5 | 2.7 | 2.6 | 94 |
 | One sample, filtered, fall 1 | 0.6 | 1.1 | 1.6 | 1.2 | 73 |
-| **The same, fall 2.3 (the default, chosen in the headset)** | **0.7** | **1.5** | **1.9** | **1.6** | 83 |
+| The same, fall 2.3 | 0.7 | 1.5 | 1.9 | 1.6 | 83 |
+| The same, fall 6 | 1.0 | 2.0 | 2.3 | 2.0 | 91 |
+| **The same with RCAS at 50% (the default, chosen in the headset)** | **1.2** | **2.2** | **2.6** | **2.3** | 100 |
 | MSAA 2x, filtered | 0.4 | 0.9 | 1.4 | 1.0 | 73 |
 
 The check has no foveation and no space warp. Tried without gain: highlights widened by the normal's turning, cut-outs by

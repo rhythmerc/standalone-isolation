@@ -20,7 +20,8 @@ The headset in developer mode, connected to adb (USB, or `adb connect <address>:
     tools/quest.sh log
 
 `run` writes the options, the viewer's own, to `args.txt` in the app's files; before them the app takes
-`--xr --msaa 1 --taa --space-warp`, then what the debug panel was left at (`display.txt`, there too). So a run to compare
+`--xr` and `Display`'s own (`viewer/debug_panel.h`: no MSAA, temporal antialiasing at sharpness 6 and 10%, 100%, RCAS at
+50%, space warp, foveation high), then what the debug panel was left at (`display.txt`, there too). So a run to compare
 settings must name each of them, or start after `adb shell rm` of that file.
 
 In the headset: the left stick walks, the right one turns and rises. **Y or Menu opens the debug panel**: the right
@@ -68,3 +69,17 @@ With temporal antialiasing, at 1680 x 1760 (these a little later, the clocks at 
 - Recording a frame takes 4.6 ms of the CPU, 2.7 of it culling.
 - The GPU reads the game's BC textures as they are (632 of tech_hub's 687; the others are not in blocks we read so).
 - Not tried: other levels, heat over a long session, memory with the game's own code beside it.
+
+The chosen setup by resolution (tech_hub, the view above, one short run each). The headset moves its GPU's clock between
+545 and 640 MHz by itself, so the last column is the time at 545, worked out:
+
+| Resolution | GPU, a drawn frame | Clock, MHz | At 545 |
+|---|---|---|---|
+| 100% | 22.4 ms | 545 | 22.4 |
+| 110% | 22.5 | 599 | 24.7 |
+| 120% | 24.1 | 640 | 28.3 |
+| 130% | 26.4 | 640 | 31.0 |
+| 100%, no foveation | 23.7 | 640 | 27.8 |
+| 100%, no lights | 16.0 | 545 | 16.0 |
+
+A drawn frame has 27.8 ms at 36 a second.

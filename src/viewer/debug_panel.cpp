@@ -72,7 +72,7 @@ bool DebugPanel::draw(Display& d, const Facts& facts, const Pointer& pointer, in
     ImGui::Checkbox("##taa", &d.taa);
     ImGui::BeginDisabled(!d.taa);
     row("  Sharpness");
-    ImGui::SliderFloat("##fall", &d.fall, 0.5f, 6, "%.1f", ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SliderFloat("##fall", &d.fall, 0.5f, 12, "%.1f", ImGuiSliderFlags_AlwaysClamp);
     row("  New frame");
     float share = d.blend * 100;
     if (ImGui::SliderFloat("##blend", &share, 3, 30, "%.0f%%", ImGuiSliderFlags_AlwaysClamp)) d.blend = share / 100;

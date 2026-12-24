@@ -20,7 +20,7 @@ struct TemporalOptions {
     float spread = -1;    // the jitter's reach, of a pixel (below 0: half of one with MSAA, else all of it)
     // How fast a sample's weight falls with its distance from the pixel's middle: higher is sharper. Low enough that an
     // edge does not step from pixel to pixel as the head moves, which a headset's lenses show.
-    float fall = 2.3f;
+    float fall = 6;
     float sharpen = 0;    // what is shown (not the history), after AMD's RCAS: its strength, 0..1
     float bias = 0;   // the pictures' mip level
     bool sharp = true;    // the history read with a Catmull-Rom filter, else bilinear

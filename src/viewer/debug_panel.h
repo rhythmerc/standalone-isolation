@@ -15,13 +15,13 @@ enum class Sharpening { Off, Rcas, Qsr };
 struct Display {
     int msaa = 1;
     bool taa = true;
-    float fall = 2.3f, blend = 0.1f; // TemporalOptions'
+    float fall = 6, blend = 0.1f; // TemporalOptions'
     float scale = 1;                 // of the size the headset recommends, a side
-    Sharpening sharpening = Sharpening::Off;
+    Sharpening sharpening = Sharpening::Rcas;
     float rcas = 0.5f;       // its strength, 0..1
     bool qsr_quality = true; // else its fast filter
     bool space_warp = true;
-    int foveation = 0;
+    int foveation = 3;
     std::vector<std::string> options() const; // the viewer's options that give this
     bool operator==(const Display&) const = default;
 };

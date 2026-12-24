@@ -34,6 +34,7 @@ int main() {
         expect("TAA off", [](Display& w) { w.taa = false; }, [&] { click(279, 121); });
         expect("TAA's sharpness, disabled", [](Display&) {}, [&] { click(700, 166); });
         expect("TAA on", [](Display& w) { w.taa = true; }, [&] { click(279, 121); });
+        expect("sharpening off", [](Display& w) { w.sharpening = Sharpening::Off; }, [&] { click(279, 301); });
         expect("strength, disabled", [](Display&) {}, [&] { click(700, 346); });
         expect("RCAS", [](Display& w) { w.sharpening = Sharpening::Rcas; }, [&] { click(406, 301); });
         expect("RCAS all the way", [](Display& w) { w.rcas = 1; }, [&] { click(815, 346); });
