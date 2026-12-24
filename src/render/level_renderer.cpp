@@ -8,6 +8,7 @@
 #include "render/shaders/spirv/level_vert_multiview.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <fstream>
@@ -19,7 +20,6 @@ namespace {
 
 struct Vertex { float position[3]; int8_t normal[4], tangent[4]; float uv[2]; uint8_t color[4]; };
 static_assert(sizeof(Vertex) == 32);
-struct LightRecord { float place[4], color[4], direction[4], shape[4], more[4]; };
 enum Flag : Uint32 { Normal = 1, Dielectric = 2, MetalMask = 4, Emissive = 8, AlphaMap = 16, AlphaRed = 32, Glass = 64, VertexColor = 128, Gray = 256, IsBlended = 512 }; // level.frag's
 
 int8_t packed(float x) { return int8_t(std::lround(std::clamp(x, -1.0f, 1.0f) * 127)); }
@@ -34,6 +34,16 @@ SDL_GPUTextureFormat block_format(const Texture& t) {
     case TextureFormat::Bc7: return SDL_GPU_TEXTUREFORMAT_BC7_RGBA_UNORM;
     default: return SDL_GPU_TEXTUREFORMAT_INVALID;
     }
+}
+
+// A surface's tints and where its pictures start, from its placement's constants.
+template <typename I> void set_constants(I& instance, const uint8_t* from) {
+    std::memcpy(instance.vertex_scale, from, 16);
+    std::memcpy(instance.diffuse_scale, from + 16, 16);
+    float more[2]; // an offset before the scale
+    std::memcpy(instance.atlas, from + 48, 16);
+    std::memcpy(more, from + 72, 8);
+    for (int k = 0; k < 2; k++) instance.atlas[k] += more[k] * instance.atlas[2 + k];
 }
 
 [[noreturn]] void fail(const char* what) { throw std::runtime_error(std::string(what) + ": " + SDL_GetError()); }
@@ -69,8 +79,8 @@ SDL_GPUTexture* LevelRenderer::texture(gr::Uploader& up, const TexturePack& pack
     return made;
 }
 
-LevelRenderer::LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& folder, SDL_GPUTextureFormat color, SDL_GPUTextureFormat depth, SDL_GPUSampleCount samples, int views, bool foveated)
-    : gpu_(gpu) {
+LevelRenderer::LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& folder, SDL_GPUTextureFormat color, SDL_GPUTextureFormat depth, SDL_GPUSampleCount samples, int views, bool foveated, bool live)
+    : gpu_(gpu), live_(live) {
     // The textures all levels share: env/global, beside env/production (the add-ons' levels are a folder deeper).
     std::filesystem::path global;
     for (std::filesystem::path up = std::filesystem::absolute(folder); up.has_relative_path() && global.empty(); up = up.parent_path())
@@ -83,6 +93,12 @@ LevelRenderer::LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& f
 
     // What is drawn, by material and mesh.
     struct Placed { int material, model, group; float from, to; const Placement* place; };
+    for (const Placement& p : level.placements) {
+        Place at{p.first, p.count, {}, 0, !live, {}, {}};
+        for (size_t a = 0; a < 3; a++) for (size_t k = 0; k < 4; k++) at.rows[a * 4 + k] = p.transform[k * 4 + a];
+        if (live) places_by_first_.emplace(p.first, int(places_.size()));
+        places_.push_back(at);
+    }
     std::vector<Placed> placed;
     std::vector<char> needed(level.submeshes.size());
     auto place = [&](const Placement& p, const Renderable& r, int group, float from, float to) {
@@ -94,7 +110,7 @@ LevelRenderer::LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& f
     };
     auto submesh = [&](const Renderable& r) { return r.model_source == 0 && r.model >= 0 ? &level.submeshes[size_t(r.model)] : nullptr; };
     for (const Placement& p : level.placements) {
-        if (p.cull & 4) continue; // not rendered
+        if ((p.cull & 4) && !live) continue; // not rendered
         for (int k = 0; k < p.count; k++) {
             const Renderable& r = level.renderables[size_t(p.first + k)];
             const Submesh* s = submesh(r);
@@ -105,6 +121,8 @@ LevelRenderer::LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& f
             const auto& t = p.transform;
             const float x = (s->min[0] + s->max[0]) / 2, y = (s->min[1] + s->max[1]) / 2, z = (s->min[2] + s->max[2]) / 2;
             groups_.push_back({t[0] * x + t[4] * y + t[8] * z + t[12], t[1] * x + t[5] * y + t[9] * z + t[13], t[2] * x + t[6] * y + t[10] * z + t[14]});
+            group_middles_.push_back({x, y, z});
+            places_[size_t(&p - level.placements.data())].groups.push_back(group);
             const size_t first = placed.size();
             float from = 0, to = s->lod_max, reached = 0;
             place(p, r, group, from, to);
@@ -247,24 +265,12 @@ LevelRenderer::LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& f
         const auto& t = p.place->transform;
         Part part;
         for (size_t a = 0; a < 3; a++) for (size_t k = 0; k < 4; k++) part.instance.rows[a * 4 + k] = t[k * 4 + a];
-        auto constants = [&](size_t at, float* out, size_t n) { std::memcpy(out, &p.place->constants[at], n * 4); };
-        constants(0, part.instance.vertex_scale, 4);
-        constants(16, part.instance.diffuse_scale, 4);
-        float more[2]; // an offset before the scale
-        constants(48, part.instance.atlas, 4);
-        constants(72, more, 2);
-        for (size_t k = 0; k < 2; k++) part.instance.atlas[k] += more[k] * part.instance.atlas[2 + k];
-        const float* r = part.instance.rows;
-        part.center = {r[0] * g.center.x + r[1] * g.center.y + r[2] * g.center.z + r[3], r[4] * g.center.x + r[5] * g.center.y + r[6] * g.center.z + r[7],
-                       r[8] * g.center.x + r[9] * g.center.y + r[10] * g.center.z + r[11]};
-        const float halves[3] = {g.half.x, g.half.y, g.half.z};
-        for (size_t k = 0; k < 3; k++) part.half[k] = gr::Vec3{r[k], r[4 + k], r[8 + k]} * halves[k];
+        set_constants(part.instance, p.place->constants.data());
+        part.geometry = p.model; part.place = int(p.place - level.placements.data());
+        put(part);
         part.group = p.group; part.from = p.from; part.to = p.to;
-        float most = 0;
-        for (size_t k = 0; k < 3; k++) most = std::max(most, std::sqrt(r[k] * r[k] + r[4 + k] * r[4 + k] + r[8 + k] * r[8 + k]));
-        part.radius = g.radius * most;
         part.cell = -1;
-        if (constexpr float kCell = 4; part.radius < kCell) {
+        if (constexpr float kCell = 4; part.radius < kCell && !live) {
             const std::array<int, 3> at{int(std::floor(part.center.x / kCell)), int(std::floor(part.center.y / kCell)), int(std::floor(part.center.z / kCell))};
             const auto [it, fresh] = cell_at.try_emplace(at, int(part_cells_.size()));
             if (fresh) part_cells_.emplace_back();
@@ -278,6 +284,7 @@ LevelRenderer::LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& f
         const int s = surface(p.material);
         if (batches_.empty() || batches_.back().geometry != p.model || batches_.back().surface != s) batches_.push_back({p.model, s, parts_.size(), 0});
         batches_.back().count++;
+        places_[size_t(part.place)].parts.push_back(int(parts_.size()));
         parts_.push_back(part);
         spread[0].push_back(part.center.x); spread[1].push_back(part.center.y); spread[2].push_back(part.center.z);
     }
@@ -291,8 +298,7 @@ LevelRenderer::LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& f
         low[a] = spread[a][spread[a].size() / 200] - 6;
         high[a] = spread[a][spread[a].size() - 1 - spread[a].size() / 200] + 6;
     }
-    const std::vector<Light> lights = level_lights(level, mats);
-    make_grid(lights, {low[0], low[1], low[2]}, {high[0], high[1], high[2]});
+    make_grid(level_lights(level, mats), {low[0], low[1], low[2]}, {high[0], high[1], high[2]});
 
     const Uint32 bytes = Uint32(parts_.size() * sizeof(Instance));
     const SDL_GPUBufferCreateInfo bi{SDL_GPU_BUFFERUSAGE_VERTEX, bytes, 0};
@@ -307,21 +313,89 @@ LevelRenderer::LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& f
     summary_ = text + summary_ + "; " + std::to_string(occluders_.size()) + " occluder triangles, " + std::to_string(groups_.size()) + " models with LODs; " + std::to_string(blocks_) + " of " + std::to_string(textures_.size()) + " textures in blocks";
 }
 
-void LevelRenderer::make_grid(const std::vector<Light>& lights, gr::Vec3 low, gr::Vec3 high) {
-    constexpr float kCell = 2;
+void LevelRenderer::put(Part& part) const {
+    const Geometry& g = geometry_[size_t(part.geometry)];
+    const float* r = part.instance.rows;
+    part.center = {r[0] * g.center.x + r[1] * g.center.y + r[2] * g.center.z + r[3], r[4] * g.center.x + r[5] * g.center.y + r[6] * g.center.z + r[7],
+                   r[8] * g.center.x + r[9] * g.center.y + r[10] * g.center.z + r[11]};
+    const float halves[3] = {g.half.x, g.half.y, g.half.z};
+    for (size_t k = 0; k < 3; k++) part.half[k] = gr::Vec3{r[k], r[4 + k], r[8 + k]} * halves[k];
+    float most = 0;
+    for (size_t k = 0; k < 3; k++) most = std::max(most, std::sqrt(r[k] * r[k] + r[4 + k] * r[4 + k] + r[8 + k] * r[8 + k]));
+    part.radius = g.radius * most;
+}
+
+void LevelRenderer::follow(const LiveFrame& frame, const LiveObject* changed, const uint64_t* removed) {
+    auto leave = [&](uint64_t id) {
+        live_lights_.erase(id);
+        const auto it = owned_.find(id);
+        if (it == owned_.end()) return;
+        if (it->second < 0) live_stats_.strangers[-1 - it->second]--;
+        else places_[size_t(it->second)].owner = 0, places_[size_t(it->second)].shown = false, live_stats_.followed--;
+        owned_.erase(it);
+    };
+    for (uint32_t i = 0; i < frame.removed; i++) leave(removed[i]);
+    for (uint32_t i = 0; i < frame.changed; i++) {
+        const LiveObject& o = changed[i];
+        if (o.type == 0) { // a light
+            std::array<float, 16> t{};
+            for (size_t a = 0; a < 3; a++) for (size_t k = 0; k < 4; k++) t[k * 4 + a] = o.rows[a * 4 + k];
+            if (o.hidden) live_lights_.erase(o.id);
+            else live_lights_[o.id] = make_light(t, o.constants);
+            continue;
+        }
+        if (const auto it = owned_.find(o.id); it != owned_.end() && it->second >= 0 && (places_[size_t(it->second)].first != int(o.first) || places_[size_t(it->second)].count != o.count))
+            leave(o.id); // (another in its place)
+        auto it = owned_.find(o.id);
+        if (it == owned_.end()) { // whose placement it is: the nearest with its parts that is nobody's yet
+            int best = -1 - (o.type & 15);
+            float nearest = 1e30f;
+            const auto [from, to] = places_by_first_.equal_range(int(o.first));
+            for (auto k = from; k != to; ++k) {
+                const Place& p = places_[size_t(k->second)];
+                if (p.owner || p.count != o.count) continue;
+                float away = 0;
+                for (int a = 0; a < 12; a++) away += (p.rows[a] - o.rows[a]) * (p.rows[a] - o.rows[a]);
+                if (away < nearest) nearest = away, best = k->second;
+            }
+            it = owned_.emplace(o.id, best).first;
+            if (best < 0) live_stats_.strangers[-1 - best]++;
+            else live_stats_.followed++;
+        }
+        if (it->second < 0) continue;
+        Place& p = places_[size_t(it->second)];
+        p.owner = o.id;
+        p.shown = !o.hidden;
+        const bool moved = std::memcmp(p.rows, o.rows, sizeof p.rows) != 0;
+        std::memcpy(p.rows, o.rows, sizeof p.rows);
+        for (const int k : p.parts) {
+            Part& part = parts_[size_t(k)];
+            set_constants(part.instance, o.constants);
+            if (moved) std::memcpy(part.instance.rows, o.rows, sizeof o.rows), put(part);
+        }
+        if (moved) for (const int g : p.groups) {
+            const gr::Vec3 m = group_middles_[size_t(g)];
+            const float* r = p.rows;
+            groups_[size_t(g)] = {r[0] * m.x + r[1] * m.y + r[2] * m.z + r[3], r[4] * m.x + r[5] * m.y + r[6] * m.z + r[7], r[8] * m.x + r[9] * m.y + r[10] * m.z + r[11]};
+        }
+    }
+}
+
+constexpr float kCell = 2;
+constexpr Sint32 kAround[3] = {48, 16, 48}; // the running game's grid, in cells: 96 by 32 by 96 m
+constexpr Uint32 kMostLights = 1024, kMostListed = 1 << 16; // and what it holds
+
+void LevelRenderer::fill_grid(Grid& grid, const std::vector<Light>& lights) const {
     constexpr size_t kMost = 48; // lights in a cell: the brightest there
-    grid_[0] = low.x; grid_[1] = low.y; grid_[2] = low.z; grid_[3] = kCell;
-    const float size[3] = {high.x - low.x, high.y - low.y, high.z - low.z};
-    for (int a = 0; a < 3; a++) grid_size_[a] = std::clamp(int(std::ceil(size[a] / kCell)), 1, 256);
-    std::vector<LightRecord> records;
-    std::vector<std::vector<std::pair<float, Uint32>>> cells(size_t(grid_size_[0]) * size_t(grid_size_[1]) * size_t(grid_size_[2]));
+    grid.records.clear(), grid.entries.clear(), grid.lists.clear();
+    grid.fullest = grid.cut = 0;
     for (const Light& l : lights) {
         const float most = std::max({l.color[0], l.color[1], l.color[2]}) * l.visibility;
         if (most <= 0 || l.end <= 0 || l.type < Light::Strip || l.type > Light::Spot) continue; // (off until a script lights it)
         const auto& line = l.axis[l.type == Light::Strip ? 0 : 2];
-        const Uint32 id = Uint32(records.size());
+        const Uint32 id = Uint32(grid.records.size());
         const float reach = l.end + (l.type == Light::Strip ? l.outer : 0);
-        records.push_back({{l.position[0], l.position[1], l.position[2], reach},
+        grid.records.push_back({{l.position[0], l.position[1], l.position[2], reach},
                            {l.color[0] * l.visibility, l.color[1] * l.visibility, l.color[2] * l.visibility, std::min(l.begin, l.end)},
                            {line[0], line[1], line[2], float(l.type)},
                            {l.outer, l.inner, l.features & Light::SoftDiffuse ? l.softness : 0.0f, l.features & Light::Specular ? l.gloss : 0.0f},
@@ -353,31 +427,87 @@ void LevelRenderer::make_grid(const std::vector<Light>& lights, gr::Vec3 low, gr
                     }
                     const float past = std::max(away - l.begin, 0.0f), part = std::min(past / std::max(reach - l.begin, 1e-4f), 1.0f);
                     const float fall = (1 - part * part * (3 - 2 * part)) / (past * past + std::max(l.defocus, 1e-4f));
-                    cells[size_t(x) + size_t(grid_size_[0]) * (size_t(y) + size_t(grid_size_[1]) * size_t(z))].push_back({most * fall, id});
+                    grid.entries.push_back({Uint32(x + grid_size_[0] * (y + grid_size_[1] * z)), std::bit_cast<Uint32>(most * fall), id});
                 }
     }
-    std::vector<Uint32> table, lists;
-    size_t fullest = 0, cut = 0;
-    for (auto& c : cells) {
-        fullest = std::max(fullest, c.size());
-        cut += c.size() > kMost;
-        std::sort(c.rbegin(), c.rend());
-        if (c.size() > kMost) c.resize(kMost);
-        table.push_back(Uint32(lists.size()));
-        table.push_back(Uint32(c.size()));
-        for (const auto& [weight, id] : c) lists.push_back(id);
+    // By cell, the brightest first (a positive number's bits are in its order).
+    std::sort(grid.entries.begin(), grid.entries.end(), [](const auto& a, const auto& b) { return a[0] != b[0] ? a[0] < b[0] : a[1] != b[1] ? a[1] > b[1] : a[2] > b[2]; });
+    grid.table.assign(size_t(grid_size_[0]) * size_t(grid_size_[1]) * size_t(grid_size_[2]) * 2, 0);
+    for (size_t i = 0; i < grid.entries.size();) {
+        const Uint32 cell = grid.entries[i][0];
+        size_t end = i;
+        while (end < grid.entries.size() && grid.entries[end][0] == cell) end++;
+        const size_t count = std::min(end - i, kMost);
+        grid.fullest = std::max(grid.fullest, end - i);
+        grid.cut += end - i > kMost;
+        grid.table[cell * 2] = Uint32(grid.lists.size());
+        grid.table[cell * 2 + 1] = Uint32(count);
+        for (size_t k = 0; k < count; k++) grid.lists.push_back(grid.entries[i + k][2]);
+        i = end;
     }
+    if (grid.records.empty()) grid.records.push_back({});
+    if (grid.lists.empty()) grid.lists.push_back(0);
+}
+
+void LevelRenderer::make_grid(const std::vector<Light>& lights, gr::Vec3 low, gr::Vec3 high) {
+    if (live_) {
+        std::copy_n(kAround, 3, grid_size_);
+        const Uint32 sizes[3] = {kMostLights * Uint32(sizeof(LightRecord)), Uint32(kAround[0] * kAround[1] * kAround[2]) * 8, kMostListed * 4};
+        SDL_GPUBuffer** const buffers[3] = {&lights_, &cells_, &lists_};
+        for (int k = 0; k < 3; k++) {
+            const SDL_GPUBufferCreateInfo info{SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, sizes[k], 0};
+            *buffers[k] = SDL_CreateGPUBuffer(gpu_.device(), &info);
+        }
+        const SDL_GPUTransferBufferCreateInfo info{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, sizes[0] + sizes[1] + sizes[2], 0};
+        light_staging_ = SDL_CreateGPUTransferBuffer(gpu_.device(), &info);
+        if (!lights_ || !cells_ || !lists_ || !light_staging_) fail("the lights' grid");
+        summary_ = "; lights as the game has them";
+        return;
+    }
+    grid_[0] = low.x; grid_[1] = low.y; grid_[2] = low.z; grid_[3] = kCell;
+    const float size[3] = {high.x - low.x, high.y - low.y, high.z - low.z};
+    for (int a = 0; a < 3; a++) grid_size_[a] = std::clamp(int(std::ceil(size[a] / kCell)), 1, 256);
+    Grid grid;
+    fill_grid(grid, lights);
     char text[200];
-    std::snprintf(text, sizeof text, "; %zu of %zu lights lit, grid %d x %d x %d, at most %zu in a cell, %zu cells cut to %zu", records.size(), lights.size(), grid_size_[0], grid_size_[1],
-                  grid_size_[2], fullest, cut, kMost);
+    std::snprintf(text, sizeof text, "; %zu of %zu lights lit, grid %d x %d x %d, at most %zu in a cell, %zu cells cut", grid.records.size(), lights.size(), grid_size_[0], grid_size_[1],
+                  grid_size_[2], grid.fullest, grid.cut);
     summary_ = text;
-    if (records.empty()) records.push_back({});
-    if (lists.empty()) lists.push_back(0);
     gr::Uploader up(gpu_.device());
-    lights_ = up.buffer(SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, records.data(), Uint32(records.size() * sizeof(LightRecord)));
-    cells_ = up.buffer(SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, table.data(), Uint32(table.size() * 4));
-    lists_ = up.buffer(SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, lists.data(), Uint32(lists.size() * 4));
+    lights_ = up.buffer(SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, grid.records.data(), Uint32(grid.records.size() * sizeof(LightRecord)));
+    cells_ = up.buffer(SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, grid.table.data(), Uint32(grid.table.size() * 4));
+    lists_ = up.buffer(SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, grid.lists.data(), Uint32(grid.lists.size() * 4));
     if (!up.submit() || !lights_ || !cells_ || !lists_) fail("the lights' grid");
+}
+
+void LevelRenderer::light_around(SDL_GPUCommandBuffer* cmd, gr::Vec3 eye) {
+    const Uint64 began = SDL_GetTicksNS();
+    const float at[3] = {eye.x, eye.y, eye.z};
+    for (int a = 0; a < 3; a++) grid_[a] = (std::floor(at[a] / kCell) - float(kAround[a] / 2)) * kCell;
+    grid_[3] = kCell;
+    lit_.clear();
+    for (const auto& [id, light] : live_lights_) lit_.push_back(light);
+    fill_grid(now_, lit_);
+    if (now_.records.size() > kMostLights) now_.records.resize(kMostLights); // (lists that name one past these read zeros or another's)
+    if (now_.lists.size() > kMostListed) now_.lists.resize(kMostListed);
+    auto* const out = static_cast<Uint8*>(SDL_MapGPUTransferBuffer(gpu_.device(), light_staging_, true));
+    if (!out) return;
+    const struct { const void* from; size_t bytes; SDL_GPUBuffer* to; } parts[3] = {
+        {now_.records.data(), now_.records.size() * sizeof(LightRecord), lights_}, {now_.table.data(), now_.table.size() * 4, cells_}, {now_.lists.data(), now_.lists.size() * 4, lists_}};
+    size_t offset = 0;
+    for (const auto& p : parts) std::memcpy(out + offset, p.from, p.bytes), offset += p.bytes;
+    SDL_UnmapGPUTransferBuffer(gpu_.device(), light_staging_);
+    SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
+    offset = 0;
+    for (const auto& p : parts) {
+        const SDL_GPUTransferBufferLocation from{light_staging_, Uint32(offset)};
+        const SDL_GPUBufferRegion to{p.to, 0, Uint32(p.bytes)};
+        SDL_UploadToGPUBuffer(copy, &from, &to, true);
+        offset += p.bytes;
+    }
+    SDL_EndGPUCopyPass(copy);
+    live_stats_.lights = lit_.size();
+    live_stats_.light_ms = double(SDL_GetTicksNS() - began) / 1e6;
 }
 
 void LevelRenderer::make_pipelines(SDL_GPUTextureFormat color, SDL_GPUTextureFormat depth, SDL_GPUSampleCount samples, int views, [[maybe_unused]] bool foveated) {
@@ -449,6 +579,7 @@ LevelRenderer::~LevelRenderer() {
     for (auto& kind : pipelines_) for (auto* p : kind) SDL_ReleaseGPUGraphicsPipeline(d, p);
     for (auto* b : {vertices_, indices_, instances_, lights_, cells_, lists_}) SDL_ReleaseGPUBuffer(d, b);
     SDL_ReleaseGPUTransferBuffer(d, staging_);
+    if (light_staging_) SDL_ReleaseGPUTransferBuffer(d, light_staging_);
     for (auto* t : textures_) SDL_ReleaseGPUTexture(d, t);
     SDL_ReleaseGPUTexture(d, flat_);
 }
@@ -466,6 +597,7 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
     drawn_.clear();
     const Uint64 began = SDL_GetTicksNS();
     const gr::Vec3 eye = views.count > 1 ? (views.eye[0] + views.eye[1]) * 0.5f : views.eye[0];
+    if (live_) light_around(cmd, eye);
     away_.resize(groups_.size());
     for (size_t i = 0; i < groups_.size(); i++) away_[i] = culling.lods ? gr::length(groups_[i] - eye) * culling.lod_scale : 0;
     const bool walls = culling.occlusion && !occluders_.empty();
@@ -499,6 +631,7 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
         float nearest = 1e9f;
         for (size_t i = b.first; i < b.first + b.count; i++) {
             const Part& p = parts_[i];
+            if (live_ && !places_[size_t(p.place)].shown) continue;
             if (p.cell >= 0 && !cell_seen_[size_t(p.cell)]) continue;
             if (p.group >= 0 && (away_[size_t(p.group)] < p.from || away_[size_t(p.group)] >= p.to)) continue;
             const float away = gr::length(p.center - views.eye[0]) - p.radius;

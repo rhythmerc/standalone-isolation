@@ -17,6 +17,8 @@ struct Light {
     uint16_t features;
 };
 
+// From a placement's transform and constants, as the level file has them.
+Light make_light(const std::array<float, 16>& transform, const uint8_t* constants);
 std::vector<Light> level_lights(const Level& level, const Materials& materials);
 
 } // namespace iso

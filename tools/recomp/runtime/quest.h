@@ -12,3 +12,4 @@ SHARED void guest_construct(int count, char** given, char** environment, int ver
 SHARED uint64_t guest_call(uint64_t to, uint64_t a, uint64_t b, uint64_t c);
 SHARED void guest_longjmp(void* buffer, int value);
 SHARED uint64_t guest_thread_at(void); // this thread's fs:0
+SHARED int guest_after(uint64_t to, void (*then)(void)); // calls `then` each time after the game's function there; one of them

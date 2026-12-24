@@ -1,0 +1,48 @@
+# The running game's scene
+
+How our renderer gets what the game wants drawn. Addresses are the Linux build's (PLAN.md has its BuildID); layouts were read
+from its code and checked against the first level's memory on the Quest, 2026-12-24.
+
+## The game's frame
+
+`0xbd5fc0` registers every step of a frame with its name and its function: `CALCULATE_POVS` (0xb99e50), `BUILD_MAIN_RENDER_LIST`
+(0xb99f00), `SORT_MAIN_RENDER_LIST` (0xb99fa0), `RENDER_SOLIDS_MAIN_POV` (0xb9a0d0) and some eighty others. They are called
+through pointers, so ours can go after one (`guest_after`). We read the scene after `SORT_MAIN_RENDER_LIST`.
+
+## Layouts
+
+| What | Where |
+|---|---|
+| World | 0x4468320; at +0xF2B0 the views, at +0x1A50 the level's parts |
+| Level's folder | 0x402CCE0: `data\env\Production\BSP_Torrens\` |
+| Views | +0x10 pointers, +0x110 how many (a byte) |
+| A view | +0 the world to its space, +0x40 the projection (both for row vectors, near plane 0.05 m), +0xC0 the eye, +0xF0 its list (count, then at +8 the entries), +0x330 its kind (2: the main one), +0x393 flags (0x80 main, 0x10 in use) |
+| A list's entry | 40 bytes: object, submesh, material, function that draws it, sort byte |
+| Parts | 32 bytes each, in the order of `reds.bin`: submesh, material, LODs, their count |
+| Buckets of objects (zones) | 0x455E2C0 pointers, 0x45602C0 how many |
+| A bucket | +4 in use, +0x10 count, +0x18 objects, +0x30 culling (8 bytes each; byte 6 & 0x19: not shown, 2: always), +0x60 last matrices (80 bytes each), +0x78 bounds (64 bytes each) |
+| An object | +0 its place, three rows of four; +0x30 its type (4 bits), bucket (9), place in it; +0x38 its first part, +0x40 how many; +0x50 its constants, as in `models.mvr` at 64 |
+
+Types: 0 lights; 3, 5, 6, 7 and 8 surfaces and what lies on them; 4 the parts of characters (their pose is elsewhere, not read yet);
+1 and 2 are laid out in another way (particles; not read yet).
+
+Of the 5,761 objects in the first level's memory 5,200 were in the very place, with the very parts, of a placement in `models.mvr`.
+
+## Handing it over
+
+`tools/recomp/runtime/scene.c` reads the camera and the objects of the buckets in use, and passes on those that changed since the
+last frame and those that are gone (`src/scene/live.h`). In the first level: 1,134 objects, about 25 changed a frame,
+0.41 ms on the Quest.
+
+`LevelRenderer` made with `live` shows nothing of the level until it is told to. `follow` finds the placement each object is
+(the same parts, the nearest), and from then on moves, hides and tints that. Lights are the game's alone: a grid of
+96 x 32 x 96 m about the eye is made again each frame (75 lights lit: under 0.1 ms on the PC; not timed on the Quest).
+
+To work on it without the headset: `ISO_SCENE=<file>` with `quest_run` records a run, and
+`viewer <level> --live <file> --live-at <frame> --shot <picture>` draws a moment of it from the game's own camera.
+
+## Next
+
+1. Both in one app on the headset, drawing as the game runs.
+2. Characters: their poses, and skinning.
+3. Objects that are no placement of the level (5 in the first one, beside characters), particles, and the menus.

@@ -26,7 +26,7 @@ using namespace iso;
 namespace {
 constexpr const char* kKept = "display.txt"; // (the Quest app's, in its files)
 
-struct Options { std::filesystem::path level; std::string shot; gr::Vec3 at; float heading = 0, pitch = 0; int width = 1600, height = 900, msaa = 4, frames = 0, foveation = 0; float eye_scale = 1; int check = 0; bool xr = false, half_rate = true; bool taa = false, space_warp = false, check_shimmer = false, panel = false, check_display = false, dynamic = false, check_dynamic = false, made_head = false; bool upscale = false; float dynamic_least = 0.85f, part = 0; Sharpening sharpening = Sharpening::Off; float rcas = 0.5f; bool qsr_quality = true; TemporalOptions temporal; Culling culling; Look look; };
+struct Options { std::filesystem::path level; std::string shot, live; int live_at = 0; gr::Vec3 at; float heading = 0, pitch = 0; int width = 1600, height = 900, msaa = 4, frames = 0, foveation = 0; float eye_scale = 1; int check = 0; bool xr = false, half_rate = true; bool taa = false, space_warp = false, check_shimmer = false, panel = false, check_display = false, dynamic = false, check_dynamic = false, made_head = false; bool upscale = false; float dynamic_least = 0.85f, part = 0; Sharpening sharpening = Sharpening::Off; float rcas = 0.5f; bool qsr_quality = true; TemporalOptions temporal; Culling culling; Look look; };
 
 Options read_options(int argc, char** argv) {
     Options o;
@@ -35,6 +35,8 @@ Options read_options(int argc, char** argv) {
         auto next = [&] { if (++i >= argc) throw std::runtime_error(a + " needs a value"); return argv[i]; };
         if (a == "--shot") o.shot = next();
         else if (a == "--at") { if (std::sscanf(next(), "%f,%f,%f", &o.at.x, &o.at.y, &o.at.z) != 3) throw std::runtime_error("--at x,y,z"); }
+        else if (a == "--live") o.live = next();
+        else if (a == "--live-at") o.live_at = std::atoi(next());
         else if (a == "--heading") o.heading = std::strtof(next(), nullptr);
         else if (a == "--pitch") o.pitch = std::strtof(next(), nullptr);
         else if (a == "--exposure") o.look.exposure = std::strtof(next(), nullptr);
@@ -99,6 +101,34 @@ Views view_from(gr::Vec3 eye, float heading, float pitch, float aspect) {
     Views v;
     v.eye[0] = eye;
     v.view_proj[0] = gr::perspective(1.22f, aspect, 0.05f, 2000) * gr::scale({1, 1, -1}) * gr::rotate_x(p) * gr::rotate_y(-h) * gr::translate(-eye);
+    return v;
+}
+
+// A recorded run of the game (ISO_SCENE, tools/recomp/runtime/quest_run.c), frame after frame.
+struct Recording {
+    std::ifstream file;
+    LiveFrame frame{};
+    std::vector<LiveObject> changed;
+    std::vector<uint64_t> removed;
+    explicit Recording(const std::string& path) : file(path, std::ios::binary) { if (!file) throw std::runtime_error("no " + path); }
+    bool next() {
+        if (!file.read(reinterpret_cast<char*>(&frame), sizeof frame)) return false;
+        if (frame.magic != LIVE_MAGIC || frame.changed > 1000000 || frame.removed > 1000000) throw std::runtime_error("not a recording of the game's scene");
+        changed.resize(frame.changed);
+        removed.resize(frame.removed);
+        file.read(reinterpret_cast<char*>(changed.data()), std::streamsize(changed.size() * sizeof(LiveObject)));
+        file.read(reinterpret_cast<char*>(removed.data()), std::streamsize(removed.size() * 8));
+        return bool(file);
+    }
+};
+
+// The game's own camera; `aspect`: ours.
+Views view_from(const LiveFrame& f, float aspect) {
+    gr::Mat4 view;
+    for (int r = 0; r < 4; r++) for (int c = 0; c < 4; c++) view.at(r, c) = f.view[c * 4 + r];
+    Views v;
+    v.eye[0] = {f.eye[0], f.eye[1], f.eye[2]};
+    v.view_proj[0] = gr::perspective(2 * std::atan(f.field / 2), aspect, 0.05f, 2000) * gr::scale({1, 1, -1}) * view;
     return v;
 }
 
@@ -735,7 +765,7 @@ int main(int argc, char** argv) try {
         const Uint64 began = SDL_GetTicksNS();
         const bool blended = o.taa || o.check_shimmer;
         const SDL_GPUTextureFormat drawn_format = blended ? Temporal::kColor : gr::GpuContext::kColorFormat;
-        const auto level_held = std::make_unique<LevelRenderer>(*gpu, o.level, drawn_format, gpu->depth_format(), gpu->sample_count(), 1); // (large: not for a thread's stack)
+        const auto level_held = std::make_unique<LevelRenderer>(*gpu, o.level, drawn_format, gpu->depth_format(), gpu->sample_count(), 1, false, !o.live.empty()); // (large: not for a thread's stack)
         LevelRenderer& level = *level_held;
         std::printf("read in %.1f s: %s\n", double(SDL_GetTicksNS() - began) / 1e9, level.summary().c_str());
         level.culling = o.culling;
@@ -762,7 +792,21 @@ int main(int argc, char** argv) try {
         } else if (!o.shot.empty()) {
             size_to(o.width, o.height);
             DrawStats stats;
-            const Views views = view_from(o.at, o.heading, o.pitch, float(o.width) / float(o.height));
+            Views views = view_from(o.at, o.heading, o.pitch, float(o.width) / float(o.height));
+            if (!o.live.empty()) {
+                Recording r(o.live);
+                double spent = 0;
+                int read = 0;
+                while (r.frame.number < uint32_t(o.live_at) && r.next()) {
+                    const Uint64 t = SDL_GetTicksNS();
+                    level.follow(r.frame, r.changed.data(), r.removed.data());
+                    spent += double(SDL_GetTicksNS() - t) / 1e6, read++;
+                }
+                views = view_from(r.frame, float(o.width) / float(o.height));
+                std::printf("live: frame %u of %s, %u objects, %zu are placements; others by type:", r.frame.number, r.frame.level, r.frame.objects, level.live_stats().followed);
+                for (size_t n : level.live_stats().strangers) std::printf(" %zu", n);
+                std::printf("; following %.3f ms a frame\n", spent / std::max(read, 1));
+            }
             const int frames = std::max(o.frames, 1);
             Uint64 start = 0;
             for (int f = 0; f <= frames; f++) { // (the first, which also builds, left out of the time)
@@ -774,6 +818,7 @@ int main(int argc, char** argv) try {
             }
             std::printf("%zu draws, %zu instances, %.2fM triangles, %.2f ms a frame (CPU and GPU in turn)\n", stats.batches, stats.instances, double(stats.triangles) / 1e6,
                         double(SDL_GetTicksNS() - start) / 1e6 / frames);
+            if (!o.live.empty()) std::printf("%zu lights lit, their grid %.3f ms\n", level.live_stats().lights, level.live_stats().light_ms);
             write_picture(*gpu, target, o.shot);
         } else {
             SDL_SetWindowRelativeMouseMode(window, true);

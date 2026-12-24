@@ -16,6 +16,7 @@
 #include <signal.h>
 #include <stddef.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <sys/mman.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -228,6 +229,21 @@ void dispatch(CPU* c, uint64_t to) {
     }
     if (to < 4096) stop(c, "a call to nothing", to);
     out(c, to);
+}
+
+// Something of ours after one of the game's functions, where it is called through a pointer.
+static void (*after_original)(CPU*);
+static void (*after_then)(void);
+static void after(CPU* c) { after_original(c); after_then(); }
+int guest_after(uint64_t to, void (*then)(void)) {
+    Binary* const b = binaries;
+    const int k = to - b->text < b->size ? find(b, to) : -1;
+    void (**const own)(CPU*) = k < 0 || after_then ? NULL : malloc(b->code->count * sizeof *own);
+    if (!own) return 0;
+    memcpy(own, b->lifted, b->code->count * sizeof *own);
+    after_original = own[k], after_then = then, own[k] = after;
+    b->lifted = own;
+    return 1;
 }
 void call_import(CPU* c, uint64_t slot) { dispatch(c, *(uint64_t*)(uintptr_t)slot); }
 

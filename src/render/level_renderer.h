@@ -7,6 +7,9 @@
 #include "render/gpu_context.h"
 #include "render/math3d.h"
 #include "render/occlusion.h"
+#include "scene/live.h"
+
+#include <unordered_map>
 
 namespace iso {
 
@@ -22,15 +25,21 @@ struct Look { float exposure = 3, ambient = 0.02f; bool srgb_target = false, alb
 
 struct Culling { bool occlusion = true, lods = true, faces = true; float lod_scale = 1; };
 
+struct LiveStats { size_t followed = 0, lights = 0, strangers[16] = {}; double light_ms = 0; }; // the game's objects that are placements of the level; by type, those that are not
+
 struct DrawStats { size_t batches = 0, instances = 0, triangles = 0; double cull_ms = 0; };
 
 class LevelRenderer {
 public:
     // Reads and uploads the level; throws what it cannot read. `samples`, `views`: the passes it will draw in.
-    LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& level_folder, SDL_GPUTextureFormat color, SDL_GPUTextureFormat depth, SDL_GPUSampleCount samples, int views, bool foveated = false);
+    LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& level_folder, SDL_GPUTextureFormat color, SDL_GPUTextureFormat depth, SDL_GPUSampleCount samples, int views, bool foveated = false, bool live = false);
     ~LevelRenderer();
     LevelRenderer(const LevelRenderer&) = delete;
     LevelRenderer& operator=(const LevelRenderer&) = delete;
+
+    // `live`: nothing is shown until the running game says what is, frame after frame (scene/live.h).
+    void follow(const LiveFrame& frame, const LiveObject* changed, const uint64_t* removed);
+    const LiveStats& live_stats() const { return live_stats_; }
 
     // Before the pass: what the views see, its instances uploaded.
     void prepare(SDL_GPUCommandBuffer* cmd, const Views& views);
@@ -44,14 +53,20 @@ public:
 private:
     enum Kind { Solid, Cutout, Blended, Kinds };
     struct Instance { float rows[12], vertex_scale[4], diffuse_scale[4], atlas[4]; };
-    struct Part { Instance instance; gr::Vec3 center, half[3]; float radius, from, to; int group, cell; }; // drawn from .. to metres from its LOD group (-1: always)
+    struct Part { Instance instance; gr::Vec3 center, half[3]; float radius, from, to; int group, cell, geometry, place; }; // drawn from .. to metres from its LOD group (-1: always)
     struct Geometry { Uint32 first_index = 0, index_count = 0; Sint32 vertex = 0; gr::Vec3 center, half; float radius = 0; bool ready = false; };
     struct Surface { float tint[4], shine[4], numbers[4], emission[4], glass[4]; Uint32 flags[4]; SDL_GPUTexture* textures[4]; Kind kind; bool two_sided; }; // (the shader's Material first)
     struct Batch { int geometry, surface; size_t first, count; };              // of parts_
     struct Drawn { int geometry, surface; Uint32 first, count; float nearest; }; // of the instances uploaded
 
+    struct Place { int first, count; float rows[12]; uint64_t owner = 0; bool shown = true; std::vector<int> parts, groups; }; // a placement of the level
+    void put(Part& part) const; // its bounds, from where its instance is
     void make_pipelines(SDL_GPUTextureFormat color, SDL_GPUTextureFormat depth, SDL_GPUSampleCount samples, int views, bool foveated);
+    struct LightRecord { float place[4], color[4], direction[4], shape[4], more[4]; };
+    struct Grid { std::vector<LightRecord> records; std::vector<Uint32> table, lists; std::vector<std::array<Uint32, 3>> entries; size_t fullest = 0, cut = 0; }; // entries: cell, weight, light
     void make_grid(const std::vector<Light>& lights, gr::Vec3 low, gr::Vec3 high);
+    void fill_grid(Grid& grid, const std::vector<Light>& lights) const; // over grid_ and grid_size_
+    void light_around(SDL_GPUCommandBuffer* cmd, gr::Vec3 eye); // the running game's lights, about the eye
     SDL_GPUTexture* texture(gr::Uploader& up, const TexturePack& pack, const Texture& t);
 
     gr::GpuContext& gpu_;
@@ -67,7 +82,16 @@ private:
     std::vector<Part> parts_;
     std::vector<Batch> batches_;
     std::vector<Drawn> drawn_;
-    std::vector<gr::Vec3> groups_;
+    std::vector<gr::Vec3> groups_, group_middles_; // in the world; in the model
+    std::vector<Place> places_;
+    std::unordered_multimap<int, int> places_by_first_;
+    std::unordered_map<uint64_t, int> owned_; // the game's object -> its place, or below 0: none, -1 - its type
+    std::unordered_map<uint64_t, Light> live_lights_; // those that are lit
+    std::vector<Light> lit_;
+    Grid now_;
+    SDL_GPUTransferBuffer* light_staging_ = nullptr;
+    LiveStats live_stats_;
+    bool live_ = false;
     std::vector<float> away_; // the groups' distance this frame
     Occluders occluders_;
     struct Cell { gr::Vec3 low{1e9f, 1e9f, 1e9f}, high{-1e9f, -1e9f, -1e9f}; };
