@@ -50,3 +50,29 @@ and tone curve, winding (nothing is culled by facing), LOD choice.
 ## Handedness
 
 The world is left-handed, y up. Printed text in tech_hub reads correctly in `viewer`'s pictures, so it is not mirrored.
+
+## Building and running the viewer
+
+Needs a C++20 compiler, CMake and Ninja; `git submodule update --init` for the engine. With VR (`GT3R_XR`) the engine
+builds its own SDL.
+
+    cmake -S . -B build-xr -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DGT3R_XR=ON
+    cmake --build build-xr --target viewer
+    build-xr/viewer "<install>/share/data/data/env/production/tech_hub" --at 31.3,20.83,-0.9 --heading 90
+
+In the window: WASD and the mouse, or a gamepad; Space and Ctrl up and down, Shift faster, `-` and `=` the exposure, L the
+lights off, P prints where you are. `--shot out.ppm` takes a picture and ends. `--xr` runs in a headset, both eyes in one
+pass, at 36 of 72 Hz (`--full-rate` for every refresh).
+
+Without a headset, Monado's simulated one (its standard input must stay open):
+
+    XRT_COMPOSITOR_NULL=1 SIMULATED_ENABLE=1 QWERTY_ENABLE=0 monado-service < <(sleep 1000) &
+    GT3R_VR_EYE_SIZE=1680 SDL_VIDEO_DRIVER=offscreen build-xr/viewer <level> --xr --at ... --frames 200 --shot eyes
+
+Shaders: `python3 src/render/shaders/compile_shaders.py` (glslangValidator, spirv-opt) after changing one.
+
+## Measured
+
+tech_hub, RTX 3060 Ti, 1600 x 900, MSAA 4x: 1,350 to 3,800 draws, 1.4 to 4.7 million triangles, 2 to 5 ms a frame with
+the CPU and GPU in turn. In stereo (1680 x 1080 an eye, simulated headset): 3,374 draws, 1.9 ms to record. Not measured on
+a Quest: that many draws and triangles is likely too much for one, so occlusion and the levels' LODs come first there.

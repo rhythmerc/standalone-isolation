@@ -1,11 +1,11 @@
 #include "render/level_renderer.h"
 
-#include "render/shaders/generated/level_frag.h"
-#include "render/shaders/generated/level_frag_cutout.h"
-#include "render/shaders/generated/level_frag_cutout_multiview.h"
-#include "render/shaders/generated/level_frag_multiview.h"
-#include "render/shaders/generated/level_vert.h"
-#include "render/shaders/generated/level_vert_multiview.h"
+#include "render/shaders/spirv/level_frag.h"
+#include "render/shaders/spirv/level_frag_cutout.h"
+#include "render/shaders/spirv/level_frag_cutout_multiview.h"
+#include "render/shaders/spirv/level_frag_multiview.h"
+#include "render/shaders/spirv/level_vert.h"
+#include "render/shaders/spirv/level_vert_multiview.h"
 
 #include <algorithm>
 #include <cmath>
