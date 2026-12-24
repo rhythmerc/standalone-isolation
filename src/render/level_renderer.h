@@ -56,7 +56,7 @@ public:
     void set_samples(SDL_GPUSampleCount samples);
     std::string summary() const { return summary_; }
     Culling culling;
-    bool own_body = true; // the running game's player: his own body drawn, too
+    bool own_body = true; // the running game's player: her own body drawn, too
 
 private:
     enum Kind { Solid, Cutout, Blended, Kinds };

@@ -28,7 +28,7 @@ public:
 
     // The player's controller, as it is now.
     void pad(const Pad& pad);
-    // Where he looks and walks, when that is ours to say.
+    // Where she looks and walks, when that is ours to say.
     void head(const LiveHead& head);
 
 private:

@@ -233,8 +233,8 @@ void dispatch(CPU* c, uint64_t to) {
 }
 
 // Something of ours before and after some of the game's functions, where they are called through a pointer.
-enum { MOST_AROUND = 6 };
-static struct { void (*original)(CPU*); void (*before)(void); void (*after)(void); } around[MOST_AROUND];
+enum { MOST_AROUND = 100 };
+static struct { void (*original)(CPU*); void (*before)(void); void (*after)(void); } around[MOST_AROUND + 10]; // (numbered from 10)
 static int arounds;
 static void go_around(CPU* c, int i) {
     if (around[i].before) around[i].before();
@@ -242,17 +242,38 @@ static void go_around(CPU* c, int i) {
     if (around[i].after) around[i].after();
 }
 #define AROUND(i) static void around_##i(CPU* c) { go_around(c, i); }
-AROUND(0) AROUND(1) AROUND(2) AROUND(3) AROUND(4) AROUND(5)
+#define TEN(t) AROUND(t##0) AROUND(t##1) AROUND(t##2) AROUND(t##3) AROUND(t##4) AROUND(t##5) AROUND(t##6) AROUND(t##7) AROUND(t##8) AROUND(t##9)
+#define TENS(t) around_##t##0, around_##t##1, around_##t##2, around_##t##3, around_##t##4, around_##t##5, around_##t##6, around_##t##7, around_##t##8, around_##t##9
+TEN(1) TEN(2) TEN(3) TEN(4) TEN(5) TEN(6) TEN(7) TEN(8) TEN(9) TEN(10)
+static void nothing(CPU* c) { c->rax = 0; }
+static void (*other_way[10])(void);
+#define OTHER(i) static void other_##i(CPU* c) { const CPU was = *c; other_way[i](); *c = was, c->rax = 0; }
+OTHER(0) OTHER(1) OTHER(2) OTHER(3)
 int guest_around(uint64_t to, void (*before)(void), void (*after)(void)) {
-    static void (*const slots[MOST_AROUND])(CPU*) = {around_0, around_1, around_2, around_3, around_4, around_5};
+    static void (*const slots[MOST_AROUND])(CPU*) = {TENS(1), TENS(2), TENS(3), TENS(4), TENS(5), TENS(6), TENS(7), TENS(8), TENS(9), TENS(10)};
     Binary* const b = binaries;
     const int k = to - b->text < b->size ? find(b, to) : -1;
     if (k < 0 || arounds == MOST_AROUND) return 0;
     void (**const own)(CPU*) = malloc(b->code->count * sizeof *own);
     if (!own) return 0;
     memcpy(own, b->lifted, b->code->count * sizeof *own);
-    around[arounds].original = own[k], around[arounds].before = before, around[arounds].after = after;
+    around[arounds + 10].original = own[k], around[arounds + 10].before = before, around[arounds + 10].after = after;
     own[k] = slots[arounds++];
+    b->lifted = own;
+    return 1;
+}
+// The game's function there does something else from now on, or nothing (NULL), and gives 0: for what only its own picture needs.
+int guest_instead(uint64_t to, void (*other)(void)) {
+    static void (*const ways[])(CPU*) = {other_0, other_1, other_2, other_3};
+    static unsigned used;
+    Binary* const b = binaries;
+    const int k = to - b->text < b->size ? find(b, to) : -1;
+    if (k < 0 || (other && used == sizeof ways / sizeof *ways)) return 0;
+    void (**const own)(CPU*) = malloc(b->code->count * sizeof *own);
+    if (!own) return 0;
+    memcpy(own, b->lifted, b->code->count * sizeof *own);
+    if (other) other_way[used] = other;
+    own[k] = other ? ways[used++] : nothing;
     b->lifted = own;
     return 1;
 }

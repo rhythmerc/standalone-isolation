@@ -2,9 +2,9 @@
 #pragma once
 #include <stdint.h>
 
-enum { LIVE_MAGIC = 0x334F5349, LIVE_CONSTANTS = 180 };
+enum { LIVE_MAGIC = 0x344F5349, LIVE_CONSTANTS = 180 };
 enum { LIVE_OWN = 0x80 };         // in LiveObject::hidden: a part of the player's own body (the rest: the game does not show it)
-enum { LIVE_FIRST_PERSON = 1, LIVE_PAUSED = 2 }; // in LiveFrame::flags: the player looks out of his own eyes (no film, no scripted camera); time stands still
+enum { LIVE_FIRST_PERSON = 1, LIVE_PAUSED = 2 }; // in LiveFrame::flags: the player looks out of her own eyes (no film, no scripted camera); time stands still
 
 typedef struct LiveObject {
     uint64_t id;    // its address in the game: who it is while it lives (and it may come to be another's later)
@@ -24,8 +24,9 @@ typedef struct LiveFrame {
     float view[16], projection[16]; // rows, for row vectors: the world to the camera's space, and that to clip space
     float eye[4];
     char level[44]; // Production/BSP_Torrens
-    float pace;     // m/s: how fast he goes now, as he walks, runs or crouches
-    float body[4];  // where the player stands, and the way he faces (radians, to the right from z)
+    float pace;     // m/s: how fast she goes now, as she walks, runs or crouches
+    float body[4];  // where the player stands, and the way she faces (radians, to the right from z)
+    double went[2]; // LiveHead::went as she had been moved by it
 } LiveFrame;
 
 // A part of the level whose material is told: all of them at first, then those a script gave another (a screen that comes on).
@@ -45,5 +46,5 @@ typedef struct LiveLists { // as many as the frame says
 typedef struct LiveHead {
     uint32_t on;
     float yaw, pitch; // radians: to the right from z, and up
-    float walk[2];    // to the side and ahead of that, 1 at most together
+    double went[2];   // how far the eyes have walked so far, over the world's x and z: she is moved by what is new of it
 } LiveHead;

@@ -12,5 +12,6 @@ SHARED void guest_construct(int count, char** given, char** environment, int ver
 SHARED uint64_t guest_call(uint64_t to, uint64_t a, uint64_t b, uint64_t c);
 SHARED void guest_longjmp(void* buffer, int value);
 SHARED uint64_t guest_thread_at(void); // this thread's fs:0
-SHARED int guest_around(uint64_t to, void (*before)(void), void (*after)(void)); // calls them (either may be NULL) each time around the game's function there; six at most, before it runs
+SHARED int guest_around(uint64_t to, void (*before)(void), void (*after)(void)); // calls them (either may be NULL) each time around the game's function there; a hundred at most, before it runs
+SHARED int guest_instead(uint64_t to, void (*other)(void)); // the game's function there does that, or nothing (NULL), and gives 0, where it is called through a pointer
 SHARED int guest_tid(void); // gettid, as the game is to see it

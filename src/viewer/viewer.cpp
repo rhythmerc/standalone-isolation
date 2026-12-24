@@ -458,6 +458,7 @@ int run_headset(Options& o) {
         const float dt = float(session->frame_interval()) * float(session->refreshes_per_frame());
         session->set_a_clicks(panel_open);
         session->update_input(dt, panel_open);
+        SDL_UpdateGamepads(); // (what that was told of the controllers is theirs now, not at the next frame's events)
         if (!checks.empty()) wanted = checks[std::min(size_t(drawn / 12), checks.size() - 1)];
         apply();
         { // The part drawn this frame.
@@ -532,7 +533,7 @@ int run_headset(Options& o) {
             const bool own = s.frame.flags & LIVE_FIRST_PERSON;
             if (own && !person.on()) person.begin(s.frame.body[3] + scripted.left, at_head), own_since = double(SDL_GetTicksNS()) / 1e9;
             if (!own && (person.on() || !scenes || SDL_GetTicksNS() - last_scene > 500'000'000)) person.end(), scripted = at_head;
-            if (own) person.scene(s.frame.body, s.frame.eye[1] - s.frame.body[1]);
+            if (own) person.scene(s.frame.body, s.frame.eye[1] - s.frame.body[1], s.frame.went);
             live = s.frame, scenes++, last_scene = SDL_GetTicksNS();
             if (live_level != live.level) { // (another level: what it holds is all told again, each object with its new parts)
                 live_level = live.level;
@@ -551,8 +552,8 @@ int run_headset(Options& o) {
             const float ahead = person.heading(at_head), s = std::sin(ahead), c = std::cos(ahead);
             person.wish((c * walk[0] + s * walk[1]) * live.pace, (-s * walk[0] + c * walk[1]) * live.pace);
             if (person.frame(turning, display.comfort, at_head, dt)) temporal->restart();
-            game->head({1, person.heading(at_head), look_up < 5 ? look_up : head_up, {walk[0], walk[1]}});
-        } else if (game) game->head({});
+            game->head({1, person.heading(at_head), look_up < 5 ? look_up : head_up, {person.went()[0], person.went()[1]}});
+        } else if (game) game->head({0, 0, 0, {person.went()[0], person.went()[1]}});
         if (level) level->own_body = display.comfort.body;
         // A film or a wait: the game draws no world, and neither do we.
         const bool interface = game && game->interface_shown(), dark = game && interface && SDL_GetTicksNS() - last_scene > 500'000'000;
@@ -587,7 +588,7 @@ int run_headset(Options& o) {
             Views views;
             views.count = 2;
             gr::Mat4 seated = gr::scale({1, 1, -1}) * gr::rotate_y(-r) * gr::translate(-o.at);
-            if (person.on()) { // his own eyes, the horizon level
+            if (person.on()) { // her own eyes, the horizon level
                 float from[3];
                 person.origin(from);
                 const float axes[3][3] = {{person.across(1, 0), 0, person.along(1, 0)}, {0, 1, 0}, {person.across(0, 1), 0, person.along(0, 1)}};
@@ -674,6 +675,8 @@ int run_headset(Options& o) {
                         (record_ms - before.record) / n, (cull_ms - before.cull) / n, (draws - before.draws) / size_t(n), (triangles - before.triangles) / size_t(n) / 1000, double(o.at.x), double(o.at.y), double(o.at.z), double(o.heading));
             if (game) {
                 const LiveStats now_live = level ? level->live_stats() : LiveStats{};
+                if (const auto s = person.steadiness(); s.walked > 0 || s.led > 0.001f)
+                    std::printf("walk: %.2f m meant; the eyes went %.3f m by themselves, %.3f of it as nothing was meant, %.4f at most in a frame\n", s.walked, s.led, s.idle, s.most);
                 std::printf("game: %d scenes, the last %u of %s, %u objects (%zu followed, %zu of characters; %zu parts of other materials), %zu lights, eye %.2f %.2f %.2f, %s facing %.1f; following %.2f ms and lights %.2f a frame\n", scenes - before.scenes, live.number, live.level, live.objects,
                             now_live.followed, now_live.figures, now_live.swapped, now_live.lights, double(live.eye[0]), double(live.eye[1]), double(live.eye[2]), person.on() ? "own" : "scripted", double(person.facing() * 57.29578f), (follow_ms - before.follow) / n, now_live.light_ms);
             }

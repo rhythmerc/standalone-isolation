@@ -41,23 +41,17 @@ static int finish_unaligned(const siginfo_t* info, void* context) {
 // same access without its order, beside a barrier that gives it (as above). Those pieces are kept within reach of the code. The
 // page of code is replaced by a copy of it that can be written: Android lets no page of a file be written and then run.
 #include <sys/mman.h>
-enum { PIECES = 1 << 18 }; // bytes
+// They are in this library, as elsewhere there may be nothing free that a jump reaches.
+#define PIECES 0x100000 // bytes
+__asm__(".pushsection .text.unaligned_pieces, \"ax\", %progbits\n.balign 4096\nunaligned_pieces: .space 0x100000\n.popsection\n");
+extern uint32_t unaligned_pieces[] __asm__("unaligned_pieces");
 static uint32_t* unaligned_piece(uint64_t from) {
-    static struct { uint32_t* at; uint32_t used; } areas[8];
-    for (int i = 0; i < 8; i++) {
-        if (!areas[i].at) {
-            for (uint64_t far = 1 << 20; far < 100 << 20 && !areas[i].at; far += 1 << 20) // (after the code or before it)
-                for (int before = 0; before < 2 && !areas[i].at; before++) {
-                    void* const hint = (void*)(uintptr_t)((before ? from - far : from + far) & ~65535ull);
-                    void* const got = mmap(hint, PIECES, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
-                    if (got == hint) areas[i].at = got; else if (got != MAP_FAILED) munmap(got, PIECES);
-                }
-            if (!areas[i].at) return 0;
-        }
-        const int64_t by = (int64_t)((uint64_t)(uintptr_t)areas[i].at - from);
-        if (by > -(120 << 20) && by < (120 << 20) && areas[i].used + 16 <= PIECES) { areas[i].used += 16; return areas[i].at + areas[i].used / 4 - 4; }
-    }
-    return 0;
+    static uint32_t used;
+    static int fails;
+    if (!used && !fails) fails = mmap(unaligned_pieces, PIECES, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) == MAP_FAILED;
+    const int64_t by = (int64_t)((uint64_t)(uintptr_t)unaligned_pieces - from);
+    if (fails || by < -(120 << 20) || by > (120 << 20) || used + 16 > PIECES) return 0;
+    return used += 16, unaligned_pieces + used / 4 - 4;
 }
 static int settle_unaligned(uint64_t pc) {
     static int busy;

@@ -1,11 +1,12 @@
 #pragma once
 
-// Where the player's eyes are in the game's world, and which way the room faces in it. The game says where he stands; from
+// Where the player's eyes are in the game's world, and which way the room faces in it. The game says where she stands; from
 // there up it is ours: no bob, no sway, no roll, and the head's own turns are the only ones the horizon knows. Angles are
 // radians to the right, the game's way; a headset's room runs the other way and has its z behind.
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace iso {
 
@@ -19,7 +20,6 @@ struct Comfort {
 
 class FirstPerson {
 public:
-    static constexpr float kScenes = 36; // the game's frames a second
     static constexpr float kStanding = 1.57f, kCrouched = 0.95f, kDead = 0.15f; // metres over the feet, as the game's camera; of a stick
 
     // The headset's head in its room: where it is, and its yaw to the left (as OpenXR has it).
@@ -28,28 +28,36 @@ public:
     // Starts looking the way the room's front shall face.
     void begin(float facing, const Head& head) {
         facing_ = facing, from_[0] = head.x, from_[1] = head.y, from_[2] = head.z;
-        height_ = 0, wish_[0] = wish_[1] = 0, seen_ = false, on_ = true;
+        height_ = 0, wish_[0] = wish_[1] = 0, seen_ = false, ours_ = true, on_ = true;
     }
     void end() { on_ = false; }
     bool on() const { return on_; }
 
-    // What the game's frame says: where he stands and how high its camera is over that.
-    void scene(const float body[3], float camera_height) {
+    // What the game's frame says: where she stands, how high its camera is over that, and how far of `went` she had been moved.
+    void scene(const float body[3], float camera_height, const double moved[2]) {
         const float d[3] = {body[0] - last_[0], body[1] - last_[1], body[2] - last_[2]};
         const bool near = seen_ && std::hypot(d[0], d[1], d[2]) < 0.75f;
-        const float went = std::hypot(d[0], d[2]);
-        for (int k = 0; k < 2; k++) real_[k] = near ? real_[k] + (d[k * 2] * kScenes - real_[k]) * 0.5f : 0;
-        // Does he get on as he is told to? (One frame of the game's may be short; against a wall they all are.)
-        const float told = std::hypot(wish_[0], wish_[1]) / kScenes, along = told > 0 && near ? (d[0] * wish_[0] + d[2] * wish_[1]) / (told * kScenes) : 0;
-        slow_ = along > 0.5f * told && along > 0.8f * went ? 0 : slow_ + 1;
+        const float told[2] = {float(moved[0] - moved_[0]), float(moved[1] - moved_[1])}, far = std::hypot(told[0], told[1]);
+        // Did she go as she was told? If not it is a wall, and she slides along it or stands; or she is moved by something else.
+        if (near && (far > 0 || std::hypot(d[0], d[2]) > 0.01f)) {
+            ours_ = std::hypot(d[0] - told[0], d[2] - told[1]) < 0.004f + 0.1f * far;
+            for (int k = 0; k < 2; k++) share_[k] = far > 0.001f ? std::clamp(d[k * 2] / far, -1.0f, 1.0f) : 0;
+        } else ours_ = true;
         if (!near) for (int k = 0; k < 3; k++) at_[k] = body[k]; // (put somewhere else: at once)
         for (int k = 0; k < 3; k++) last_[k] = body[k];
+        for (int k = 0; k < 2; k++) moved_[k] = moved[k];
         crouched_ = crouched_ ? camera_height < 1.3f : camera_height < 1.15f;
-        seen_ = true, since_ = 0;
+        seen_ = true;
     }
 
-    // How he means to walk, m/s over the world's x and z.
+    // How she means to walk, m/s over the world's x and z.
     void wish(float x, float z) { wish_[0] = x, wish_[1] = z; }
+    // How far that has taken the eyes, all told: for the game, whose player is moved by the same.
+    const double* went() const { return went_; }
+    // Since last asked, in metres: how far the eyes were meant to go, and how far they went without that: in all, as nothing
+    // was meant, and at most in a frame.
+    struct Steadiness { float walked, led, idle, most; };
+    Steadiness steadiness() { return {std::exchange(walked_, 0.0f), std::exchange(led_, 0.0f), std::exchange(idle_, 0.0f), std::exchange(most_, 0.0f)}; }
 
     // Once a frame. `turn`: the stick, -1..1 to the right. True: a step was turned (what was drawn before is no help now).
     bool frame(float turn, const Comfort& comfort, const Head& head, float dt) {
@@ -69,16 +77,22 @@ public:
             const float s = std::sin(facing_), c = std::cos(facing_); // (the room's own x and z that give the same again)
             from_[0] = head.x - (c * before[0] - s * before[1]), from_[2] = head.z + (s * before[0] + c * before[1]);
         }
-        // The game's frames come unevenly and its steps with them: while he gets on, the eyes go just as fast as he means to,
-        // and are led to where he is by so little that it does not show. Standing, soon.
-        since_ += dt;
-        const bool walks = wish_[0] != 0 || wish_[1] != 0, gets_on = walks && slow_ < 2;
-        const float speed[3] = {gets_on ? wish_[0] : walks ? real_[0] : 0, 0, gets_on ? wish_[1] : walks ? real_[1] : 0};
-        const float share = 1 - std::exp(-dt / (gets_on ? 0.35f : 0.09f)), rise = 1 - std::exp(-dt / 0.09f);
-        for (int k = 0; k < 3; k++) {
-            at_[k] += speed[k] * dt;
-            at_[k] += (last_[k] + speed[k] * std::min(since_, 0.06f) - at_[k]) * (k == 1 ? rise : share);
+        // The eyes go at once, and as far as is meant. The game hears how far, and moves her by just that a frame or two
+        // later: where she is and what she has yet to be moved by is where they are. Only where she did not go as she was told
+        // is there anything to make up for, and that is led in.
+        for (int k = 0; k < 2; k++) went_[k] += double(wish_[k] * dt);
+        const float ahead[2] = {float(went_[0] - moved_[0]), float(went_[1] - moved_[1])}, far = std::hypot(ahead[0], ahead[1]), step = std::hypot(wish_[0], wish_[1]) * dt;
+        const float share = 1 - std::exp(-dt / 0.07f);
+        float led[2];
+        for (int k = 0; k < 2; k++) {
+            at_[k * 2] += ours_ ? wish_[k] * dt : share_[k] * step;
+            led[k] = (last_[k * 2] + (ours_ ? ahead[k] : share_[k] * far) - at_[k * 2]) * share;
+            at_[k * 2] += led[k];
         }
+        const float one = std::hypot(led[0], led[1]);
+        led_ += one, walked_ += step, most_ = std::max(most_, one);
+        if (step == 0) idle_ += one;
+        at_[1] += (last_[1] - at_[1]) * (1 - std::exp(-dt / 0.09f));
         const float height = crouched_ ? kCrouched : kStanding;
         height_ = height_ <= 0 ? height : height_ + (height - height_) * (1 - std::exp(-dt / 0.09f));
         return stepped;
@@ -95,10 +109,12 @@ public:
     float along(float x, float z) const { return -std::sin(facing_) * x - std::cos(facing_) * z; }  // the world's z
 
 private:
-    float facing_ = 0, height_ = 0, since_ = 0;
-    float from_[3] = {}, at_[3] = {}, last_[3] = {}, real_[2] = {}, wish_[2] = {};
-    int slow_ = 9; // the game's frames in which he did not get on
-    bool on_ = false, seen_ = false, held_ = false, crouched_ = false;
+    float facing_ = 0, height_ = 0;
+    float from_[3] = {}, at_[3] = {}, last_[3] = {}, wish_[2] = {};
+    double went_[2] = {}, moved_[2] = {}; // metres: the eyes', and hers of them
+    float walked_ = 0, led_ = 0, idle_ = 0, most_ = 0;
+    float share_[2] = {};                 // where she did not go as told: how far she went, of each metre told
+    bool on_ = false, ours_ = true, seen_ = false, held_ = false, crouched_ = false;
 };
 
 // A stick as a direction to walk in: nothing near its middle, then evenly up to 1.

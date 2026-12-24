@@ -84,8 +84,8 @@ While the player has control (the game's follow camera is on and nothing is paus
   its animation's steps; those are replaced by ours, so its walls, doors and triggers work as ever. The game's frames come
   unevenly: the eyes go on at the asked speed and are led to the body by little. Measured: 67 mm every frame at 2.4 m/s, where
   the body's own steps were 0 to 134.
-  As he walks, the game takes his heading from its camera: that has to be told where the player looks, or he goes on the way he
-  first stood (docs/SCENE.md). Turned first and then walked, standing and crouched, he goes where the player looks.
+  As she walks, the game takes her heading from its camera: that has to be told where the player looks, or she goes on the way she
+  first stood (docs/SCENE.md). Turned first and then walked, standing and crouched, she goes where the player looks.
 - **Turning** is ours: snap (45 degrees; 15 to 90) or smooth (120 degrees a second; no curve), about the head. The stick never
   pitches. Set in the debug panel, or `--turn snap|smooth --turn-step --turn-speed`.
 - The game is told where the head looks, so what is aimed at and used is what is looked at.

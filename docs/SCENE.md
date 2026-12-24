@@ -64,16 +64,16 @@ Read and written by `tools/recomp/runtime/own_view.c`. The game object is at `*0
 
 | In the player | What |
 |---|---|
-| +0x70 | where he stands |
+| +0x70 | where she stands |
 | +0x174, +0x178, +0x180 | heading, radians, `atan2(x, z)` |
-| +0x268 | 1: the step below moves him, turned by the heading (standing); 0: his animation does, the way his body stands (walking) |
-| +0x470, +0x490 | his body's right and ahead in the world |
-| +0x380 | what he does: its id at +0x32 (0x10 stands, 0x2E walks, 0x12 the wake-up), its speed at +0x60 |
-| +0x830, +0x838 | this frame's step from the animation, in his own space: right, ahead |
+| +0x268 | 1: the step below moves her, turned by the heading (standing); 0: her animation does, the way her body stands (walking) |
+| +0x470, +0x490 | her body's right and ahead in the world |
+| +0x380 | what she does: its id at +0x32 (0x10 stands, 0x2E walks, 0x12 the wake-up), its speed at +0x60 |
+| +0x830, +0x838 | this frame's step from the animation, in her own space: right, ahead |
 
 - The first-person camera has its behaviors at +0x80; the following one's pitch is at +0x22C and +0x234, as -pitch / 90 degrees,
-  its yaw at +0x238 and +0x23C, radians. As he walks the camera's yaw is written over the player's heading: without it his body
-  never turns, and he walks the way he first stood.
+  its yaw at +0x238 and +0x23C, radians. As she walks the camera's yaw is written over the player's heading: without it her body
+  never turns, and she walks the way she first stood.
 - The step is written before `0xC28C30` moves the body by it; the heading and pitch before the player's camera is made (`0xB99A60`).
 - Paused: `*(0x4024F40) + 4 & 0x179FF`. The frame's time: a double at 0x40254C8.
 - The game has a VR camera of its own (`0x2620E10`, for the Rift DK1), its device functions stubbed out. Not used.

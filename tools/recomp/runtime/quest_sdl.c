@@ -8,6 +8,7 @@
 //   ISO_FPS=36                                       frames no closer together than that
 //   ISO_GL=1                                         names each GL question that has no answer here
 #define _GNU_SOURCE
+#include <aaudio/AAudio.h>
 #include <errno.h>
 #include <math.h>
 #include <pthread.h>
@@ -18,6 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <dirent.h>
+#include <sys/resource.h>
 #include <time.h>
 #include <unistd.h>
 #include "quest_ui.h"
@@ -89,11 +91,13 @@ static void press(int code, int key, int down) {
     Event e = {.key = {.type = down ? 0x300 : 0x301, .window = front, .down = (uint8_t)down, .code = code, .key = key}};
     SDL_PushEvent(&e);
 }
+static double pad_said; // when the app last spoke to us: it does each frame it shows
 static int16_t pad_axes[6];
 static uint32_t pad_buttons;
 __attribute__((visibility("default"))) void player_pad(const int16_t* axes, uint32_t buttons) {
     for (int i = 0; i < 6; i++) __atomic_store_n(&pad_axes[i], axes[i], __ATOMIC_RELAXED);
     __atomic_store_n(&pad_buttons, buttons, __ATOMIC_RELAXED);
+    pad_said = now();
 }
 static char opened[64][160];
 static unsigned opened_count;
@@ -252,19 +256,60 @@ int SDL_AddTimer(uint32_t every, uint32_t (*to)(uint32_t, void*), void* with) {
 int SDL_RemoveTimer(int id) { __atomic_store_n(&timers_gone[id % 1024], id, __ATOMIC_RELEASE); return 1; }
 void SDL_Delay(uint32_t ms) { wait_for(ms * 1e-3); }
 
-// ---- sound: asked for at its rate, and thrown away ----
+// ---- sound: the game mixes on a thread of ours, as fast as the headset plays ----
 typedef struct { int rate; uint16_t format; uint8_t channels, silence; uint16_t samples, pad; uint32_t size; void (*fill)(void*, uint8_t*, int); void* with; } Audio;
 static Audio audio;
 static int audio_quiet = 1;
 static pthread_mutex_t audio_lock;
+static AAudioStream* speaker(void) {
+    AAudioStreamBuilder* b;
+    AAudioStream* s = NULL;
+    if (audio.format != 0x8120 && audio.format != 0x8010) return SAY("sound: format %#x is not played\n", audio.format), NULL;
+    if (AAudio_createStreamBuilder(&b) != AAUDIO_OK) return NULL;
+    AAudioStreamBuilder_setSampleRate(b, audio.rate), AAudioStreamBuilder_setChannelCount(b, audio.channels);
+    AAudioStreamBuilder_setFormat(b, audio.format == 0x8120 ? AAUDIO_FORMAT_PCM_FLOAT : AAUDIO_FORMAT_PCM_I16);
+    AAudioStreamBuilder_setPerformanceMode(b, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY), AAudioStreamBuilder_setUsage(b, AAUDIO_USAGE_GAME);
+    const aaudio_result_t r = AAudioStreamBuilder_openStream(b, &s);
+    AAudioStreamBuilder_delete(b);
+    if (r != AAUDIO_OK) return SAY("sound: %s\n", AAudio_convertResultToText(r)), NULL;
+    // What waits to be played: two of the game's own pieces, as each is made in one go.
+    const int waits = AAudioStream_setBufferSizeInFrames(s, audio.samples * 2);
+    AAudioStream_requestStart(s);
+    SAY("sound: played, %d Hz, %d frames wait at most, bursts of %d\n", AAudioStream_getSampleRate(s), waits, AAudioStream_getFramesPerBurst(s));
+    return s;
+}
 static void* player(void* none) {
     uint8_t* const to = malloc(audio.size);
-    for (double at = now();; at += (double)audio.samples / audio.rate) {
-        wait_for(at - now());
-        if (now() - at > 1) at = now();
+    setpriority(PRIO_PROCESS, (id_t)gettid(), -16);
+    AAudioStream* out = speaker();
+    double again = now() + 1, spent = 0, most = 0, said = now();
+    int pieces = 0, late = 0;
+    float loudest = 0;
+    for (double at = now();;) {
+        const double began = now();
         pthread_mutex_lock(&audio_lock);
-        if (!audio_quiet) audio.fill(audio.with, to, (int)audio.size);
+        const int quiet = audio_quiet;
+        if (!quiet) audio.fill(audio.with, to, (int)audio.size);
         pthread_mutex_unlock(&audio_lock);
+        const double took = now() - began;
+        if (!quiet && audio.format == 0x8120) for (uint32_t i = 0; i < audio.size / 4; i++) loudest = fmaxf(loudest, fabsf(((const float*)(const void*)to)[i]));
+        spent += took, most = took > most ? took : most, pieces++;
+        // (the headset taken off: no frames, and no sound)
+        if (quiet || (pad_said > 0 && began - pad_said > 2)) memset(to, 0, audio.size);
+        if (out) {
+            const aaudio_result_t r = AAudioStream_write(out, to, audio.samples, 1000000000);
+            if (r < 0) SAY("sound: %s\n", AAudio_convertResultToText(r)), AAudioStream_close(out), out = NULL, again = now() + .5, at = now();
+        } else {
+            at += (double)audio.samples / audio.rate;
+            wait_for(at - now());
+            if (now() - at > 1) at = now();
+            if (now() > again) out = speaker(), again = now() + 2;
+        }
+        if (now() - said > 10) {
+            const int missed = out ? AAudioStream_getXRunCount(out) : 0;
+            SAY("sound: made in %.2f ms of %.2f, at most %.2f; loudest %.4f; %d gaps\n", spent * 1e3 / pieces, audio.samples * 1e3 / audio.rate, most * 1e3, (double)loudest, missed - late), loudest = 0;
+            late = missed, spent = most = 0, pieces = 0, said = now();
+        }
     }
     return none;
 }
@@ -291,6 +336,7 @@ typedef struct { int needed; uint16_t from, to; double step; float* at; int size
 _Static_assert(offsetof(Convert, grows) == 32 && offsetof(Convert, channels_in) == 48, "SDL_AudioCVT");
 int SDL_BuildAudioCVT(Convert* c, uint16_t from, uint8_t channels_in, int rate_in, uint16_t to, uint8_t channels_out, int rate_out) {
     if (from != 0x8120 || to != 0x8120) SAY("sound: from format %#x to %#x is not made here\n", from, to);
+    SAY("sound: a source of %d channels, %d Hz, for %d and %d\n", channels_in, rate_in, channels_out, rate_out);
     c->needed = channels_in != channels_out || rate_in != rate_out;
     c->from = from, c->to = to, c->at = NULL, c->size = c->made = 0;
     c->channels_in = channels_in, c->channels_out = channels_out, c->rate_in = rate_in, c->rate_out = rate_out;
@@ -298,15 +344,27 @@ int SDL_BuildAudioCVT(Convert* c, uint16_t from, uint8_t channels_in, int rate_i
     c->grows = c->ratio > 1 ? (int)ceil(c->ratio) : 1;
     return c->needed;
 }
+// How much of each of a source's channels goes to the left and to the right. 5.1: front left and right, centre, low, rear left and right.
+static float share_of(int from, int channels, int to, int channels_out) {
+    if (channels_out != 2 || channels <= 2) return channels == 1 || from % channels_out == to ? 1 : 0;
+    static const float five_one[6][2] = {{.7f, 0}, {0, .7f}, {.5f, .5f}, {.35f, .35f}, {.5f, 0}, {0, .5f}};
+    return from < 6 ? five_one[from][to] : from % 2 == to ? .5f : 0;
+}
 int SDL_ConvertAudio(Convert* c) {
     c->made = c->size;
     if (!c->needed) return 0;
     const int in = c->size / 4 / c->channels_in, out = (int)((int64_t)in * c->rate_out / c->rate_in);
     float* const was = malloc((size_t)c->size + 4);
     memcpy(was, c->at, (size_t)c->size);
-    for (int i = 0; i < out; i++) {
-        const int k = (int)((int64_t)i * c->rate_in / c->rate_out);
-        for (int to = 0; to < c->channels_out; to++) c->at[i * c->channels_out + to] = was[k * c->channels_in + (to < c->channels_in ? to : c->channels_in == 1 ? 0 : to % c->channels_in)];
+    memset(c->at, 0, (size_t)(out * c->channels_out) * 4);
+    for (int to = 0; to < c->channels_out; to++) for (int from = 0; from < c->channels_in; from++) {
+        const float share = share_of(from, c->channels_in, to, c->channels_out);
+        if (share > 0) for (int i = 0; i < out; i++) {
+            const int64_t at = (int64_t)i * c->rate_in;
+            const int k = (int)(at / c->rate_out), next = k + 1 < in ? k + 1 : k;
+            const float part = (float)(at % c->rate_out) / (float)c->rate_out;
+            c->at[i * c->channels_out + to] += share * (was[k * c->channels_in + from] * (1 - part) + was[next * c->channels_in + from] * part);
+        }
     }
     free(was);
     c->made = out * c->channels_out * 4;
