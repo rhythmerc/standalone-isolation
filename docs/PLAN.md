@@ -30,6 +30,8 @@ Feral's Linux build, `bin/AlienIsolation`, BuildID `4ba52f69a9166dedb039c705b730
 
 ## Phases
 
+Setup on the headset alone and from a PC: `docs/SETUP.md`.
+
 | Phase | Work | Done when |
 |---|---|---|
 | 0. Feasibility | Lift some hundreds of functions and compare them with the originals; find the boundary between engine and renderer; the PC game as a reference | Lifted code matches; the cut is known |
