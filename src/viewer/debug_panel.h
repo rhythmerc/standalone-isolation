@@ -16,7 +16,9 @@ struct Display {
     int msaa = 1;
     bool taa = true;
     float fall = 6, blend = 0.1f; // TemporalOptions'
-    float scale = 1;                 // of the size the headset recommends, a side
+    float scale = 1.3f;              // of the size the headset recommends, a side; with dynamic, at most
+    bool dynamic = true;             // smaller when the GPU is short of time (render/dynamic_resolution.h)
+    float least = 0.85f;             // never below this
     Sharpening sharpening = Sharpening::Rcas;
     float rcas = 0.5f;       // its strength, 0..1
     bool qsr_quality = true; // else its fast filter
@@ -34,7 +36,7 @@ public:
     DebugPanel& operator=(const DebugPanel&) = delete;
 
     struct Pointer { bool on = false, pressed = false; float u = 0, v = 0; }; // (from the panel's top left, 0..1)
-    struct Facts { std::string times; int width = 0, height = 0; std::vector<int> msaa; bool qsr = false; }; // width, height: an eye's at scale 1
+    struct Facts { std::string times; int width = 0, height = 0; std::vector<int> msaa; bool qsr = false; float now = 1; }; // now: the scale drawn at; width, height: an eye's at scale 1
     // Draws into the renderer's target, w x h. True: `display` changed.
     bool draw(Display& display, const Facts& facts, const Pointer& pointer, int w, int h, float dt);
 

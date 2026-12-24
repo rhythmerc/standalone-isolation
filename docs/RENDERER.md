@@ -106,6 +106,19 @@ pixels a degree, tech_hub `--at 31.3,20.83,-0.9 --heading 90`:
 The check has no foveation and no space warp. Tried without gain: highlights widened by the normal's turning, cut-outs by
 coverage, sharpening, a 3 x 3 box for the clamp, keeping thin things a frame's samples missed.
 
+## Dynamic resolution
+
+`render/dynamic_resolution.*` and `gpu_timer.*` are open-ac's: each frame's own time on the GPU says how large the next may
+be, between the panel's least and the resolution chosen. Nothing is made again; a part of the same pictures is drawn
+(`SDL_UseGPURenderPassArea`), and the history carries over.
+
+open-ac had to leave out foveation, whose density map is made for the whole picture. Here the part drawn is in the middle
+of the picture (`Temporal::part`), so the map stays about where the eyes look, only wider for what is drawn: a smaller part
+gets less foveation. What is shown and the history are at the top left, as the compositor and the filter want them.
+
+`--part 1` in a 1.3 picture and a plain 1.0 one are the same in every pixel (`--made-head`, the simulated headset, 30
+frames, with sharpening and without). `iso_tests` has the controller's tests.
+
 ## Space warp
 
 `--space-warp` (with temporal antialiasing): the headset's runtime makes every other frame, from each pixel's motion and

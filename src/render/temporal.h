@@ -36,6 +36,11 @@ public:
     Temporal& operator=(const Temporal&) = delete;
 
     SDL_GPUTexture* color() const { return color_; } // the frame is drawn into this (a layer a view), Look::depth_in_alpha
+    // The part of the pictures drawn from here on, `width` x `height`, the history carried over: with dynamic resolution
+    // nothing is made again. In color() it is in the middle (part()), so that a density map made for all of it stays about
+    // where the eyes look; in the target and the history at the top left.
+    void set_part(int width, int height);
+    SDL_Rect part() const { return {(w_ - part_w_) / 4 * 2, (h_ - part_h_) / 4 * 2, part_w_, part_h_}; }
     Views jittered(const Views& views, const TemporalOptions& options);
     // color() blended into the history (or, after restart(), taken as it is) and written to `target`. `views`: the frame's, without the jitter.
     void resolve(SDL_GPUCommandBuffer* cmd, const Views& views, SDL_GPUTexture* target, const TemporalOptions& options);
@@ -50,6 +55,7 @@ private:
     gr::GpuContext& gpu_;
     bool srgb_;
     int views_, w_, h_, last_ = 0;
+    int part_w_, part_h_, before_w_, before_h_; // drawn, and by the last frame
     SDL_GPUGraphicsPipeline *pipeline_ = nullptr, *history_alone_ = nullptr, *sharpen_ = nullptr, *motion_ = nullptr;
     SDL_GPUSampler *point_ = nullptr, *linear_ = nullptr;
     SDL_GPUTexture *color_ = nullptr, *history_[2] = {};

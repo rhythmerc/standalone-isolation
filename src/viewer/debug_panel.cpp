@@ -9,7 +9,7 @@
 namespace iso {
 
 std::vector<std::string> Display::options() const {
-    return {"--msaa", std::to_string(msaa), taa ? "--taa" : "--no-taa", "--taa-fall", std::to_string(fall), "--taa-blend", std::to_string(blend), "--eye-scale", std::to_string(scale),
+    return {"--msaa", std::to_string(msaa), taa ? "--taa" : "--no-taa", "--taa-fall", std::to_string(fall), "--taa-blend", std::to_string(blend), "--eye-scale", std::to_string(scale), dynamic ? "--dynamic" : "--no-dynamic", "--dynamic-least", std::to_string(least),
             "--sharpen", sharpening == Sharpening::Rcas ? "rcas" : sharpening == Sharpening::Qsr ? "qsr" : "off", "--rcas", std::to_string(rcas), qsr_quality ? "--qsr-quality" : "--qsr-fast",
             space_warp ? "--space-warp" : "--no-space-warp", "--foveation", std::to_string(foveation)};
 }
@@ -86,6 +86,15 @@ bool DebugPanel::draw(Display& d, const Facts& facts, const Pointer& pointer, in
     if (scale_ > 0 && !ImGui::IsItemActive()) d.scale = scale_, scale_ = 0;
     const float scale = scale_ > 0 ? scale_ : d.scale;
     ImGui::SameLine(), ImGui::TextDisabled("%.0f x %.0f", double(float(facts.width) * scale), double(float(facts.height) * scale));
+
+    row("  Dynamic");
+    ImGui::Checkbox("##dynamic", &d.dynamic);
+    ImGui::SameLine(), ImGui::SetNextItemWidth(wide - 60);
+    ImGui::BeginDisabled(!d.dynamic);
+    float least = d.least * 100;
+    if (ImGui::SliderFloat("##least", &least, 50, 130, "at least %.0f%%", ImGuiSliderFlags_AlwaysClamp)) d.least = float(int(least / 5 + 0.5f)) * 0.05f;
+    ImGui::EndDisabled();
+    ImGui::SameLine(), ImGui::Text("now %.0f%%", double(facts.now * 100));
 
     row("Sharpening");
     ImGui::PushID("sharpening");

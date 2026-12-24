@@ -15,6 +15,8 @@ layout(set = 3, binding = 0) uniform Temporal {
     vec4 reach;     // standard deviations: on the same surface, elsewhere; and there this much more; 1: the sharp history
     vec4 motion;    // the new frame's share on the same surface as it moves; one over the pixels a frame that takes;
                     // unused; how much of the trust stays as it moves
+    vec4 part;   // where in u_color the frame was drawn: its top left, its bottom right pixel
+    vec4 before; // the part of u_history the last frame filled, and one over all of it
     vec4 near, far, corners; // the samples' weights: own, above, below, right; left; the corners
 };
 #ifdef HISTORY_ALONE // (temporal_sharpen.frag then writes the target)
@@ -34,11 +36,12 @@ mediump vec3 from_ycc(mediump vec3 c) {
 // Catmull-Rom's 4 x 4 in five bilinear looks (its corners, a small share, left out).
 mediump vec3 history_at(vec2 uv) {
     const float layer = float(v_layer);
-    if (reach.w < 0.5) return textureLod(u_history, vec3(uv, layer), 0.0).rgb;
-    const vec2 p = uv * size.xy, c = floor(p - 0.5) + 0.5, f = p - c;
+    const vec2 p = uv * before.xy, last = before.xy - 0.5;
+    if (reach.w < 0.5) return textureLod(u_history, vec3(clamp(p, vec2(0.5), last) * before.zw, layer), 0.0).rgb;
+    const vec2 c = floor(p - 0.5) + 0.5, f = p - c;
     const vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f)), w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
     const vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f)), w3 = f * f * (-0.5 + 0.5 * f), w12 = w1 + w2;
-    const vec2 at0 = (c - 1.0) * size.zw, at3 = (c + 2.0) * size.zw, at12 = (c + w2 / w12) * size.zw;
+    const vec2 at0 = max(c - 1.0, vec2(0.5)) * before.zw, at3 = min(c + 2.0, last) * before.zw, at12 = clamp(c + w2 / w12, vec2(0.5), last) * before.zw;
     const mediump float m = w12.x * w12.y, l = w0.x * w12.y, r = w3.x * w12.y, t = w12.x * w0.y, b = w12.x * w3.y;
     mediump vec3 sum = textureLod(u_history, vec3(at12, layer), 0.0).rgb * m;
     const mediump vec3 cl = textureLod(u_history, vec3(at0.x, at12.y, layer), 0.0).rgb, cr = textureLod(u_history, vec3(at3.x, at12.y, layer), 0.0).rgb;
@@ -47,13 +50,14 @@ mediump vec3 history_at(vec2 uv) {
     return max(sum / (m + l + r + t + b), vec3(0.0));
 }
 
-#define LOOK(x, y) textureLodOffset(u_color, vec3(uv, float(v_layer)), 0.0, ivec2(x, y))
+#define LOOK(x, y) texelFetch(u_color, ivec3(clamp(here + ivec2(x, y), ivec2(part.xy), ivec2(part.zw)), v_layer), 0)
 
 mediump vec3 seen(vec3 c) { return to_ycc(sqrt(max(c, vec3(0.0)))); }
 
 void main() {
     const vec2 uv = gl_FragCoord.xy * size.zw;
-    const vec4 own = texelFetch(u_color, ivec3(ivec2(gl_FragCoord.xy), v_layer), 0);
+    const ivec2 here = ivec2(gl_FragCoord.xy) + ivec2(part.xy);
+    const vec4 own = texelFetch(u_color, ivec3(here, v_layer), 0);
     mediump vec3 y = seen(own.rgb), c = max(from_ycc(y), vec3(0.0));
     float depth = own.a;
     if (share.z > 0.5) {
@@ -75,7 +79,7 @@ void main() {
         if (last.w > 0.0 && all(greaterThanEqual(was, vec2(0.0))) && all(lessThanEqual(was, vec2(1.0)))) {
             // The same surface when one of the four depths there is what this one's was.
             const float expected = last.z / last.w;
-            const vec4 off = abs(textureGather(u_history, vec3(was, float(v_layer)), 3) - expected);
+            const vec4 off = abs(textureGather(u_history, vec3(clamp(was * before.xy, vec2(1.0), before.xy - 1.0) * before.zw, float(v_layer)), 3) - expected);
             const mediump float apart = min(min(off.x, off.y), min(off.z, off.w)) / max(expected, 1e-5);
             const mediump float same = depth > 0.0 ? 1.0 - smoothstep(0.02, 0.06, apart) : 0.0;
             const mediump float moving = min(length((was - uv) * size.xy) * motion.y, 1.0), still = same * mix(1.0, motion.w, moving);
