@@ -94,8 +94,11 @@ static void press(int code, int key, int down) {
 static double pad_said; // when the app last spoke to us: it does each frame it shows
 static int16_t pad_axes[6];
 static uint32_t pad_buttons;
+static unsigned pad_presses; // how often one of A, B, X, Y, back or start went down
+__attribute__((visibility("default"))) unsigned player_presses(void) { return __atomic_load_n(&pad_presses, __ATOMIC_RELAXED); }
 __attribute__((visibility("default"))) void player_pad(const int16_t* axes, uint32_t buttons) {
     for (int i = 0; i < 6; i++) __atomic_store_n(&pad_axes[i], axes[i], __ATOMIC_RELAXED);
+    if (buttons & ~__atomic_load_n(&pad_buttons, __ATOMIC_RELAXED) & 0x5F) __atomic_fetch_add(&pad_presses, 1, __ATOMIC_RELAXED);
     __atomic_store_n(&pad_buttons, buttons, __ATOMIC_RELAXED);
     pad_said = now();
 }

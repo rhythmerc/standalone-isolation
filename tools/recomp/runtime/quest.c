@@ -236,7 +236,10 @@ void dispatch(CPU* c, uint64_t to) {
 enum { MOST_AROUND = 100 };
 static struct { void (*original)(CPU*); void (*before)(void); void (*after)(void); } around[MOST_AROUND + 10]; // (numbered from 10)
 static int arounds;
+static _Thread_local uint64_t first;
+uint64_t guest_first(void) { return first; }
 static void go_around(CPU* c, int i) {
+    first = c->rdi;
     if (around[i].before) around[i].before();
     around[i].original(c);
     if (around[i].after) around[i].after();

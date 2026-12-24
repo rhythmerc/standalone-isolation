@@ -113,6 +113,10 @@ headset's OpenGL ES: the game's own shaders, textures, vertices and constants. S
 - The stand-in never freed the buffers the game makes and deletes each frame, nor gave their names again. It does now.
 - `ISO_UI=1` says what goes wrong, `ISO_UI_AT="24 66"` keeps pictures (`ui_24.ppm` in the home folder, seconds after the first
   frame) and says what each draw had; a file `ui_ask` put there asks for one now. `ISO_GL_TRACE=<file>` with `ISO_GL_AT="70 150"` writes down every call of two frames.
+- The three opening films can be skipped, which the game has no way to do: a button (A, B, X, Y, back or start) makes the picture a
+  film is at its last, and the game goes on as it does at its end (`film_step`, `tools/recomp/runtime/quest_run.c`). Ending the file
+  itself early does not work: its player goes back to the beginning after the end, and stops the game if it can't. The title is then
+  there 17 s after the first film starts, not 77. The story's scenes have the game's own way: A, held.
 
 Seen working, from the start to the first level by controller presses alone: the opening films, the title, the main menu, a new game,
 calibration, the pause menu over the world and back. The menu on Back opens to bars and static; whether that is all it has so

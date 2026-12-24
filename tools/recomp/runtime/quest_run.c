@@ -100,7 +100,29 @@ static int flags(int v) { // these four have other numbers on ARM
 static int files_named;
 static void (*player_opened)(const char*);
 static void name_file(const char* path) { if (player_opened) player_opened(path); if (files_named) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); SAY("%ld.%ld opens %s\n", (long)t.tv_sec % 10000, t.tv_nsec / 100000000, path); } }
-static FILE* my_fopen(const char* path, const char* how) { name_file(path); return fopen(path, how); }
+// The companies' films at the start, which the game has no way past: once a button is pressed in one, the picture it is at becomes its
+// last, and the game goes on as it does after that. (Its own scenes have a way: A, held.)
+static unsigned (*player_presses)(void);
+static uint64_t (*first_given)(void);
+static FILE* logo_file;
+static unsigned logo_presses;
+static FILE* my_fopen(const char* path, const char* how) {
+    name_file(path);
+    FILE* const f = fopen(path, how);
+    const char* const name = strrchr(path, '/') ? strrchr(path, '/') + 1 : path;
+    if (f && player_presses && (!strcasecmp(name, "loading_ident.webm") || !strcasecmp(name, "fox_ident.webm") || !strcasecmp(name, "ca_feral_ident.webm"))) logo_presses = player_presses(), logo_file = f;
+    return f;
+}
+static int my_fclose(FILE* f) { if (f && f == logo_file) logo_file = NULL; return fclose(f); }
+// Before 0x1917e90, which gets a film's next picture for Flash, or finds that the last was it: from what it is given (+0x38, +8, +0x7c0)
+// to the film, with how many pictures (+8), the one it is at (+0xc) and its player (+0x630), whose reader (+0x88) has the file (+8).
+static void film_step(void) {
+    if (!logo_file || player_presses() == logo_presses) return;
+    const uint64_t flash = *(const uint64_t*)(first_given() + 0x38), held = flash ? *(const uint64_t*)(flash + 8) : 0;
+    const uint64_t at = held ? *(const uint64_t*)(held + 0x7c0) : 0, film = at ? *(const uint64_t*)at : 0, player = film ? *(const uint64_t*)(film + 0x630) : 0;
+    const uint64_t reader = player ? *(const uint64_t*)(player + 0x88) : 0;
+    if (reader && *(FILE* const*)(reader + 8) == logo_file) *(uint32_t*)(film + 8) = *(const uint32_t*)(film + 0xc), logo_file = NULL;
+}
 static int my_open(const char* path, int how, unsigned mode) { name_file(path); return open(path, flags(how), mode); }
 static int my_open_2(const char* path, int how) { return open(path, flags(how), 0); }
 
@@ -313,7 +335,7 @@ static const struct { const char* name; void* here; } ours[] = {
     F("__fprintf_chk", my_fprintf_chk), F("__printf_chk", my_printf_chk), F("__dprintf_chk", my_dprintf_chk), F("__memcpy_chk", my_memcpy_chk), F("__memset_chk", my_memset_chk),
     F("__strcpy_chk", my_strcpy_chk), F("__stpcpy_chk", my_stpcpy_chk), F("__strcat_chk", my_strcat_chk), F("__strncpy_chk", my_strncpy_chk), F("__strncat_chk", my_strncat_chk),
     F("__fdelt_chk", my_fdelt_chk), F("__assert_fail", my_assert_fail), F("__atan2f_finite", atan2f), F("__powf_finite", powf),
-    F("__xstat", my_xstat), F("__xstat64", my_xstat), F("__lxstat64", my_lxstat), F("__fxstat64", my_fxstat), F("fopen", my_fopen), F("fopen64", my_fopen), F("open", my_open), F("open64", my_open), F("__open64_2", my_open_2),
+    F("__xstat", my_xstat), F("__xstat64", my_xstat), F("__lxstat64", my_lxstat), F("__fxstat64", my_fxstat), F("fopen", my_fopen), F("fopen64", my_fopen), F("open", my_open), F("open64", my_open), F("fclose", my_fclose), F("__open64_2", my_open_2),
     F("sysconf", my_sysconf), F("syscall", my_syscall), F("confstr", my_confstr), F("__errno_location", __errno), F("ftime", my_ftime), F("gcvt", my_gcvt), F("__popcountdi2", my_popcount),
     F("pthread_mutexattr_init", my_mutexattr_init), F("pthread_mutexattr_settype", my_mutexattr_settype), F("pthread_mutexattr_destroy", my_attr_none),
     F("pthread_condattr_init", my_condattr_init), F("pthread_condattr_destroy", my_attr_none), F("pthread_mutex_init", my_mutex_init), F("pthread_cond_init", my_cond_init),
@@ -416,6 +438,7 @@ __attribute__((visibility("default"))) int game_run(int count, char** given, voi
     call = (__typeof__(call))dlsym(lifted, "guest_call"), thread_at = (uint64_t (*)(void))dlsym(lifted, "guest_thread_at"), tid = (__typeof__(tid))dlsym(lifted, "guest_tid");
     letters();
     if (others[1]) player_opened = (void (*)(const char*))dlsym(others[1], "player_opened");
+    if (others[1]) player_presses = (unsigned (*)(void))dlsym(others[1], "player_presses");
     if (others[1]) scene_films = (void (*)(const LiveFilm*, int))dlsym(others[1], "player_films_in");
     files_named = getenv("ISO_FILES") != NULL;
     #define IN_LIFTED(name) ((__typeof__(name)*)dlsym(lifted, #name))
@@ -435,6 +458,8 @@ __attribute__((visibility("default"))) int game_run(int count, char** given, voi
         if (!IN_LIFTED(guest_map)(path, all[i].base, code)) return 1;
     }
     if (!IN_LIFTED(guest_link)(resolve, getenv("ISO_GO_ON") != NULL)) return 1;
+    first_given = IN_LIFTED(guest_first);
+    if (player_presses && !IN_LIFTED(guest_around)(0x1917e90, film_step, NULL)) return SAY("no film step\n"), 1;
 
     if (getenv("ISO_SCENE") || scene_to) {
         if (!steps_begin(IN_LIFTED(guest_around), IN_LIFTED(guest_instead), IN_LIFTED(guest_call))) return 1;
