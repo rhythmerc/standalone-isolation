@@ -4,6 +4,7 @@
 // world that is made once (the lights stand still) and serves both eyes. docs/RENDERER.md.
 
 #include "formats/level.h"
+#include "formats/materials.h"
 #include "formats/lights.h"
 #include "render/gpu_context.h"
 #include "render/math3d.h"
@@ -26,7 +27,7 @@ struct Look { float exposure = 3, ambient = 0.02f; bool srgb_target = false, alb
 
 struct Culling { bool occlusion = true, lods = true, faces = true; float lod_scale = 1; };
 
-struct LiveStats { size_t followed = 0, lights = 0, figures = 0, strangers[16] = {}; double light_ms = 0; }; // the game's objects that are placements of the level; `figures`: characters' parts; by type, those that are neither
+struct LiveStats { size_t followed = 0, lights = 0, figures = 0, swapped = 0, strangers[16] = {}; double light_ms = 0; }; // the game's objects that are placements of the level; `figures`: characters' parts; by type, those that are neither
 
 struct DrawStats { size_t batches = 0, instances = 0, triangles = 0; double cull_ms = 0; };
 
@@ -39,7 +40,7 @@ public:
     LevelRenderer& operator=(const LevelRenderer&) = delete;
 
     // `live`: nothing is shown until the running game says what is, frame after frame (scene/live.h).
-    void follow(const LiveFrame& frame, const LiveObject* changed, const uint64_t* removed, const float* bones);
+    void follow(const LiveFrame& frame, const LiveLists& lists);
     const LiveStats& live_stats() const { return live_stats_; }
 
     // Before the pass: what the views see, its instances uploaded.
@@ -60,7 +61,7 @@ public:
 private:
     enum Kind { Solid, Cutout, Blended, Kinds };
     struct Instance { float rows[12], vertex_scale[4], diffuse_scale[4], atlas[4]; };
-    struct Part { Instance instance; gr::Vec3 center, half[3]; float radius, from, to; int group, cell, geometry, place; }; // drawn from .. to metres from its LOD group (-1: always)
+    struct Part { Instance instance; gr::Vec3 center, half[3]; float radius, from, to; int group, cell, geometry, place, renderable, other = -1; }; // drawn from .. to metres from its LOD group (-1: always); other: the surface a script gave it
     struct Geometry { Uint32 first_index = 0, index_count = 0; Sint32 vertex = 0; gr::Vec3 center, half; float radius = 0; bool ready = false, skinned = false; };
     struct Surface { float tint[4], shine[4], numbers[4], emission[4], glass[4], dirt[4], shade[4]; Uint32 flags[4]; SDL_GPUTexture* textures[6]; Kind kind; bool two_sided; }; // (the shader's Material first)
     struct Batch { int geometry, surface; size_t first, count; };              // of parts_
@@ -69,7 +70,7 @@ private:
     struct Mover { float now[12], was[12]; };                                   // rows (a character's: first bones)
     struct Moved { int geometry; bool skinned; };                               // of movers_, one each
     struct Place { int first, count; float rows[12]; uint64_t owner = 0; bool shown = true; std::vector<int> parts, groups; }; // a placement of the level
-    struct FigurePart { int geometry, surface; float from, to, reach; }; // reach: how far from the character's own place it may be
+    struct FigurePart { int geometry, renderable; float from, to, reach; }; // reach: how far from the character's own place it may be
     struct Figure { LiveObject object; std::vector<FigurePart> parts; };  // one of the running game's characters' parts
     void put(Part& part) const; // its bounds, from where its instance is
     void make_mover_pipelines(int views);
@@ -80,6 +81,8 @@ private:
     void fill_grid(Grid& grid, const std::vector<Light>& lights) const; // over grid_ and grid_size_
     void light_around(SDL_GPUCommandBuffer* cmd, gr::Vec3 eye); // the running game's lights, about the eye
     SDL_GPUTexture* texture(gr::Uploader& up, const TexturePack& pack, const Texture& t);
+    int surface(gr::Uploader& up, int material); // made the first time it is asked for
+    void swap_parts(const LivePart* parts, uint32_t count);
 
     gr::GpuContext& gpu_;
     struct { SDL_GPUTextureFormat color, depth; int views; bool foveated; } made_{}; // what the pipelines are for
@@ -93,6 +96,13 @@ private:
     std::vector<SDL_GPUTexture*> textures_;
     std::vector<Geometry> geometry_;
     std::vector<Surface> surfaces_;
+    Materials materials_;
+    TexturePack own_, shared_;          // the level's textures, and those all levels share
+    std::map<int, int> surface_of_;     // by material
+    std::map<std::pair<int, int>, SDL_GPUTexture*> held_; // by where from and which
+    std::map<std::array<uint32_t, 4>, int> material_at_;  // by shader and constants: as the running game's are known
+    std::unordered_multimap<int, int> parts_of_; // renderable -> of parts_ (live)
+    std::vector<int> others_;           // of parts_: those with another surface
     std::vector<Part> parts_;
     std::vector<Batch> batches_;
     std::vector<Drawn> drawn_;

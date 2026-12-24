@@ -40,6 +40,7 @@ struct Material {
     std::vector<TextureRef> textures;
     int shader;
     std::vector<float> vertex, pixel; // the shaders' constants
+    std::array<uint32_t, 3> at{};     // where the first three kinds begin in level_models.cst: with the shader, all but a name of its own
 };
 
 struct Materials {

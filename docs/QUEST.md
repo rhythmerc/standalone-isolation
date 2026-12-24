@@ -84,6 +84,8 @@ While the player has control (the game's follow camera is on and nothing is paus
   its animation's steps; those are replaced by ours, so its walls, doors and triggers work as ever. The game's frames come
   unevenly: the eyes go on at the asked speed and are led to the body by little. Measured: 67 mm every frame at 2.4 m/s, where
   the body's own steps were 0 to 134.
+  As he walks, the game takes his heading from its camera: that has to be told where the player looks, or he goes on the way he
+  first stood (docs/SCENE.md). Turned first and then walked, standing and crouched, he goes where the player looks.
 - **Turning** is ours: snap (45 degrees; 15 to 90) or smooth (120 degrees a second; no curve), about the head. The stick never
   pitches. Set in the debug panel, or `--turn snap|smooth --turn-step --turn-speed`.
 - The game is told where the head looks, so what is aimed at and used is what is looked at.
@@ -108,11 +110,17 @@ headset's OpenGL ES: the game's own shaders, textures, vertices and constants. S
   black.
 - The stand-in never freed the buffers the game makes and deletes each frame, nor gave their names again. It does now.
 - `ISO_UI=1` says what goes wrong, `ISO_UI_AT="24 66"` keeps pictures (`ui_24.ppm` in the home folder, seconds after the first
-  frame) and says what each draw had. `ISO_GL_TRACE=<file>` with `ISO_GL_AT="70 150"` writes down every call of two frames.
+  frame) and says what each draw had; a file `ui_ask` put there asks for one now. `ISO_GL_TRACE=<file>` with `ISO_GL_AT="70 150"` writes down every call of two frames.
 
 Seen working, from the start to the first level by controller presses alone: the opening films, the title, the main menu, a new game,
 calibration, the pause menu over the world and back. The menu on Back opens to bars and static; whether that is all it has so
-early is not known. Not there: screens inside the world, which are drawn into textures of their own.
+early is not known.
+
+Prompts and the HUD ("Ⓐ SIGN IN", objectives, health) are first drawn into small textures, and those onto the finished picture
+by draws without indices. Of such draws only those that show a texture the interface drew into are done: the rest are the game's
+own picture. The buttons shown are the pad's once it has been used.
+
+Monitors in the world are no part of this: they are parts of the level, and scripts change their materials (docs/SCENE.md).
 
 ### Measured
 

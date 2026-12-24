@@ -18,7 +18,9 @@ through pointers, so ours can go after one (`guest_after`). We read the scene af
 | Views | +0x10 pointers, +0x110 how many (a byte) |
 | A view | +0 the world to its space, +0x40 the projection (both for row vectors, near plane 0.05 m), +0xC0 the eye, +0xF0 its list (count, then at +8 the entries), +0x330 its kind (2: the main one), +0x393 flags (0x80 main, 0x10 in use) |
 | A list's entry | 40 bytes: object, submesh, material, function that draws it, sort byte |
-| Parts | 32 bytes each, in the order of `reds.bin`: submesh, material, LODs, their count |
+| Parts | 32 bytes each, in the order of `reds.bin`: submesh, material, LODs, their count; how many at the world's +0x1A58 |
+| Materials | the world's +0x1900, how many at +0x1908: 200 bytes each, in the order they are drawn in, not the file's; +0x88, +0x90, +0x98 its constants, +0xB6 its shader |
+| Constants | the world's +0x1888: `level_models.cst` as it is in the file |
 | Buckets of objects (zones) | 0x455E2C0 pointers, 0x45602C0 how many |
 | A bucket | +4 in use, +0x10 count, +0x18 objects, +0x30 culling (8 bytes each; byte 6 & 0x19: not shown, 2: always), +0x60 last matrices (80 bytes each), +0x78 bounds (64 bytes each) |
 | An object | +0 its place, three rows of four; +0x30 its type (4 bits), bucket (9), place in it; +0x38 its first part, +0x40 how many; +0x50 its constants, as in `models.mvr` at 64 |
@@ -27,6 +29,10 @@ Types: 0 lights; 3, 5, 6, 7 and 8 surfaces and what lies on them; 4 the parts of
 1 and 2 are laid out in another way (particles; not read yet).
 
 Of the 5,761 objects in the first level's memory 5,200 were in the very place, with the very parts, of a placement in `models.mvr`.
+
+A script that turns a screen on, or makes one say something else, writes another material into the parts. A material does not say
+which of the file's it is; its shader and where its constants lie do (all 5,275 that parts use were found so). `scene.c` looks at a
+quarter of the parts each frame and tells those that changed: signing in at the first console changes three.
 
 ## Characters
 
@@ -85,7 +91,11 @@ last frame and those that are gone (`src/scene/live.h`). In the first level: 1,1
 96 x 32 x 96 m about the eye is made again each frame (75 lights lit: under 0.1 ms on the PC, 0.17 ms on the Quest).
 
 To work on it without the headset: `ISO_SCENE=<file>` with `quest_run` records a run, and
-`viewer <level> --live <file> --live-at <frame> --shot <picture>` draws a moment of it from the game's own camera.
+`viewer <level> --live <file> --live-at <frame> --shot <picture>` draws a moment of it from the game's own camera. `--live-run <n>` draws its last n frames one after
+another, for what moves.
+
+On the headset, `--go "x,z x,z*seconds"` walks by itself, `--press "own+2:a*0.5"` presses from when the player has control, and
+`--orders <file>` takes both while it runs (`go`, `press`, `look`, `movers`), looked at twice a second.
 
 ## Next
 

@@ -372,30 +372,29 @@ static uint64_t resolve(const char* name, uint64_t data, uint64_t bytes) {
 
 // ISO_SCENE=<file>: the scene of each frame, one after another, to draw elsewhere (viewer --live); 200 MB at most.
 static FILE* scene_file;
-static void (*scene_to)(const LiveFrame*, const LiveObject*, const uint64_t*, const float*);
+static void (*scene_to)(const LiveFrame*, const LiveLists*);
 static void write_scene(void) {
     static double spent, most;
     static uint32_t frames;
     static uint64_t written;
     LiveFrame f;
-    const LiveObject* changed;
-    const uint64_t* removed;
-    const float* bones;
+    LiveLists l;
     struct timespec a, b;
     clock_gettime(CLOCK_THREAD_CPUTIME_ID, &a);
-    const int there = scene_read(&f, &changed, &removed, &bones);
+    const int there = scene_read(&f, &l);
     clock_gettime(CLOCK_THREAD_CPUTIME_ID, &b);
     if (!there) return;
     const double ms = (double)(b.tv_sec - a.tv_sec) * 1e3 + (double)(b.tv_nsec - a.tv_nsec) / 1e6;
     spent += ms, most = ms > most ? ms : most;
     if (++frames % 300 == 0) { SAY("scene: %u objects, %u changed, %u gone; reading %.2f ms, at most %.2f; %s\n", f.objects, f.changed, f.removed, spent / 300, most, f.level); spent = most = 0; }
-    if (scene_to) scene_to(&f, changed, removed, bones);
+    if (scene_to) scene_to(&f, &l);
     if (!scene_file) return;
-    written += fwrite(&f, 1, sizeof f, scene_file) + fwrite(changed, 1, f.changed * sizeof *changed, scene_file) + fwrite(removed, 1, f.removed * sizeof *removed, scene_file) + fwrite(bones, 1, f.bones * 48ul, scene_file);
+    written += fwrite(&f, 1, sizeof f, scene_file) + fwrite(l.changed, 1, f.changed * sizeof *l.changed, scene_file) + fwrite(l.removed, 1, f.removed * sizeof *l.removed, scene_file) +
+               fwrite(l.bones, 1, f.bones * 48ul, scene_file) + fwrite(l.parts, 1, f.parts * sizeof *l.parts, scene_file);
     if (written > 200000000) fclose(scene_file), scene_file = NULL;
 }
 
-__attribute__((visibility("default"))) int game_run(int count, char** given, void (*to)(const LiveFrame*, const LiveObject*, const uint64_t*, const float*)) {
+__attribute__((visibility("default"))) int game_run(int count, char** given, void (*to)(const LiveFrame*, const LiveLists*)) {
     scene_to = to;
     if (count < 3) return dprintf(2, "quest_run <folder> <binary> [arguments]\n"), 2;
     setvbuf(stdout, NULL, _IOLBF, 0);

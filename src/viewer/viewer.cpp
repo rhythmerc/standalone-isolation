@@ -129,16 +129,20 @@ struct Recording {
     std::vector<LiveObject> changed;
     std::vector<uint64_t> removed;
     std::vector<float> bones;
+    std::vector<LivePart> parts;
+    LiveLists lists() const { return {changed.data(), removed.data(), bones.data(), parts.data()}; }
     explicit Recording(const std::string& path) : file(path, std::ios::binary) { if (!file) throw std::runtime_error("no " + path); }
     bool next() {
         if (!file.read(reinterpret_cast<char*>(&frame), sizeof frame)) return false;
-        if (frame.magic != LIVE_MAGIC || frame.changed > 1000000 || frame.removed > 1000000 || frame.bones > 1000000) throw std::runtime_error("not a recording of the game's scene");
+        if (frame.magic != LIVE_MAGIC || frame.changed > 1000000 || frame.removed > 1000000 || frame.bones > 1000000 || frame.parts > 1000000) throw std::runtime_error("not a recording of the game's scene");
         changed.resize(frame.changed);
         removed.resize(frame.removed);
         file.read(reinterpret_cast<char*>(changed.data()), std::streamsize(changed.size() * sizeof(LiveObject)));
         file.read(reinterpret_cast<char*>(removed.data()), std::streamsize(removed.size() * 8));
         bones.resize(size_t(frame.bones) * 12);
         file.read(reinterpret_cast<char*>(bones.data()), std::streamsize(bones.size() * 4));
+        parts.resize(frame.parts);
+        file.read(reinterpret_cast<char*>(parts.data()), std::streamsize(parts.size() * sizeof(LivePart)));
         return bool(file);
     }
 };
@@ -540,7 +544,7 @@ int run_headset(Options& o) {
                 temporal->restart();
             }
             const Uint64 began = SDL_GetTicksNS();
-            if (level) level->follow(s.frame, s.changed.data(), s.removed.data(), s.bones.data());
+            if (level) level->follow(s.frame, s.lists());
             follow_ms += double(SDL_GetTicksNS() - began) / 1e6;
         }
         if (person.on()) {
@@ -670,8 +674,8 @@ int run_headset(Options& o) {
                         (record_ms - before.record) / n, (cull_ms - before.cull) / n, (draws - before.draws) / size_t(n), (triangles - before.triangles) / size_t(n) / 1000, double(o.at.x), double(o.at.y), double(o.at.z), double(o.heading));
             if (game) {
                 const LiveStats now_live = level ? level->live_stats() : LiveStats{};
-                std::printf("game: %d scenes, the last %u of %s, %u objects (%zu followed, %zu of characters), %zu lights, eye %.2f %.2f %.2f, %s facing %.1f; following %.2f ms and lights %.2f a frame\n", scenes - before.scenes, live.number, live.level, live.objects,
-                            now_live.followed, now_live.figures, now_live.lights, double(live.eye[0]), double(live.eye[1]), double(live.eye[2]), person.on() ? "own" : "scripted", double(person.facing() * 57.29578f), (follow_ms - before.follow) / n, now_live.light_ms);
+                std::printf("game: %d scenes, the last %u of %s, %u objects (%zu followed, %zu of characters; %zu parts of other materials), %zu lights, eye %.2f %.2f %.2f, %s facing %.1f; following %.2f ms and lights %.2f a frame\n", scenes - before.scenes, live.number, live.level, live.objects,
+                            now_live.followed, now_live.figures, now_live.swapped, now_live.lights, double(live.eye[0]), double(live.eye[1]), double(live.eye[2]), person.on() ? "own" : "scripted", double(person.facing() * 57.29578f), (follow_ms - before.follow) / n, now_live.light_ms);
             }
             char times[160];
             std::snprintf(times, sizeof times, "%.0f frames/s drawn, GPU %.1f ms (%.0f%% busy), %zu draws, %zuk triangles", n * 1e9 / double(now - since), loads ? busy / loads * double(now - since) / 1e6 / n : 0.0, loads ? busy / loads * 100 : 0.0, (draws - before.draws) / size_t(n), (triangles - before.triangles) / size_t(n) / 1000);
@@ -1031,7 +1035,7 @@ int main(int argc, char** argv) try {
                 int read = 0;
                 while (r.frame.number < uint32_t(o.live_at) && r.next()) {
                     const Uint64 t = SDL_GetTicksNS();
-                    level.follow(r.frame, r.changed.data(), r.removed.data(), r.bones.data());
+                    level.follow(r.frame, r.lists());
                     spent += double(SDL_GetTicksNS() - t) / 1e6, read++;
                     if (r.frame.number + uint32_t(o.live_run) <= uint32_t(o.live_at)) continue;
                     SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(gpu->device());

@@ -132,6 +132,7 @@ Materials load_materials(const std::filesystem::path& folder) {
         uint32_t first[5];
         uint8_t count[5];
         for (uint32_t& x : first) x = m.get<uint32_t>();
+        out.materials[i].at = {first[0] * 4, uint32_t(vertex_constants) + first[1] * 4, uint32_t(pixel_constants) + first[2] * 4};
         for (uint8_t& x : count) x = m.get<uint8_t>();
         Reader c{cst, vertex_constants + size_t(first[1]) * 4};
         for (int k = 0; k < count[1]; k++) out.materials[i].vertex.push_back(c.get<float>());

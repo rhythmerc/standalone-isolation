@@ -6,7 +6,7 @@
 #include <string.h>
 #include <time.h>
 
-enum { WORLD = 0x4468320, VIEWS = WORLD + 0xF2B0, PARTS = WORLD + 0x1A50, BUCKETS = 0x455E2C0, BUCKET_COUNT = 0x45602C0, LEVEL = 0x402CCE0, CHARACTERS = 0x4024F60, MOST_BONES = 7200 };
+enum { WORLD = 0x4468320, VIEWS = WORLD + 0xF2B0, PARTS = WORLD + 0x1A50, MATERIALS = WORLD + 0x1900, CONSTANTS = WORLD + 0x1888, BUCKETS = 0x455E2C0, BUCKET_COUNT = 0x45602C0, LEVEL = 0x402CCE0, CHARACTERS = 0x4024F60, MOST_BONES = 7200, MOST_PARTS = 1 << 20 };
 #define AT(type, address) (*(const type*)(uintptr_t)(address))
 
 typedef struct { LiveObject last; uint32_t seen; } Known;
@@ -15,6 +15,8 @@ static uint32_t size, used, number;
 static LiveObject* changed;
 static uint64_t* removed;
 static float bones[MOST_BONES][12];
+static uint64_t* told;     // by part: its material
+static LivePart* swapped;
 
 static Known* find(uint64_t id) {
     uint32_t k = (uint32_t)((id * 0x9E3779B97F4A7C15ull) >> 40) & (size - 1);
@@ -52,7 +54,35 @@ static uint32_t read_bones(void) {
     return end;
 }
 
-int scene_read(LiveFrame* f, const LiveObject** objects, const uint64_t** gone, const float** posed) {
+// The parts whose material is another than last told; a quarter of them looked at each frame.
+static uint32_t read_parts(uint64_t parts) {
+    static uint64_t of[2];
+    static uint32_t many, from;
+    const uint32_t count = AT(uint32_t, PARTS + 8), materials = AT(uint32_t, MATERIALS + 8);
+    const uint64_t first = AT(uint64_t, MATERIALS), constants = AT(uint64_t, CONSTANTS);
+    if (!first || !constants || !count || count > MOST_PARTS) return 0;
+    if (of[0] != parts || of[1] != constants || many != count) { // another level
+        told = realloc(told, count * sizeof *told), swapped = realloc(swapped, count * sizeof *swapped);
+        if (!told || !swapped) abort();
+        memset(told, 0, count * sizeof *told);
+        of[0] = parts, of[1] = constants, many = count, from = 0;
+    }
+    uint32_t n = 0;
+    const uint32_t to = from + (count + 3) / 4 < count ? from + (count + 3) / 4 : count;
+    for (uint32_t i = from; i < to; i++) {
+        const uint64_t m = AT(uint64_t, parts + 32 * (uint64_t)i + 8);
+        if (m == told[i]) continue;
+        told[i] = m;
+        if (m < first || (m - first) % 200 || (m - first) / 200 >= materials) continue;
+        LivePart* const p = &swapped[n++];
+        p->part = i, p->shader = AT(uint16_t, m + 0xB6);
+        for (uint32_t k = 0; k < 3; k++) p->at[k] = (uint32_t)(AT(uint64_t, m + 0x88 + 8 * (uint64_t)k) - constants);
+    }
+    from = to < count ? to : 0;
+    return n;
+}
+
+int scene_read(LiveFrame* f, LiveLists* lists) {
     const uint64_t views = AT(uint64_t, VIEWS), parts = AT(uint64_t, PARTS);
     if (!views || !parts) return 0;
     uint64_t view = 0;
@@ -121,6 +151,7 @@ int scene_read(LiveFrame* f, const LiveObject** objects, const uint64_t** gone, 
     for (uint32_t i = 0; i < size; i++)
         if (known[i].last.id && known[i].seen == number - 1 && number > 1) removed[f->removed++] = known[i].last.id;
     f->bones = read_bones();
-    *objects = changed, *gone = removed, *posed = bones[0];
+    f->parts = read_parts(parts);
+    *lists = (LiveLists){changed, removed, bones[0], swapped};
     return 1;
 }

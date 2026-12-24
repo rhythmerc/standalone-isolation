@@ -2,7 +2,7 @@
 #pragma once
 #include <stdint.h>
 
-enum { LIVE_MAGIC = 0x324F5349, LIVE_CONSTANTS = 180 };
+enum { LIVE_MAGIC = 0x334F5349, LIVE_CONSTANTS = 180 };
 enum { LIVE_OWN = 0x80 };         // in LiveObject::hidden: a part of the player's own body (the rest: the game does not show it)
 enum { LIVE_FIRST_PERSON = 1, LIVE_PAUSED = 2 }; // in LiveFrame::flags: the player looks out of his own eyes (no film, no scripted camera); time stands still
 
@@ -16,9 +16,10 @@ typedef struct LiveObject {
 } LiveObject;
 
 typedef struct LiveFrame {
-    uint32_t magic, number, objects, changed, removed; // (then `changed` LiveObjects, `removed` ids and `bones` of 12 floats)
+    uint32_t magic, number, objects, changed, removed; // (LiveLists; in a recording they follow, in its order)
     float field;    // the camera's height over depth: 2 tan(half)
     uint32_t bones, flags;
+    uint32_t parts, spare;
     double seconds;
     float view[16], projection[16]; // rows, for row vectors: the world to the camera's space, and that to clip space
     float eye[4];
@@ -26,7 +27,19 @@ typedef struct LiveFrame {
     float pace;     // m/s: how fast he goes now, as he walks, runs or crouches
     float body[4];  // where the player stands, and the way he faces (radians, to the right from z)
 } LiveFrame;
-// A bone: the mesh at rest to the world, three rows of four.
+
+// A part of the level whose material is told: all of them at first, then those a script gave another (a screen that comes on).
+typedef struct LivePart {
+    uint32_t part, shader; // which of reds.bin; the material's shader,
+    uint32_t at[3];        // and where its constants begin in level_models.cst: the first three kinds. It has no number of its own in the game
+} LivePart;
+
+typedef struct LiveLists { // as many as the frame says
+    const LiveObject* changed;
+    const uint64_t* removed;
+    const float* bones; // each: the mesh at rest to the world, three rows of four
+    const LivePart* parts;
+} LiveLists;
 
 // The other way: how the player looks and walks in the headset, for the game to take over (tools/recomp/runtime/own_view.c).
 typedef struct LiveHead {

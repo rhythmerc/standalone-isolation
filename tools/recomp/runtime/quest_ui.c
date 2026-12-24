@@ -428,7 +428,7 @@ static int aim(void) {
     }
     if (!ready()) return -1;
     if (t && !t->target) {
-        SAY("texture %u, %dx%d, is drawn into\n", name, t->width, t->height);
+        if (says) SAY("texture %u, %dx%d, is drawn into\n", name, t->width, t->height);
         if (!t->real) allocate(t);
         glGenFramebuffers(1, &t->target), glBindFramebuffer(GL_FRAMEBUFFER, t->target);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t->real, 0);

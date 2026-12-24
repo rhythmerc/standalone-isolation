@@ -6,6 +6,7 @@ extern "C" {
 }
 
 #include <cstring>
+#include <vector>
 #include <sys/mman.h>
 
 namespace {
@@ -34,17 +35,17 @@ struct World {
     void open(int b, bool is) { put(kHeap + 0x2000 + uint64_t(b) * 0x100 + 4, uint32_t(is)); }
 };
 
+World& world() { static World w; return w; }
+
 } // namespace
 
 TEST(scene_read_tells_a_room_again_when_it_is_back) {
-    static World w;
+    World& w = world();
     CHECK(w.there);
     if (!w.there) return;
     LiveFrame f;
-    const LiveObject* objects;
-    const uint64_t* gone;
-    const float* bones;
-    auto read = [&] { CHECK(scene_read(&f, &objects, &gone, &bones) == 1); };
+    LiveLists lists;
+    auto read = [&] { CHECK(scene_read(&f, &lists) == 1); };
     read(); CHECK(f.objects == 6 && f.changed == 6 && f.removed == 0);
     read(); CHECK(f.objects == 6 && f.changed == 0 && f.removed == 0);
     w.open(1, false);
@@ -55,4 +56,34 @@ TEST(scene_read_tells_a_room_again_when_it_is_back) {
     read(); CHECK(f.changed == 0 && f.removed == 0);
     w.put(w.object(0, 1), 5.0f);
     read(); CHECK(f.changed == 1 && f.objects == 6);
+}
+
+TEST(scene_read_tells_the_parts_materials_and_then_what_a_script_changes) {
+    World& w = world();
+    if (!w.there) return;
+    constexpr uint64_t kWorld = 0x4468320, kParts = World::kHeap + 0x80000, kMaterials = World::kHeap + 0x90000, kConstants = World::kHeap + 0xA0000;
+    for (uint32_t m = 0; m < 3; m++) {
+        w.put(kMaterials + m * 200 + 0xB6, uint16_t(500 + m));
+        for (uint32_t k = 0; k < 3; k++) w.put(kMaterials + m * 200 + 0x88 + k * 8, kConstants + 1000 * k + 16 * m);
+    }
+    for (uint32_t i = 0; i < 10; i++) w.put(kParts + i * 32 + 8, kMaterials + 200 * (i % 2));
+    w.put(kWorld + 0x1900, kMaterials), w.put(kWorld + 0x1908, uint32_t(3)), w.put(kWorld + 0x1888, kConstants), w.put(kWorld + 0x1A58, uint32_t(10));
+    LiveFrame f;
+    LiveLists lists;
+    std::vector<LivePart> told;
+    auto round = [&] { // (a quarter of them each frame)
+        told.clear();
+        for (int i = 0; i < 4; i++) {
+            CHECK(scene_read(&f, &lists) == 1);
+            told.insert(told.end(), lists.parts, lists.parts + f.parts);
+        }
+    };
+    round();
+    CHECK(told.size() == 10);
+    for (uint32_t i = 0; i < told.size(); i++) CHECK(told[i].part == i && told[i].shader == 500 + i % 2 && told[i].at[0] == 16 * (i % 2) && told[i].at[2] == 2000 + 16 * (i % 2));
+    round(); CHECK(told.empty());
+    w.put(kParts + 7 * 32 + 8, kMaterials + 400);
+    round(); CHECK(told.size() == 1 && told[0].part == 7 && told[0].shader == 502 && told[0].at[1] == 1032);
+    w.put(kParts + 7 * 32 + 8, kMaterials + 401); // (no material: left alone)
+    round(); CHECK(told.empty());
 }

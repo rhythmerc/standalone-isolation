@@ -51,7 +51,7 @@ and parameters: `kFamilies` in `level_renderer.cpp`. Beside that:
 - **Hair** is cut out at half its alpha, both sides drawn.
 - **Skin**: the specular picture says where it shines. How much (4% reflected) is our choice, as are the eyes' 4% and gloss.
 
-Not there: light through skin, hair's own highlight, second layers, the eye's depth, wrinkles, motion vectors for what moves.
+Not there: light through skin, hair's own highlight, second layers, the eye's depth, wrinkles.
 A part is culled by a sphere about where its character stands.
 
 ## Lights
@@ -220,3 +220,13 @@ RTX 3060 Ti, 30 places in each of 33 levels (all but the menu's), means a level,
 
 In stereo (tech_hub, a wide view, 1680 x 1080 an eye, simulated headset): 5,060 draws and 4.5M triangles become 781 and
 0.36M; recording a frame 2.7 ms becomes 1.9, of which culling is 1.5. On a Quest 3: `docs/QUEST.md`.
+
+## What moves, and what changes
+
+In the running game, what moved by itself since the last frame and is in view is drawn once more, with how far it moved: its
+place then and now, or its bones then and now (`movers.vert`, `movers.frag`). The temporal pass and the headset's space warp
+read that. It costs 0 to 0.7 ms on the headset; `--no-movers` leaves it out. What is seen through does not say how it moves.
+
+Scripts give parts of the level other materials (docs/SCENE.md). A surface the level did not place is made, and its pictures
+read, the first time it is asked for: in the frame itself, so a large picture can cost one. Such parts are drawn one by one.
+Not there: screens that scroll or flip through pictures stand still, on the first.

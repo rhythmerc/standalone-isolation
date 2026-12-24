@@ -118,6 +118,8 @@ template <typename Usable> Chain chain(const Level& level, int first_part, int c
     return out;
 }
 
+std::array<uint32_t, 4> key(uint32_t shader, const uint32_t* at) { return {shader, at[0], at[1], at[2]}; }
+
 [[noreturn]] void fail(const char* what) { throw std::runtime_error(std::string(what) + ": " + SDL_GetError()); }
 
 } // namespace
@@ -151,6 +153,92 @@ SDL_GPUTexture* LevelRenderer::texture(gr::Uploader& up, const TexturePack& pack
     return made;
 }
 
+int LevelRenderer::surface(gr::Uploader& up, int material) {
+    const auto [found, fresh] = surface_of_.try_emplace(material, int(surfaces_.size()));
+    if (!fresh) return found->second;
+    const size_t m = size_t(material);
+    const Shader& shader = materials_.shaders[size_t(materials_.materials[m].shader)];
+    const uint64_t features = shader.features;
+    const Family& f = *family_of(shader.family);
+    auto number = [&](int parameter, float otherwise) { const float* p = parameter < 0 ? nullptr : materials_.parameter(m, size_t(parameter), 1); return p ? *p : otherwise; };
+    auto rgb = [&](int parameter, float* out, float otherwise) { const float* p = parameter < 0 ? nullptr : materials_.parameter(m, size_t(parameter), 3); for (int k = 0; k < 3; k++) out[k] = p ? p[k] : otherwise; };
+    auto picture = [&](int slot) -> SDL_GPUTexture* {
+        const TextureRef* r = slot < 0 ? nullptr : materials_.texture(m, size_t(slot));
+        if (!r) return nullptr;
+        const auto [it, first] = held_.try_emplace({r->source, r->index}, nullptr);
+        if (first) {
+            const TexturePack& pack = r->source ? shared_ : own_;
+            it->second = texture(up, pack, pack.textures[size_t(r->index)]);
+            if (up.staged() > (size_t(64) << 20)) up.submit();
+        }
+        return it->second;
+    };
+    Surface s{};
+    // docs/RENDERER.md has what each parameter and feature does.
+    auto feature = [&](int bit) { return bit >= 0 && (features >> bit & 1) != 0; };
+    SDL_GPUTexture *diffuse = picture(f.t_diffuse), *normal = feature(f.normal) ? picture(f.t_normal) : nullptr, *specular = feature(f.specular) ? picture(f.t_specular) : nullptr;
+    SDL_GPUTexture* alpha = feature(f.alpha) || f.family == 23 ? picture(f.t_alpha) : nullptr;
+    rgb(f.tint, s.tint, 1); s.tint[3] = number(f.uv, 1);
+    s.shine[0] = number(f.reflectance, 0.17f); s.shine[1] = number(f.specular_uv, 1); s.shine[2] = number(f.gloss, 0.5f); s.shine[3] = number(f.fresnel, 1);
+    s.numbers[0] = number(f.normal_uv, 1); s.numbers[1] = number(f.alpha_uv, 1); s.numbers[2] = number(f.opacity, 1);
+    if (const float* t = f.tint < 0 ? nullptr : materials_.parameter(m, size_t(f.tint), 4)) s.numbers[2] *= t[3]; s.numbers[3] = number(f.lightness, 1);
+    s.two_sided = feature(f.two_sided) || f.family == 22; // (hair is flat cards)
+    rgb(f.glass_tint, s.glass, 1); s.glass[3] = number(f.density, 1);
+    s.kind = feature(f.blended[0]) || feature(f.blended[1]) || feature(f.blended[2]) ? Blended : feature(f.cutout) || f.family == 22 ? Cutout : Solid;
+    Uint32 flags = 0;
+    if (normal) flags |= Normal;
+    if (feature(f.plastic) || !feature(f.specular) || (f.family >= 21 && f.family <= 23)) flags |= Dielectric;
+    if (feature(f.metal)) flags |= MetalMask;
+    if (alpha && f.family != 23) flags |= AlphaMap;
+    if (feature(f.alpha_red)) flags |= AlphaRed; // (CathodeLib calls it the green channel; the shaders read red)
+    if (feature(f.glass)) flags |= Glass;
+    const bool layered = f.family == 17 && (feature(52) || feature(34));
+    const bool colored = feature(f.vertex_color) && !feature(f.no_vertex_color); // (elsewhere it weighs layers)
+    if (colored && !layered && (s.kind != Blended || f.family == 17)) flags |= VertexColor;
+    if (colored && f.family == 17 && !feature(52) && s.kind == Blended) flags |= VertexAlpha;
+    if (s.kind == Blended) flags |= IsBlended;
+    if (feature(f.emissive)) {
+        flags |= Emissive;
+        rgb(f.emission, s.emission, 1);
+        if (s.emission[0] < 0 || s.emission[1] < 0 || s.emission[2] < 0) { // colors the picture's brightness
+            flags |= Gray;
+            for (int k = 0; k < 3; k++) s.tint[k] = std::abs(s.emission[k]), s.emission[k] = 1;
+        }
+        // The tint's fourth: a share of the strength, or (negative) in its place.
+        const float* t = materials_.parameter(m, size_t(f.emission), 4);
+        const float strength = !t ? number(f.emission_strength, 1) : t[3] < 0 ? -t[3] : number(f.emission_strength, 1) * t[3];
+        for (int k = 0; k < 3; k++) s.emission[k] *= strength;
+    }
+    if (f.family == 21) s.shine[0] *= 0.04f; // (its picture says where skin shines, not how much: this much is ours)
+    if (f.family == 23) {
+        flags |= Eye;
+        rgb(7, s.numbers, 1), rgb(8, s.emission, 1), rgb(9, s.glass, 1);
+        s.emission[3] = std::max(number(1, 0.42f), 0.01f), s.glass[3] = std::clamp(number(3, 0.15f), 0.01f, 1.0f); // how large, how soft its edge
+        s.shine[0] = 0.04f, s.shine[2] = 0.9f; // (ours too)
+    }
+    SDL_GPUTexture *dirt = nullptr, *noise = nullptr;
+    if (f.family == 17) { // (the features' own numbers: only this family has them)
+        dirt = feature(52) ? picture(14) : nullptr;
+        noise = feature(48) ? picture(12) : nullptr;
+        if (dirt) flags |= feature(53) ? Dirt : Dirt | DirtOver;
+        if (noise) flags |= feature(43) ? Noise | NoiseCuts : Noise;
+        s.dirt[0] = number(48, 1); s.dirt[1] = number(39, 1); s.dirt[2] = number(47, 1); s.dirt[3] = number(49, 0);
+        if (!feature(53)) s.dirt[2] = std::clamp(s.dirt[2], 0.0f, 1.0f);
+        const float *shade = feature(34) ? materials_.vertex_parameter(m, 28, 3) : nullptr, *strength = materials_.vertex_parameter(m, 40, 1);
+        if (shade) flags |= Shaded, std::copy_n(shade, 3, s.shade);
+        s.shade[3] = strength ? *strength : 1;
+    }
+    s.flags[0] = flags;
+    s.textures[0] = diffuse ? diffuse : gpu_.white_texture();
+    s.textures[1] = normal ? normal : flat_;
+    s.textures[2] = specular ? specular : gpu_.white_texture();
+    s.textures[3] = alpha ? alpha : gpu_.white_texture();
+    s.textures[4] = dirt ? dirt : gpu_.white_texture();
+    s.textures[5] = noise ? noise : gpu_.white_texture();
+    surfaces_.push_back(s);
+    return found->second;
+}
+
 LevelRenderer::LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& folder, SDL_GPUTextureFormat color, SDL_GPUTextureFormat depth, SDL_GPUSampleCount samples, int views, bool foveated, bool live)
     : gpu_(gpu), live_(live) {
     // The textures all levels share: env/global, beside env/production (the add-ons' levels are a folder deeper).
@@ -159,12 +247,13 @@ LevelRenderer::LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& f
         if (std::filesystem::exists(up / "global/world/global_textures_headers.all.bin")) global = up / "global/world";
     if (global.empty()) throw std::runtime_error("no global/world above " + folder.string());
     Level level = load_level(folder);
-    const Materials mats = load_materials(folder);
-    const TexturePack own = load_textures(folder / "renderable/level_texture_headers.all.bin", folder / "renderable/level_textures.all.pak");
-    const TexturePack shared = load_textures(global / "global_textures_headers.all.bin", global / "global_textures.all.pak");
+    materials_ = load_materials(folder);
+    const Materials& mats = materials_;
+    own_ = load_textures(folder / "renderable/level_texture_headers.all.bin", folder / "renderable/level_textures.all.pak");
+    shared_ = load_textures(global / "global_textures_headers.all.bin", global / "global_textures.all.pak");
 
     // What is drawn, by material and mesh.
-    struct Placed { int material, model, group; float from, to; const Placement* place; };
+    struct Placed { int material, model, group, renderable; float from, to; const Placement* place; };
     for (const Placement& p : level.placements) {
         Place at{p.first, p.count, {}, 0, !live, {}, {}};
         for (size_t a = 0; a < 3; a++) for (size_t k = 0; k < 4; k++) at.rows[a * 4 + k] = p.transform[k * 4 + a];
@@ -191,7 +280,7 @@ LevelRenderer::LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& f
         }
         for (const Chosen& q : c.parts) {
             const Renderable& r = level.renderables[size_t(q.renderable)];
-            placed.push_back({r.material, r.model, q.head < 0 ? -1 : group + q.head, q.from, q.to, &p});
+            placed.push_back({r.material, r.model, q.head < 0 ? -1 : group + q.head, q.renderable, q.from, q.to, &p});
             needed[size_t(r.model)] = 1;
         }
     }
@@ -258,94 +347,6 @@ LevelRenderer::LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& f
     const Uint32 flat = 0xFFFF8080u;
     flat_ = up.texture_rgba(1, 1, &flat, false);
 
-    std::map<int, int> surface_of;
-    std::map<std::pair<int, int>, SDL_GPUTexture*> held;
-    auto surface = [&](int material) {
-        const auto [found, fresh] = surface_of.try_emplace(material, int(surfaces_.size()));
-        if (!fresh) return found->second;
-        const size_t m = size_t(material);
-        const Shader& shader = mats.shaders[size_t(mats.materials[m].shader)];
-        const uint64_t features = shader.features;
-        const Family& f = *family_of(shader.family);
-        auto number = [&](int parameter, float otherwise) { const float* p = parameter < 0 ? nullptr : mats.parameter(m, size_t(parameter), 1); return p ? *p : otherwise; };
-        auto rgb = [&](int parameter, float* out, float otherwise) { const float* p = parameter < 0 ? nullptr : mats.parameter(m, size_t(parameter), 3); for (int k = 0; k < 3; k++) out[k] = p ? p[k] : otherwise; };
-        auto picture = [&](int slot) -> SDL_GPUTexture* {
-            const TextureRef* r = slot < 0 ? nullptr : mats.texture(m, size_t(slot));
-            if (!r) return nullptr;
-            const auto [it, first] = held.try_emplace({r->source, r->index}, nullptr);
-            if (first) {
-                const TexturePack& pack = r->source ? shared : own;
-                it->second = texture(up, pack, pack.textures[size_t(r->index)]);
-                if (up.staged() > (size_t(64) << 20)) up.submit();
-            }
-            return it->second;
-        };
-        Surface s{};
-        // docs/RENDERER.md has what each parameter and feature does.
-        auto feature = [&](int bit) { return bit >= 0 && (features >> bit & 1) != 0; };
-        SDL_GPUTexture *diffuse = picture(f.t_diffuse), *normal = feature(f.normal) ? picture(f.t_normal) : nullptr, *specular = feature(f.specular) ? picture(f.t_specular) : nullptr;
-        SDL_GPUTexture* alpha = feature(f.alpha) || f.family == 23 ? picture(f.t_alpha) : nullptr;
-        rgb(f.tint, s.tint, 1); s.tint[3] = number(f.uv, 1);
-        s.shine[0] = number(f.reflectance, 0.17f); s.shine[1] = number(f.specular_uv, 1); s.shine[2] = number(f.gloss, 0.5f); s.shine[3] = number(f.fresnel, 1);
-        s.numbers[0] = number(f.normal_uv, 1); s.numbers[1] = number(f.alpha_uv, 1); s.numbers[2] = number(f.opacity, 1);
-        if (const float* t = f.tint < 0 ? nullptr : mats.parameter(m, size_t(f.tint), 4)) s.numbers[2] *= t[3]; s.numbers[3] = number(f.lightness, 1);
-        s.two_sided = feature(f.two_sided) || f.family == 22; // (hair is flat cards)
-        rgb(f.glass_tint, s.glass, 1); s.glass[3] = number(f.density, 1);
-        s.kind = feature(f.blended[0]) || feature(f.blended[1]) || feature(f.blended[2]) ? Blended : feature(f.cutout) || f.family == 22 ? Cutout : Solid;
-        Uint32 flags = 0;
-        if (normal) flags |= Normal;
-        if (feature(f.plastic) || !feature(f.specular) || (f.family >= 21 && f.family <= 23)) flags |= Dielectric;
-        if (feature(f.metal)) flags |= MetalMask;
-        if (alpha && f.family != 23) flags |= AlphaMap;
-        if (feature(f.alpha_red)) flags |= AlphaRed; // (CathodeLib calls it the green channel; the shaders read red)
-        if (feature(f.glass)) flags |= Glass;
-        const bool layered = f.family == 17 && (feature(52) || feature(34));
-        const bool colored = feature(f.vertex_color) && !feature(f.no_vertex_color); // (elsewhere it weighs layers)
-        if (colored && !layered && (s.kind != Blended || f.family == 17)) flags |= VertexColor;
-        if (colored && f.family == 17 && !feature(52) && s.kind == Blended) flags |= VertexAlpha;
-        if (s.kind == Blended) flags |= IsBlended;
-        if (feature(f.emissive)) {
-            flags |= Emissive;
-            rgb(f.emission, s.emission, 1);
-            if (s.emission[0] < 0 || s.emission[1] < 0 || s.emission[2] < 0) { // colors the picture's brightness
-                flags |= Gray;
-                for (int k = 0; k < 3; k++) s.tint[k] = std::abs(s.emission[k]), s.emission[k] = 1;
-            }
-            // The tint's fourth: a share of the strength, or (negative) in its place.
-            const float* t = mats.parameter(m, size_t(f.emission), 4);
-            const float strength = !t ? number(f.emission_strength, 1) : t[3] < 0 ? -t[3] : number(f.emission_strength, 1) * t[3];
-            for (int k = 0; k < 3; k++) s.emission[k] *= strength;
-        }
-        if (f.family == 21) s.shine[0] *= 0.04f; // (its picture says where skin shines, not how much: this much is ours)
-        if (f.family == 23) {
-            flags |= Eye;
-            rgb(7, s.numbers, 1), rgb(8, s.emission, 1), rgb(9, s.glass, 1);
-            s.emission[3] = std::max(number(1, 0.42f), 0.01f), s.glass[3] = std::clamp(number(3, 0.15f), 0.01f, 1.0f); // how large, how soft its edge
-            s.shine[0] = 0.04f, s.shine[2] = 0.9f; // (ours too)
-        }
-        SDL_GPUTexture *dirt = nullptr, *noise = nullptr;
-        if (f.family == 17) { // (the features' own numbers: only this family has them)
-            dirt = feature(52) ? picture(14) : nullptr;
-            noise = feature(48) ? picture(12) : nullptr;
-            if (dirt) flags |= feature(53) ? Dirt : Dirt | DirtOver;
-            if (noise) flags |= feature(43) ? Noise | NoiseCuts : Noise;
-            s.dirt[0] = number(48, 1); s.dirt[1] = number(39, 1); s.dirt[2] = number(47, 1); s.dirt[3] = number(49, 0);
-            if (!feature(53)) s.dirt[2] = std::clamp(s.dirt[2], 0.0f, 1.0f);
-            const float *shade = feature(34) ? mats.vertex_parameter(m, 28, 3) : nullptr, *strength = mats.vertex_parameter(m, 40, 1);
-            if (shade) flags |= Shaded, std::copy_n(shade, 3, s.shade);
-            s.shade[3] = strength ? *strength : 1;
-        }
-        s.flags[0] = flags;
-        s.textures[0] = diffuse ? diffuse : gpu.white_texture();
-        s.textures[1] = normal ? normal : flat_;
-        s.textures[2] = specular ? specular : gpu.white_texture();
-        s.textures[3] = alpha ? alpha : gpu.white_texture();
-        s.textures[4] = dirt ? dirt : gpu.white_texture();
-        s.textures[5] = noise ? noise : gpu.white_texture();
-        surfaces_.push_back(s);
-        return found->second;
-    };
-
     std::vector<float> spread[3];
     std::map<std::array<int, 3>, int> cell_at;
     for (const Placed& p : placed) {
@@ -355,7 +356,7 @@ LevelRenderer::LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& f
         Part part;
         for (size_t a = 0; a < 3; a++) for (size_t k = 0; k < 4; k++) part.instance.rows[a * 4 + k] = t[k * 4 + a];
         set_constants(part.instance, p.place->constants.data());
-        part.geometry = p.model; part.place = int(p.place - level.placements.data());
+        part.geometry = p.model; part.renderable = p.renderable; part.place = int(p.place - level.placements.data());
         put(part);
         part.group = p.group; part.from = p.from; part.to = p.to;
         part.cell = -1;
@@ -370,16 +371,17 @@ LevelRenderer::LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& f
             c.low = {std::min(c.low.x, part.center.x - e.x), std::min(c.low.y, part.center.y - e.y), std::min(c.low.z, part.center.z - e.z)};
             c.high = {std::max(c.high.x, part.center.x + e.x), std::max(c.high.y, part.center.y + e.y), std::max(c.high.z, part.center.z + e.z)};
         }
-        const int s = surface(p.material);
+        const int s = surface(up, p.material);
         if (batches_.empty() || batches_.back().geometry != p.model || batches_.back().surface != s) batches_.push_back({p.model, s, parts_.size(), 0});
         batches_.back().count++;
         places_[size_t(part.place)].parts.push_back(int(parts_.size()));
+        if (live) parts_of_.emplace(p.renderable, int(parts_.size()));
         parts_.push_back(part);
         spread[0].push_back(part.center.x); spread[1].push_back(part.center.y); spread[2].push_back(part.center.z);
     }
     if (live) {
         figure_surfaces_.assign(level.renderables.size(), -1);
-        if (skin_) for (const int k : skinned) if (const Renderable& x = level.renderables[size_t(k)]; geometry_[size_t(x.model)].skinned) figure_surfaces_[size_t(k)] = surface(x.material);
+        if (skin_) for (const int k : skinned) if (const Renderable& x = level.renderables[size_t(k)]; geometry_[size_t(x.model)].skinned) figure_surfaces_[size_t(k)] = surface(up, x.material);
     }
     if (parts_.empty()) throw std::runtime_error("a level with nothing to draw");
     if (!up.submit()) fail("upload");
@@ -419,6 +421,7 @@ LevelRenderer::LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& f
                   textures_.size(), double(vertices.size()) / 1e6, double(indices.size()) / 3e6);
     summary_ = text + summary_ + "; " + std::to_string(occluders_.size()) + " occluder triangles, " + std::to_string(groups_.size()) + " models with LODs; " + std::to_string(blocks_) + " of " + std::to_string(textures_.size()) + " textures in blocks";
     if (!live) return;
+    for (size_t i = 0; i < mats.materials.size(); i++) material_at_.try_emplace(key(uint32_t(mats.materials[i].shader), mats.materials[i].at.data()), int(i));
     summary_ += ", " + std::to_string(skinned.size()) + " skinned parts of " + std::to_string(skins.size() / 1000) + "k vertices";
     for (Submesh& s : level.submeshes) s.data = {};
     level.placements = {};
@@ -437,7 +440,43 @@ void LevelRenderer::put(Part& part) const {
     part.radius = g.radius * most;
 }
 
-void LevelRenderer::follow(const LiveFrame& frame, const LiveObject* changed, const uint64_t* removed, const float* bones) {
+// A script gives parts of the level other materials: a screen that comes on, a lamp that goes out.
+void LevelRenderer::swap_parts(const LivePart* parts, uint32_t count) {
+    std::unique_ptr<gr::Uploader> up;
+    for (uint32_t i = 0; i < count; i++) {
+        const LivePart& p = parts[i];
+        if (p.part >= level_.renderables.size()) continue;
+        const int first = level_.renderables[p.part].material;
+        if (first < 0) continue;
+        const Material& was = materials_.materials[size_t(first)];
+        int material = first;
+        if (key(uint32_t(was.shader), was.at.data()) != key(p.shader, p.at)) {
+            const auto it = material_at_.find(key(p.shader, p.at));
+            if (it == material_at_.end()) { std::printf("part %u: a material that is not the level's\n", p.part); continue; }
+            material = it->second;
+        }
+        const auto [from, to] = parts_of_.equal_range(int(p.part));
+        const bool figure = figure_surfaces_[p.part] >= 0;
+        if (from == to && !figure) continue; // (not drawn)
+        const bool same = material == first;
+        if (same && !figure && std::none_of(from, to, [&](const auto& k) { return parts_[size_t(k.second)].other >= 0; })) continue;
+        const int family = materials_.shaders[size_t(materials_.materials[size_t(material)].shader)].family;
+        if (figure ? !family_of(family) : family != 17) { std::printf("part %u: a material of family %d, not drawn\n", p.part, family); continue; }
+        if (!up) up = std::make_unique<gr::Uploader>(gpu_.device());
+        const int s = surface(*up, material);
+        if (figure) figure_surfaces_[p.part] = s;
+        for (auto k = from; k != to; ++k) parts_[size_t(k->second)].other = same ? -1 : s;
+    }
+    if (!up) return;
+    if (!up->submit()) fail("upload");
+    others_.clear();
+    for (size_t i = 0; i < parts_.size(); i++) if (parts_[i].other >= 0) others_.push_back(int(i));
+    live_stats_.swapped = others_.size();
+}
+
+void LevelRenderer::follow(const LiveFrame& frame, const LiveLists& lists) {
+    const auto [changed, removed, bones, parts] = lists;
+    if (frame.parts) swap_parts(parts, frame.parts);
     posed_.assign(bones, bones + size_t(std::min(frame.bones, kMostBones)) * 12);
     auto leave = [&](uint64_t id) {
         live_lights_.erase(id);
@@ -467,7 +506,7 @@ void LevelRenderer::follow(const LiveFrame& frame, const LiveObject* changed, co
                 for (const Chosen& c : chain(level_, int(o.first), o.count, [&](int k) { return figure_surfaces_[size_t(k)] >= 0; }).parts) {
                     const int model = level_.renderables[size_t(c.renderable)].model;
                     const Geometry& g = geometry_[size_t(model)];
-                    figure.parts.push_back({model, figure_surfaces_[size_t(c.renderable)], c.head < 0 ? 0 : c.from, c.head < 0 ? 1e9f : c.to, (gr::length(g.center) + g.radius) * 1.3f}); // (limbs reach past the rest pose)
+                    figure.parts.push_back({model, c.renderable, c.head < 0 ? 0 : c.from, c.head < 0 ? 1e9f : c.to, (gr::length(g.center) + g.radius) * 1.3f}); // (limbs reach past the rest pose)
                 }
             if (!figure.parts.empty()) { figures_.emplace(o.id, std::move(figure)), live_stats_.figures++; continue; }
         } else if (figures_.contains(o.id)) leave(o.id); // (another in its place)
@@ -830,28 +869,37 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
         return &movers[moved_.size() - 1];
     };
     Uint32 at = 0;
+    // Its instance written, and how it moved, when it is in view.
+    auto put_out = [&](size_t i, bool blended, float& nearest) {
+        const Part& p = parts_[i];
+        if (live_ && !places_[size_t(p.place)].shown) return false;
+        if (p.cell >= 0 && !cell_seen_[size_t(p.cell)]) return false;
+        if (p.group >= 0 && (away_[size_t(p.group)] < p.from || away_[size_t(p.group)] >= p.to)) return false;
+        const float away = gr::length(p.center - views.eye[0]) - p.radius;
+        if (p.radius < 0.002f * away) return false; // under about a pixel or two
+        if (!in_view(p.center, p.half, p.radius)) return false;
+        out[at++] = p.instance;
+        if (!blended && !rows_before_.empty())
+            if (const auto was = rows_before_.find(int(i)); was != rows_before_.end())
+                if (Mover* m = mover(p.geometry, false)) std::copy_n(p.instance.rows, 12, m->now), std::copy_n(was->second.data(), 12, m->was);
+        nearest = std::min(nearest, away);
+        return true;
+    };
     for (const Batch& b : batches_) {
         const Uint32 first = at;
         const bool blended = surfaces_[size_t(b.surface)].kind == Blended;
         float nearest = 1e9f;
         for (size_t i = b.first; i < b.first + b.count; i++) {
-            const Part& p = parts_[i];
-            if (live_ && !places_[size_t(p.place)].shown) continue;
-            if (p.cell >= 0 && !cell_seen_[size_t(p.cell)]) continue;
-            if (p.group >= 0 && (away_[size_t(p.group)] < p.from || away_[size_t(p.group)] >= p.to)) continue;
-            const float away = gr::length(p.center - views.eye[0]) - p.radius;
-            if (p.radius < 0.002f * away) continue; // under about a pixel or two
-            const bool seen = in_view(p.center, p.half, p.radius);
-            if (!seen) continue;
-            out[at++] = p.instance;
-            if (!blended && !rows_before_.empty())
-                if (const auto was = rows_before_.find(int(i)); was != rows_before_.end())
-                    if (Mover* m = mover(b.geometry, false)) std::copy_n(p.instance.rows, 12, m->now), std::copy_n(was->second.data(), 12, m->was);
             // What is seen through is drawn one by one, so that its order never hangs on what else is in view.
-            if (blended) drawn_.push_back({b.geometry, b.surface, at - 1, 1, gr::length(p.center - eye)});
-            nearest = std::min(nearest, away);
+            if (parts_[i].other < 0 && put_out(i, blended, nearest) && blended) drawn_.push_back({b.geometry, b.surface, at - 1, 1, gr::length(parts_[i].center - eye)});
         }
         if (at > first && !blended) drawn_.push_back({b.geometry, b.surface, first, at - first, nearest});
+    }
+    for (const int i : others_) {
+        const Part& p = parts_[size_t(i)];
+        const bool blended = surfaces_[size_t(p.other)].kind == Blended;
+        float nearest = 1e9f;
+        if (put_out(size_t(i), blended, nearest)) drawn_.push_back({p.geometry, p.other, at - 1, 1, blended ? gr::length(p.center - eye) : nearest});
     }
     const Uint32 figures_from = at;
     std::unordered_map<uint64_t, Uint32> poses;
@@ -874,8 +922,9 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
             std::memset(i.rows, 0, sizeof i.rows);
             i.rows[0] = float(o.pose);
             set_constants(i, o.constants);
-            drawn_.push_back({p.geometry, p.surface, at++, 1, distance, true});
-            if (moves && surfaces_[size_t(p.surface)].kind != Blended)
+            const int surface = figure_surfaces_[size_t(p.renderable)];
+            drawn_.push_back({p.geometry, surface, at++, 1, distance, true});
+            if (moves && surfaces_[size_t(surface)].kind != Blended)
                 if (Mover* m = mover(p.geometry, true)) *m = {{float(o.pose)}, {float(kMostBones + before->second)}};
         }
     }
