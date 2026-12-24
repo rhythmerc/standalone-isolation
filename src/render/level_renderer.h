@@ -18,7 +18,7 @@ struct Views {
     int count = 1;
 };
 
-struct Look { float exposure = 3, ambient = 0.02f; bool srgb_target = false, albedo = false; };
+struct Look { float exposure = 3, ambient = 0.02f; bool srgb_target = false, albedo = false, depth_in_alpha = false; float bias = 0; }; // (the last two: temporal.h's)
 
 struct Culling { bool occlusion = true, lods = true, faces = true; float lod_scale = 1; };
 

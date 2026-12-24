@@ -526,6 +526,7 @@ DrawStats LevelRenderer::draw(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass
     if (drawn_.empty()) return stats;
     struct { float eye[2][4]; float grid[4]; Sint32 size[4]; float look[4]; } frame{};
     for (int v = 0; v < 2; v++) { const gr::Vec3 e = views.eye[v < views.count ? v : 0]; frame.eye[v][0] = e.x; frame.eye[v][1] = e.y; frame.eye[v][2] = e.z; }
+    frame.eye[0][3] = look.bias; frame.eye[1][3] = look.depth_in_alpha;
     std::copy_n(grid_, 4, frame.grid);
     std::copy_n(grid_size_, 4, frame.size);
     frame.look[0] = look.exposure; frame.look[1] = look.ambient; frame.look[2] = look.srgb_target; frame.look[3] = look.albedo;

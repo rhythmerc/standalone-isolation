@@ -6,7 +6,8 @@ import pathlib, subprocess, tempfile
 HERE = pathlib.Path(__file__).resolve().parent
 SHADERS = [("level_vert", "level.vert", []), ("level_vert_multiview", "level.vert", ["MULTIVIEW"]),
            ("level_frag", "level.frag", []), ("level_frag_multiview", "level.frag", ["MULTIVIEW"]),
-           ("level_frag_cutout", "level.frag", ["CUTOUT"]), ("level_frag_cutout_multiview", "level.frag", ["CUTOUT", "MULTIVIEW"])]
+           ("level_frag_cutout", "level.frag", ["CUTOUT"]), ("level_frag_cutout_multiview", "level.frag", ["CUTOUT", "MULTIVIEW"]),
+           ("temporal_vert", "temporal.vert", []), ("temporal_vert_multiview", "temporal.vert", ["MULTIVIEW"]), ("temporal_frag", "temporal.frag", []), ("temporal_motion_frag", "temporal_motion.frag", [])]
 
 with tempfile.TemporaryDirectory() as tmp:
     for name, source, defines in SHADERS:

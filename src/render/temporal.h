@@ -1,0 +1,54 @@
+#pragma once
+
+// Temporal antialiasing after open-ac's (MIT; docs/RENDERER.md, Temporal antialiasing): each frame is drawn a part of a
+// pixel off the last and blended into the frames before it. The world stands still, so where a pixel was comes from its
+// depth, which the frame has in its alpha; the history has its depth too, and is trusted far where it is the same surface.
+
+#include "render/level_renderer.h"
+
+namespace iso {
+
+struct TemporalOptions {
+    float blend = 0.1f;   // the new frame's share where the history is the same surface
+    float moving = 0.3f;  // and there, moving `speed` pixels a frame or more: each look at a moved history blurs it a little
+    float speed = 2;
+    float fresh = 0.4f;   // and where it is not
+    float clamp = 1.25f;  // how far from the new frame's colors the history may be, standard deviations: elsewhere
+    float trusted = 4;    // and on the same surface
+    float floor = 0.03f;  // and there this much more, of the display's range: a glint this frame missed is kept
+    float spread = -1;    // the jitter's reach, of a pixel (below 0: half of one with MSAA, else all of it)
+    float bias = -0.5f;   // the pictures' mip level
+    bool sharp = true;    // the history read with a Catmull-Rom filter, else bilinear
+};
+
+class Temporal {
+public:
+    static constexpr SDL_GPUTextureFormat kColor = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT; // linear color; the depth in alpha
+    // `target`: the format resolve() writes, `srgb`: it encodes sRGB itself. `views`: 2 for both eyes in a pass.
+    Temporal(gr::GpuContext& gpu, SDL_GPUTextureFormat target, bool srgb, int views, int width, int height);
+    ~Temporal();
+    Temporal(const Temporal&) = delete;
+    Temporal& operator=(const Temporal&) = delete;
+
+    SDL_GPUTexture* color() const { return color_; } // the frame is drawn into this (a layer a view), Look::depth_in_alpha
+    Views jittered(const Views& views, const TemporalOptions& options);
+    // color() blended into the history and written to `target`. `views`: the frame's, without the jitter.
+    void resolve(SDL_GPUCommandBuffer* cmd, const Views& views, SDL_GPUTexture* target, const TemporalOptions& options);
+    // Space warp's pictures (the engine's Session::SpaceWarpTargets) from color()'s depths, before resolve(): each texel's
+    // movement since the last frame, of what is nearest in and around it, and its depth. No geometry is drawn again.
+    void motion(SDL_GPUCommandBuffer* cmd, const Views& views, SDL_GPUTexture* motion, SDL_GPUTexture* depth, SDL_GPUTextureFormat motion_format, SDL_GPUTextureFormat depth_format, int width, int height);
+    void restart() { valid_ = false; } // the history is of no use any more
+
+private:
+    gr::GpuContext& gpu_;
+    bool srgb_;
+    int views_, w_, h_, last_ = 0;
+    SDL_GPUGraphicsPipeline *pipeline_ = nullptr, *motion_ = nullptr;
+    SDL_GPUSampler *point_ = nullptr, *linear_ = nullptr;
+    SDL_GPUTexture *color_ = nullptr, *history_[2] = {};
+    Views before_;
+    bool valid_ = false;
+    unsigned step_ = 0;
+};
+
+} // namespace iso

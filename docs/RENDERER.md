@@ -65,6 +65,38 @@ What changes, looked at in pictures:
 - Faces: from inside a cabinet or a door its shell is gone, and panes and grilles lose their far side. The rest is right.
 - LODs: edges, mostly.
 
+## Temporal antialiasing
+
+`render/temporal.*`, after open-ac's (MIT), at the picture's own size: `--taa`. Each frame is drawn a part of a pixel off
+the last and blended into the frames before it.
+
+- **Where a pixel was** follows from its depth, since the world stands still: the frame is drawn in half floats with the
+  depth in its alpha (what is blended leaves the depth behind it). No motion pass. Things that move on their own
+  (characters, doors) will need their motion added.
+- **The history has its depth too.** Where it is the same surface it may differ far from the new frame (4 standard
+  deviations and 0.03), so a glint one frame misses stays; elsewhere 1.25, and the new frame counts 0.4.
+- **The new frame's share** is 0.1 where nothing moves in the picture and 0.3 from 2 pixels a frame on. Each look at a
+  moved history blurs it a little, and a long one adds that up.
+- The matrix from a frame to the last is worked out in double.
+
+`--check-shimmer 2` measures it: each frame against 32 drawn off the pixels' middles and added up, with the head nearly
+still, walking and turning. Flicker is how much the difference to that changes between frames (of 255), worst its 99.9th
+percentile. At 17 pixels a degree, about a Quest 3's, 2x MSAA, tech_hub:
+
+| | Still: flicker, worst | Walking | Turning |
+|---|---|---|---|
+| None | 0.35, 28 | 0.72, 35 | 0.71, 31 |
+| open-ac's way, 0.3 | 0.30, 12 | 0.71, 24 | 0.58, 19 |
+| 0.1 at any speed | 0.25, 8 | 1.28, 37 | 0.80, 22 |
+| **0.1 to 0.3 by speed** | **0.25, 8** | **0.71, 23** | **0.58, 19** |
+
+## Space warp
+
+`--space-warp` (with temporal antialiasing): the headset's runtime makes every other frame, from each pixel's motion and
+depth. `Temporal::motion` makes both from the frame's depths in one pass over the runtime's small pictures; each texel
+takes the nearest thing within a texel around, so that what is behind an edge is stretched and not the edge. Glass moves
+with what is behind it.
+
 ## Not done yet
 
 The game's indirect light (`radiosity_runtime.bin`; a flat ambient stands in), light shadows and gobos, diffuse bias and

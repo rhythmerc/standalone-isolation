@@ -1,7 +1,7 @@
 // The map viewer: a level of the player's install in a window. WASD and the mouse or a gamepad; Space and Ctrl up and
 // down, Shift faster, - and = the exposure, L the lights off. --shot takes a picture and ends. --xr: in the headset, the
 // left stick to move where the head looks, the right one to turn and to rise and sink.
-#include "render/level_renderer.h"
+#include "render/temporal.h"
 #if GT3R_XR
 #include "xr/xr_session.h"
 #endif
@@ -20,7 +20,7 @@
 using namespace iso;
 
 namespace {
-struct Options { std::filesystem::path level; std::string shot; gr::Vec3 at; float heading = 0, pitch = 0; int width = 1600, height = 900, msaa = 4, frames = 0, foveation = 0; float eye_scale = 1; int check = 0; bool xr = false, half_rate = true; Culling culling; Look look; };
+struct Options { std::filesystem::path level; std::string shot; gr::Vec3 at; float heading = 0, pitch = 0; int width = 1600, height = 900, msaa = 4, frames = 0, foveation = 0; float eye_scale = 1; int check = 0; bool xr = false, half_rate = true; bool taa = false, space_warp = false, check_shimmer = false; TemporalOptions temporal; Culling culling; Look look; };
 
 Options read_options(int argc, char** argv) {
     Options o;
@@ -41,6 +41,18 @@ Options read_options(int argc, char** argv) {
         else if (a == "--no-face-culling") o.culling.faces = false;
         else if (a == "--lod-scale") o.culling.lod_scale = std::strtof(next(), nullptr);
         else if (a == "--check-culling") o.check = std::atoi(next());
+        else if (a == "--taa") o.taa = true;
+        else if (a == "--no-taa") o.taa = false;
+        else if (a == "--space-warp") o.space_warp = o.taa = true; // (its motion is made from what the frame keeps for the other)
+        else if (a == "--no-space-warp") o.space_warp = false;
+        else if (a == "--taa-blend") o.temporal.blend = std::strtof(next(), nullptr);
+        else if (a == "--taa-moving") o.temporal.moving = std::strtof(next(), nullptr);
+        else if (a == "--taa-speed") o.temporal.speed = std::strtof(next(), nullptr);
+        else if (a == "--taa-trusted") o.temporal.trusted = std::strtof(next(), nullptr);
+        else if (a == "--taa-floor") o.temporal.floor = std::strtof(next(), nullptr);
+        else if (a == "--taa-spread") o.temporal.spread = std::strtof(next(), nullptr);
+        else if (a == "--texture-bias") o.temporal.bias = std::strtof(next(), nullptr);
+        else if (a == "--check-shimmer") o.check = std::atoi(next()), o.check_shimmer = true;
         else if (a == "--xr") o.xr = true;
         else if (a == "--full-rate") o.half_rate = false;
         else if (a == "--eye-scale") o.eye_scale = std::strtof(next(), nullptr);
@@ -49,7 +61,7 @@ Options read_options(int argc, char** argv) {
         else if (a[0] == '-') throw std::runtime_error("unknown option " + a);
         else o.level = a;
     }
-    if (o.level.empty()) throw std::runtime_error("viewer <level folder> [--at x,y,z] [--heading d] [--pitch d] [--exposure e] [--ambient a] [--albedo] [--shot out.ppm] [--no-occlusion] [--no-lods] [--no-face-culling] [--lod-scale s] [--check-culling spots] [--xr [--full-rate] [--eye-scale s] [--foveation 0..3]]");
+    if (o.level.empty()) throw std::runtime_error("viewer <level folder> [--at x,y,z] [--heading d] [--pitch d] [--exposure e] [--ambient a] [--albedo] [--shot out.ppm] [--no-occlusion] [--no-lods] [--no-face-culling] [--lod-scale s] [--check-culling spots] [--taa] [--taa-blend share] [--space-warp] [--check-shimmer spots] [--xr [--full-rate] [--eye-scale s] [--foveation 0..3]]");
     return o;
 }
 
@@ -66,7 +78,8 @@ struct Target {
     SDL_GPUTexture *color = nullptr, *samples = nullptr, *depth = nullptr;
     int w = 0, h = 0;
     void release(SDL_GPUDevice* d) { for (auto** t : {&color, &samples, &depth}) { if (*t) SDL_ReleaseGPUTexture(d, *t); *t = nullptr; } }
-    void make(gr::GpuContext& gpu, int width, int height) {
+    // `drawn`: the format of what is drawn, when that is not `color` itself but temporal antialiasing's.
+    void make(gr::GpuContext& gpu, int width, int height, SDL_GPUTextureFormat drawn = gr::GpuContext::kColorFormat) {
         release(gpu.device());
         w = width; h = height;
         auto texture = [&](SDL_GPUTextureFormat format, SDL_GPUTextureUsageFlags usage, SDL_GPUSampleCount count) {
@@ -76,19 +89,20 @@ struct Target {
             return t;
         };
         color = texture(gr::GpuContext::kColorFormat, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER, SDL_GPU_SAMPLECOUNT_1);
-        if (gpu.msaa() > 1) samples = texture(gr::GpuContext::kColorFormat, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, gpu.sample_count());
+        if (gpu.msaa() > 1) samples = texture(drawn, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, gpu.sample_count());
         depth = texture(gpu.depth_format(), SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET, gpu.sample_count());
     }
 };
 
-DrawStats draw(SDL_GPUCommandBuffer* cmd, LevelRenderer& level, const Target& t, const Views& views, const Look& look) {
+DrawStats draw(SDL_GPUCommandBuffer* cmd, LevelRenderer& level, const Target& t, const Views& views, const Look& look, SDL_GPUTexture* into = nullptr) {
+    if (!into) into = t.color;
     level.prepare(cmd, views);
     SDL_GPUColorTargetInfo c{};
-    c.texture = t.samples ? t.samples : t.color;
+    c.texture = t.samples ? t.samples : into;
     c.load_op = SDL_GPU_LOADOP_CLEAR;
-    c.clear_color = {0, 0, 0, 1};
+    c.clear_color = {0, 0, 0, look.depth_in_alpha ? 0.0f : 1.0f};
     c.store_op = t.samples ? SDL_GPU_STOREOP_RESOLVE : SDL_GPU_STOREOP_STORE;
-    c.resolve_texture = t.samples ? t.color : nullptr;
+    c.resolve_texture = t.samples ? into : nullptr;
     SDL_GPUDepthStencilTargetInfo d{};
     d.texture = t.depth;
     d.load_op = SDL_GPU_LOADOP_CLEAR;
@@ -148,6 +162,7 @@ int run_headset(Options& o) {
     settings.eye_scale = o.eye_scale;
     settings.foveation = o.foveation;
     settings.half_rate = o.half_rate;
+    settings.space_warp = o.space_warp;
     const std::unique_ptr<gt3r::xr::Session> session = gt3r::xr::Session::create(gpu->device(), gpu->renderer2d(), gpu->xr_request(), settings);
     if (!session) throw std::runtime_error("no VR session");
     if (!session->multiview()) throw std::runtime_error("the device cannot draw both eyes in a pass");
@@ -155,7 +170,14 @@ int run_headset(Options& o) {
     const SDL_GPUTextureFormat format = session->eye_format();
     const int w = session->eye(0).width, h = session->eye(0).height;
     o.look.srgb_target = format == SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB || format == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB;
-    LevelRenderer level(*gpu, o.level, format, gpu->depth_format(), gpu->sample_count(), 2, session->foveated());
+    const SDL_GPUTextureFormat drawn_format = o.taa ? Temporal::kColor : format;
+    std::unique_ptr<Temporal> temporal;
+    if (o.taa) {
+        temporal = std::make_unique<Temporal>(*gpu, format, o.look.srgb_target, 2, w, h);
+        o.look.srgb_target = o.look.depth_in_alpha = true;
+        o.look.bias = o.temporal.bias;
+    }
+    LevelRenderer level(*gpu, o.level, drawn_format, gpu->depth_format(), gpu->sample_count(), 2, session->foveated());
     level.culling = o.culling;
     std::printf("%s; eyes %d x %d, %s\n", session->runtime_name().c_str(), w, h, level.summary().c_str());
     auto both_eyes = [&](SDL_GPUTextureFormat f, SDL_GPUTextureUsageFlags usage, SDL_GPUSampleCount samples) {
@@ -164,11 +186,13 @@ int run_headset(Options& o) {
         if (!t) throw std::runtime_error(SDL_GetError());
         return t;
     };
-    SDL_GPUTexture* samples = gpu->msaa() > 1 ? both_eyes(format, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, gpu->sample_count()) : nullptr;
+    SDL_GPUTexture* samples = gpu->msaa() > 1 ? both_eyes(drawn_format, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, gpu->sample_count()) : nullptr;
     SDL_GPUTexture* depth = both_eyes(gpu->depth_format(), SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET, gpu->sample_count());
     SDL_GPUTexture* shot = o.shot.empty() ? nullptr : both_eyes(format, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER, SDL_GPU_SAMPLECOUNT_1);
     SDL_Gamepad* pad = nullptr;
-    bool turned = false, open = true;
+    bool turned = false, open = true, blending = true;
+    int strength = 0;
+    TemporalOptions blend = o.temporal;
     int drawn = 0;
     double busy = 0, record_ms = 0, cull_ms = 0;
     int loads = 0;
@@ -184,13 +208,30 @@ int run_headset(Options& o) {
             if (e.type == SDL_EVENT_QUIT) open = false;
             if (e.type == SDL_EVENT_GAMEPAD_ADDED && !pad) pad = SDL_OpenGamepad(e.gdevice.which);
             if (e.type == SDL_EVENT_GAMEPAD_REMOVED && pad && SDL_GetGamepadID(pad) == e.gdevice.which) SDL_CloseGamepad(pad), pad = nullptr;
+            // To compare by eye: A the next strength of the blending, X the blending off and on, B space warp off and on.
+            if (e.type != SDL_EVENT_GAMEPAD_BUTTON_DOWN || !temporal) continue;
+            if (e.gbutton.button == SDL_GAMEPAD_BUTTON_SOUTH) strength = (strength + 1) % 4, blending = true;
+            if (e.gbutton.button == SDL_GAMEPAD_BUTTON_WEST) blending = !blending;
+            if (e.gbutton.button == SDL_GAMEPAD_BUTTON_EAST) {
+                settings.space_warp = !settings.space_warp;
+                session->set_settings(settings);
+            }
+            const float still[4] = {o.temporal.blend, 0.05f, 0.03f, 0.2f}, moving[4] = {o.temporal.moving, 0.2f, 0.1f, 0.4f};
+            blend = o.temporal;
+            blend.blend = still[strength], blend.moving = moving[strength];
+            if (!blending) blend.spread = blend.bias = 0;
+            o.look.bias = blend.bias;
+            std::printf("blending %s: %.2f still, %.2f moving; space warp %s\n", blending ? "on" : "off", double(blend.blend), double(blend.moving), settings.space_warp ? "on" : "off");
         }
         if (!session->begin_frame()) { SDL_Delay(5); continue; }
         const float dt = float(session->frame_interval()) * float(session->refreshes_per_frame());
         session->update_input(dt, false);
         auto stick = [&](SDL_GamepadAxis a) { const float v = pad ? float(SDL_GetGamepadAxis(pad, a)) / 32767 : 0; return std::abs(v) < 0.15f ? 0.0f : v; };
         const float turn = stick(SDL_GAMEPAD_AXIS_RIGHTX);
-        if (std::abs(turn) > 0.6f && !turned) o.heading += turn > 0 ? 30.0f : -30.0f, turned = true;
+        if (std::abs(turn) > 0.6f && !turned) {
+            o.heading += turn > 0 ? 30.0f : -30.0f, turned = true;
+            if (temporal) temporal->restart();
+        }
         if (std::abs(turn) < 0.3f) turned = false;
         // The seat: its origin at `at`, facing the heading. A seated point's z runs backwards, the game's ahead.
         const float r = o.heading * 0.0174533f;
@@ -212,11 +253,11 @@ int run_headset(Options& o) {
                 views.eye[i] = o.at + to_world(eye.pose.pos);
             }
             const Uint64 began = SDL_GetTicksNS();
-            auto pass_into = [&](SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* into, bool foveated) {
+            auto pass_into = [&](SDL_GPUCommandBuffer* cmd, const Views& drawn_views, SDL_GPUTexture* into, bool foveated) {
                 SDL_GPUColorTargetInfo c{};
                 c.texture = samples ? samples : into;
                 c.load_op = SDL_GPU_LOADOP_CLEAR;
-                c.clear_color = {0, 0, 0, 1};
+                c.clear_color = {0, 0, 0, temporal ? 0.0f : 1.0f};
                 c.store_op = samples ? SDL_GPU_STOREOP_RESOLVE : SDL_GPU_STOREOP_STORE;
                 c.resolve_texture = samples ? into : nullptr;
                 SDL_GPUDepthStencilTargetInfo d{};
@@ -228,16 +269,24 @@ int run_headset(Options& o) {
                 if (foveated) session->use_foveation(cmd);
                 SDL_GPURenderPass* pass = SDL_BeginGPURenderPassWithViews(cmd, &c, 1, &d, 2);
                 if (!pass) throw std::runtime_error(SDL_GetError());
-                const DrawStats stats = level.draw(cmd, pass, views, o.look);
+                const DrawStats stats = level.draw(cmd, pass, drawn_views, o.look);
                 draws += stats.batches; triangles += stats.triangles; cull_ms += stats.cull_ms;
                 SDL_EndGPURenderPass(pass);
             };
             SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device);
+            const Views drawn_views = temporal ? temporal->jittered(views, blend) : views;
             level.prepare(cmd, views);
-            pass_into(cmd, target, true);
+            const bool last = shot && drawn + 1 == most;
+            pass_into(cmd, drawn_views, temporal ? temporal->color() : last ? shot : target, !last || temporal);
+            if (temporal && session->space_warp()) {
+                // (What the depths mean: 0 is the projection's 2000 m, 1 its 0.05.)
+                if (const auto warp = session->space_warp_targets(2000, 0.05f); warp.motion && warp.depth)
+                    temporal->motion(cmd, views, warp.motion, warp.depth, warp.motion_format, warp.depth_format, warp.width, warp.height);
+            }
+            if (temporal && !blending) temporal->restart();
+            if (temporal) temporal->resolve(cmd, views, last ? shot : target, blend);
             record_ms += double(SDL_GetTicksNS() - began) / 1e6;
             drawn++;
-            if (shot && drawn == most) pass_into(cmd, shot, false);
             SDL_SubmitGPUCommandBuffer(cmd);
             session->submit_stereo();
         }
@@ -325,6 +374,115 @@ void check_culling(gr::GpuContext& gpu, LevelRenderer& level, const Target& targ
         for (size_t i = 0; i < std::min<size_t>(m.list.size(), 12); i++) std::printf("  %6.2f%% %s\n", m.list[i].first, views_at[size_t(m.list[i].second)].c_str());
     }
 }
+
+// How much the picture shimmers: from spots a person can be at, moving a little, walking and turning, each frame against
+// what it should be (many frames drawn off the pixels' middles, added up). Error: the mean difference; flicker: how much
+// that difference changes from a frame to the next, which moving itself does not; both of 255. Worst: the flicker's 99.9th
+// share of pixels.
+void check_shimmer(gr::GpuContext& gpu, LevelRenderer& level, const Target& target, Temporal& temporal, const Options& o) {
+    struct Mode { const char* name; TemporalOptions options; bool on; };
+    std::vector<Mode> modes;
+    TemporalOptions plain, t = o.temporal;
+    plain.bias = 0;
+    modes.push_back({"no temporal", plain, false});
+    TemporalOptions usual = t;
+    usual.blend = usual.fresh = usual.moving = 0.3f, usual.trusted = usual.clamp, usual.floor = 0;
+    modes.push_back({"as open-ac's (0.3)", usual, true});
+    usual.blend = usual.moving = 0.1f;
+    modes.push_back({"the same, 0.1", usual, true});
+    auto by_depth = [&](const char* name, float blend, float speed, float moving) {
+        modes.push_back({name, t, true});
+        TemporalOptions& m = modes.back().options;
+        m.blend = blend, m.speed = speed, m.moving = moving;
+    };
+    by_depth("0.1, any speed", 0.1f, 1e6f, 0.3f);
+    by_depth("0.1 to 0.3 at 2", 0.1f, 2, 0.3f);
+    by_depth("0.1 to 0.3 at 6", 0.1f, 6, 0.3f);
+    by_depth("0.05 to 0.3 at 4", 0.05f, 4, 0.3f);
+    by_depth("0.1 to 0.2 at 4", 0.1f, 4, 0.2f);
+    const std::vector<Spot> spots = load_spots(o.level);
+    if (spots.empty()) throw std::runtime_error("nowhere to stand");
+    const char* const motions[3] = {"head still", "walking", "turning"};
+    constexpr int kWarm = 20, kSeen = 4, kLooks = 32;
+    struct Sum { double error = 0, flicker = 0, worst = 0; int frames = 0; };
+    std::vector<std::array<Sum, 3>> sums(modes.size());
+    const size_t values = size_t(target.w) * size_t(target.h) * 4;
+    auto render = [&](const Views& views, const TemporalOptions& options, bool jitter) {
+        Look look = o.look;
+        look.ambient = std::max(look.ambient, 0.05f);
+        look.bias = options.bias;
+        SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(gpu.device());
+        draw(cmd, level, target, jitter ? temporal.jittered(views, options) : views, look, temporal.color());
+        temporal.resolve(cmd, views, target.color, options);
+        SDL_SubmitGPUCommandBuffer(cmd);
+    };
+    for (int i = 0; i < o.check; i++)
+        for (int motion = 0; motion < 3; motion++) {
+            const gr::Vec3 start = eyes_at(spots[size_t(i) * 7919 % spots.size()]);
+            auto pose = [&](int frame) {
+                const float f = float(frame), heading = float(i * 137 % 360) + (motion == 2 ? f * 1.0f : 0.04f * std::sin(f * 0.5f)), h = heading * 0.0174533f;
+                gr::Vec3 at = start + gr::Vec3{std::cos(f * 0.31f), std::sin(f * 0.23f), std::sin(f * 0.37f)} * 0.0015f;
+                if (motion == 1) at = at + gr::Vec3{std::sin(h), 0, std::cos(h)} * (f * 0.04f - 1.0f); // (1.4 m a second)
+                return view_from(at, heading, 0, float(target.w) / float(target.h));
+            };
+            std::vector<std::vector<float>> truth(kSeen, std::vector<float>(values));
+            TemporalOptions looks = plain;
+            looks.spread = 1;
+            for (int f = 0; f < kSeen; f++)
+                for (int k = 0; k < kLooks; k++) {
+                    temporal.restart();
+                    render(pose(kWarm + f), looks, true);
+                    const std::vector<Uint8> px = read_picture(gpu, target);
+                    for (size_t v = 0; v < values; v++) truth[size_t(f)][v] += float(px[v]) / kLooks;
+                }
+            for (size_t m = 0; m < modes.size(); m++) {
+                temporal.restart();
+                std::vector<float> before;
+                for (int f = modes[m].on ? 0 : kWarm; f < kWarm + kSeen; f++) {
+                    if (!modes[m].on) temporal.restart();
+                    render(pose(f), modes[m].options, modes[m].on);
+                    if (f < kWarm) continue;
+                    const std::vector<Uint8> px = read_picture(gpu, target);
+                    std::vector<float> off(values);
+                    double error = 0, flicker = 0;
+                    size_t strong = 0;
+                    std::vector<size_t> counts(256);
+                    for (size_t v = 0; v < values; v++) {
+                        if (v % 4 == 3) continue;
+                        off[v] = float(px[v]) - truth[size_t(f - kWarm)][v];
+                        error += double(std::abs(off[v]));
+                        if (before.empty()) continue;
+                        const float change = std::abs(off[v] - before[v]);
+                        flicker += double(change);
+                        counts[size_t(std::min(change, 255.0f))]++;
+                    }
+                    Sum& s = sums[m][size_t(motion)];
+                    const double n = double(values) * 3 / 4;
+                    s.error += error / n / kSeen;
+                    if (!before.empty()) {
+                        s.flicker += flicker / n / (kSeen - 1);
+                        for (int c = 255; c >= 0; c--) if ((strong += counts[size_t(c)]) > size_t(n / 1000)) { s.worst += double(c) / (kSeen - 1); break; }
+                    }
+                    if (!o.shot.empty() && f == kWarm + kSeen - 1) { // the picture, and four times what is wrong in it
+                        std::ofstream out(o.shot + "_" + std::to_string(i) + "_" + std::to_string(motion) + "_" + std::to_string(m) + ".ppm", std::ios::binary);
+                        out << "P6\n" << target.w << " " << target.h * 2 << "\n255\n";
+                        for (int half = 0; half < 2; half++)
+                            for (size_t v = 0; v < values; v++)
+                                if (v % 4 != 3) out.put(char(half ? Uint8(std::min(std::abs(off[v]) * 4, 255.0f)) : px[v]));
+                    }
+                    before = std::move(off);
+                }
+            }
+        }
+    std::printf("%-20s", "error flicker worst");
+    for (const char* m : motions) std::printf(" | %20s", m);
+    std::printf("\n");
+    for (size_t m = 0; m < modes.size(); m++) {
+        std::printf("%-20s", modes[m].name);
+        for (const Sum& s : sums[m]) std::printf(" | %6.2f %6.2f %6.1f", s.error / o.check, s.flicker / o.check, s.worst / o.check);
+        std::printf("\n");
+    }
+}
 } // namespace
 
 int main(int argc, char** argv) try {
@@ -334,7 +492,7 @@ int main(int argc, char** argv) try {
     if (!std::freopen((files / "viewer.log").c_str(), "w", stdout)) SDL_Log("viewer: no viewer.log");
     std::setvbuf(stdout, nullptr, _IOLBF, 0);
     dup2(fileno(stdout), fileno(stderr));
-    std::vector<std::string> lines{"viewer", "--xr", "--foveation", "2"};
+    std::vector<std::string> lines{"viewer", "--xr", "--foveation", "2", "--msaa", "2", "--space-warp"};
     std::ifstream args(files / "args.txt");
     for (std::string line; std::getline(args, line);) if (!line.empty()) lines.push_back(line);
     std::vector<char*> pointers;
@@ -363,22 +521,40 @@ int main(int argc, char** argv) try {
         const std::unique_ptr<gr::GpuContext> gpu = gr::GpuContext::create(window, go);
         if (!gpu || gpu->gles()) throw std::runtime_error(std::string("no SDL_GPU device: ") + SDL_GetError());
         const Uint64 began = SDL_GetTicksNS();
-        LevelRenderer level(*gpu, o.level, gr::GpuContext::kColorFormat, gpu->depth_format(), gpu->sample_count(), 1);
+        const bool blended = o.taa || o.check_shimmer;
+        const SDL_GPUTextureFormat drawn_format = blended ? Temporal::kColor : gr::GpuContext::kColorFormat;
+        LevelRenderer level(*gpu, o.level, drawn_format, gpu->depth_format(), gpu->sample_count(), 1);
         std::printf("read in %.1f s: %s\n", double(SDL_GetTicksNS() - began) / 1e9, level.summary().c_str());
         level.culling = o.culling;
         Target target;
-        if (o.check) {
+        std::unique_ptr<Temporal> temporal;
+        auto size_to = [&](int w, int h) {
+            target.make(*gpu, w, h, drawn_format);
+            if (!blended) return;
+            temporal = std::make_unique<Temporal>(*gpu, gr::GpuContext::kColorFormat, false, 1, w, h);
+            o.look.srgb_target = o.look.depth_in_alpha = true;
+            o.look.bias = o.temporal.bias;
+        };
+        auto frame = [&](SDL_GPUCommandBuffer* cmd, const Views& views) {
+            const DrawStats stats = draw(cmd, level, target, temporal ? temporal->jittered(views, o.temporal) : views, o.look, temporal ? temporal->color() : nullptr);
+            if (temporal) temporal->resolve(cmd, views, target.color, o.temporal);
+            return stats;
+        };
+        if (o.check_shimmer) {
+            size_to(o.width, o.height);
+            check_shimmer(*gpu, level, target, *temporal, o);
+        } else if (o.check) {
             target.make(*gpu, o.width, o.height);
             check_culling(*gpu, level, target, o);
         } else if (!o.shot.empty()) {
-            target.make(*gpu, o.width, o.height);
+            size_to(o.width, o.height);
             DrawStats stats;
             const Views views = view_from(o.at, o.heading, o.pitch, float(o.width) / float(o.height));
             const int frames = std::max(o.frames, 1);
             Uint64 start = 0;
             for (int f = 0; f <= frames; f++) { // (the first, which also builds, left out of the time)
                 SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(gpu->device());
-                stats = draw(cmd, level, target, views, o.look);
+                stats = frame(cmd, views);
                 SDL_SubmitGPUCommandBuffer(cmd);
                 SDL_WaitForGPUIdle(gpu->device());
                 if (f == 0) start = SDL_GetTicksNS();
@@ -420,11 +596,11 @@ int main(int argc, char** argv) try {
                 if (w != target.w || hh != target.h) {
                     if (shown) SDL_DestroyTexture(shown);
                     SDL_WaitForGPUIdle(gpu->device());
-                    target.make(*gpu, std::max(w, 1), std::max(hh, 1));
+                    size_to(std::max(w, 1), std::max(hh, 1));
                     shown = gr::wrap_texture(gpu->renderer2d(), target.color, target.w, target.h);
                 }
                 SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(gpu->device());
-                draw(cmd, level, target, view_from(o.at, o.heading, o.pitch, float(target.w) / float(target.h)), o.look);
+                frame(cmd, view_from(o.at, o.heading, o.pitch, float(target.w) / float(target.h)));
                 SDL_SubmitGPUCommandBuffer(cmd);
                 SDL_RenderTexture(gpu->renderer2d(), shown, nullptr, nullptr);
                 SDL_RenderPresent(gpu->renderer2d());

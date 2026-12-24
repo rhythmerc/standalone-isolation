@@ -29,7 +29,7 @@ layout(std430, set = 2, binding = 5) readonly buffer Cells { uvec2 cells[]; }; /
 layout(std430, set = 2, binding = 6) readonly buffer Lists { uint lists[]; };
 
 layout(set = 3, binding = 0) uniform Frame {
-    vec4 eye[2];
+    vec4 eye[2]; // w: the pictures' mip bias; 1: the depth goes into the alpha of what is not blended
     vec4 grid_origin; // and a cell's size
     ivec4 grid_size;
     vec4 look; // exposure, ambient, 1: the target encodes sRGB itself, 1: albedo alone
@@ -68,14 +68,14 @@ void main() {
     const vec3 eye_at = eye[0].xyz;
 #endif
     const uint has = flags.x;
-    const vec4 texel = texture(t_diffuse, v_uv * tint.w);
+    const vec4 texel = texture(t_diffuse, v_uv * tint.w, eye[0].w);
     vec3 albedo = texel.rgb * texel.rgb;
     if ((has & GRAY) != 0u) albedo = vec3(brightness(albedo));
     albedo *= tint.rgb * v_scale.rgb;
     float alpha = texel.a;
     if ((has & VERTEX_COLOR) != 0u) albedo *= v_color.rgb;
     if ((has & ALPHA_MAP) != 0u) {
-        const vec4 a = texture(t_alpha, v_uv * numbers.y);
+        const vec4 a = texture(t_alpha, v_uv * numbers.y, eye[0].w);
         alpha = (has & ALPHA_RED) != 0u ? a.r : a.a;
     }
     alpha *= numbers.z * v_scale.a;
@@ -88,13 +88,13 @@ void main() {
     if ((has & NORMAL) != 0u) {
         const vec3 t = normalize(v_tangent.xyz + vec3(1e-6));
         const vec3 b = cross(t, n) * v_tangent.w;
-        const vec2 xy = texture(t_normal, v_uv * numbers.x).rg * 2.0 - 1.0;
+        const vec2 xy = texture(t_normal, v_uv * numbers.x, eye[0].w).rg * 2.0 - 1.0;
         n = normalize(t * xy.x + b * xy.y + n * sqrt(max(1.0 - dot(xy, xy), 0.0)));
     }
     if (dot(flat_n, to_eye) < 0.0) n = -n; // (a double sided surface's back)
 
     // Specular: red the reflectance, green the gloss, blue (METAL_MASK) how much it is metal.
-    const vec3 s = texture(t_specular, v_uv * shine.y).rgb;
+    const vec3 s = texture(t_specular, v_uv * shine.y, eye[0].w).rgb;
     const float reflectance = clamp(s.r * shine.x, 0.0, 1.0), gloss = min(s.g * shine.z, 0.996);
     const float metal = (has & METAL_MASK) != 0u ? s.b : (has & DIELECTRIC) != 0u ? 0.0 : 1.0;
     const float grazing = squared(squared(1.0 - clamp(dot(n, to_eye), 0.0, 1.0))) * (1.0 - clamp(dot(n, to_eye), 0.0, 1.0));
@@ -173,5 +173,5 @@ void main() {
     if (look.w > 0.5) color = albedo * cover;
     else color = color * (2.51 * color + 0.03) / (color * (2.43 * color + 0.59) + 0.14);
     if (look.z < 0.5) color = pow(clamp(color, 0.0, 1.0), vec3(1.0 / 2.2));
-    o_color = vec4(color, cover);
+    o_color = vec4(color, eye[1].w > 0.5 && (has & BLENDED) == 0u ? gl_FragCoord.z : cover);
 }

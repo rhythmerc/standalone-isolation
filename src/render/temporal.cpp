@@ -1,0 +1,198 @@
+#include "render/temporal.h"
+
+#include "render/shaders/spirv/temporal_frag.h"
+#include "render/shaders/spirv/temporal_motion_frag.h"
+#include "render/shaders/spirv/temporal_vert.h"
+#include "render/shaders/spirv/temporal_vert_multiview.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <stdexcept>
+#include <utility>
+
+namespace iso {
+namespace {
+
+float halton(unsigned i, unsigned base) {
+    float f = 1, r = 0;
+    for (; i > 0; i /= base) f /= float(base), r += f * float(i % base);
+    return r;
+}
+
+// Clip space of `now` -> of `last`. In double throughout, and from the eye: an error of a twentieth of a pixel a frame is
+// half a pixel over the ten frames a history holds.
+gr::Mat4 between(const gr::Mat4& now, const gr::Mat4& last, const gr::Vec3& eye) {
+    double a[4][8], b[4][4];
+    const double e[3] = {double(eye.x), double(eye.y), double(eye.z)};
+    for (int i = 0; i < 4; i++) {
+        for (int k = 0; k < 4; k++) a[i][k] = double(now.at(i, k)), b[i][k] = double(last.at(i, k)), a[i][4 + k] = i == k;
+        for (int k = 0; k < 3; k++) a[i][3] += double(now.at(i, k)) * e[k], b[i][3] += double(last.at(i, k)) * e[k];
+    }
+    for (int c = 0; c < 4; c++) { // Gauss and Jordan
+        int most = c;
+        for (int i = c + 1; i < 4; i++) if (std::abs(a[i][c]) > std::abs(a[most][c])) most = i;
+        for (int k = 0; k < 8; k++) std::swap(a[c][k], a[most][k]);
+        const double by = a[c][c] != 0 ? 1 / a[c][c] : 0;
+        for (double& v : a[c]) v *= by;
+        for (int i = 0; i < 4; i++) {
+            const double f = i == c ? 0 : a[i][c];
+            for (int k = 0; k < 8; k++) a[i][k] -= f * a[c][k];
+        }
+    }
+    gr::Mat4 out;
+    for (int i = 0; i < 4; i++)
+        for (int k = 0; k < 4; k++) {
+            double sum = 0;
+            for (int j = 0; j < 4; j++) sum += b[i][j] * a[j][4 + k];
+            out.at(i, k) = float(sum);
+        }
+    return out;
+}
+
+[[noreturn]] void fail(const char* what) { throw std::runtime_error(std::string("temporal antialiasing: ") + what + ": " + SDL_GetError()); }
+
+} // namespace
+
+Temporal::Temporal(gr::GpuContext& gpu, SDL_GPUTextureFormat target, bool srgb, int views, int width, int height) : gpu_(gpu), srgb_(srgb), views_(views), w_(width), h_(height) {
+    SDL_GPUDevice* device = gpu.device();
+    const SDL_GPUTextureCreateInfo ti{SDL_GPU_TEXTURETYPE_2D_ARRAY, kColor, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER, Uint32(w_), Uint32(h_), Uint32(views_), 1, SDL_GPU_SAMPLECOUNT_1, 0};
+    for (SDL_GPUTexture** t : {&color_, &history_[0], &history_[1]})
+        if (!(*t = SDL_CreateGPUTexture(device, &ti))) fail("a picture");
+    SDL_GPUSamplerCreateInfo si{};
+    si.address_mode_u = si.address_mode_v = si.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    point_ = SDL_CreateGPUSampler(device, &si);
+    si.min_filter = si.mag_filter = SDL_GPU_FILTER_LINEAR;
+    linear_ = SDL_CreateGPUSampler(device, &si);
+    SDL_GPUShader* vs = views_ > 1 ? gpu.create_shader({shaders::temporal_vert_multiview_spv, sizeof shaders::temporal_vert_multiview_spv, "", "", "", ""}, true, 0, 0)
+                                   : gpu.create_shader({shaders::temporal_vert_spv, sizeof shaders::temporal_vert_spv, "", "", "", ""}, true, 0, 0);
+    SDL_GPUShader* fs = gpu.create_shader({shaders::temporal_frag_spv, sizeof shaders::temporal_frag_spv, "", "", "", ""}, false, 2, 1);
+    if (!point_ || !linear_ || !vs || !fs) fail("a shader");
+    SDL_GPUColorTargetDescription targets[2] = {};
+    targets[0].format = target;
+    targets[1].format = kColor;
+    SDL_GPUGraphicsPipelineCreateInfo info{};
+    info.vertex_shader = vs;
+    info.fragment_shader = fs;
+    info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+    info.target_info.color_target_descriptions = targets;
+    info.target_info.num_color_targets = 2;
+#ifdef SDL_PROP_GPU_GRAPHICSPIPELINE_CREATE_VIEW_COUNT_NUMBER
+    if (views_ > 1) {
+        info.props = SDL_CreateProperties();
+        SDL_SetNumberProperty(info.props, SDL_PROP_GPU_GRAPHICSPIPELINE_CREATE_VIEW_COUNT_NUMBER, views_);
+    }
+#endif
+    pipeline_ = SDL_CreateGPUGraphicsPipeline(device, &info);
+    if (info.props) SDL_DestroyProperties(info.props);
+    SDL_ReleaseGPUShader(device, vs);
+    SDL_ReleaseGPUShader(device, fs);
+    if (!pipeline_) fail("its pipeline");
+}
+
+Temporal::~Temporal() {
+    SDL_GPUDevice* device = gpu_.device();
+    for (SDL_GPUTexture* t : {color_, history_[0], history_[1]}) SDL_ReleaseGPUTexture(device, t);
+    for (SDL_GPUSampler* s : {point_, linear_}) SDL_ReleaseGPUSampler(device, s);
+    for (SDL_GPUGraphicsPipeline* p : {pipeline_, motion_}) if (p) SDL_ReleaseGPUGraphicsPipeline(device, p);
+}
+
+Views Temporal::jittered(const Views& views, const TemporalOptions& options) {
+    const unsigned i = step_++ % 16 + 1; // (sixteen places of Halton's sequence)
+    const float spread = options.spread >= 0 ? options.spread : gpu_.msaa() > 1 ? 0.5f : 1.0f;
+    const float x = (halton(i, 2) - 0.5f) * spread * 2 / float(w_), y = (halton(i, 3) - 0.5f) * spread * 2 / float(h_);
+    Views out = views;
+    for (gr::Mat4& m : out.view_proj)
+        for (int k = 0; k < 4; k++) m.at(0, k) += x * m.at(3, k), m.at(1, k) += y * m.at(3, k);
+    return out;
+}
+
+void Temporal::motion(SDL_GPUCommandBuffer* cmd, const Views& views, SDL_GPUTexture* motion, SDL_GPUTexture* depth, SDL_GPUTextureFormat motion_format, SDL_GPUTextureFormat depth_format, int width, int height) {
+#ifdef SDL_PROP_GPU_GRAPHICSPIPELINE_CREATE_VIEW_COUNT_NUMBER
+    SDL_GPUDevice* device = gpu_.device();
+    if (!motion_) {
+        SDL_GPUShader* vs = gpu_.create_shader({shaders::temporal_vert_multiview_spv, sizeof shaders::temporal_vert_multiview_spv, "", "", "", ""}, true, 0, 0);
+        SDL_GPUShader* fs = gpu_.create_shader({shaders::temporal_motion_frag_spv, sizeof shaders::temporal_motion_frag_spv, "", "", "", ""}, false, 1, 1);
+        if (!vs || !fs) fail("the motion's shader");
+        SDL_GPUColorTargetDescription target{};
+        target.format = motion_format;
+        SDL_GPUGraphicsPipelineCreateInfo info{};
+        info.vertex_shader = vs;
+        info.fragment_shader = fs;
+        info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+        info.depth_stencil_state.enable_depth_test = info.depth_stencil_state.enable_depth_write = true;
+        info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_ALWAYS;
+        info.target_info = {&target, 1, depth_format, true, 0, 0, 0};
+        info.props = SDL_CreateProperties();
+        SDL_SetNumberProperty(info.props, SDL_PROP_GPU_GRAPHICSPIPELINE_CREATE_VIEW_COUNT_NUMBER, 2);
+        motion_ = SDL_CreateGPUGraphicsPipeline(device, &info);
+        SDL_DestroyProperties(info.props);
+        SDL_ReleaseGPUShader(device, vs);
+        SDL_ReleaseGPUShader(device, fs);
+        if (!motion_) fail("the motion's pipeline");
+    }
+    SDL_GPUColorTargetInfo c{};
+    c.texture = motion;
+    c.load_op = SDL_GPU_LOADOP_DONT_CARE;
+    c.store_op = SDL_GPU_STOREOP_STORE;
+    SDL_GPUDepthStencilTargetInfo d{};
+    d.texture = depth;
+    d.load_op = SDL_GPU_LOADOP_CLEAR;
+    d.store_op = SDL_GPU_STOREOP_STORE;
+    d.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
+    d.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+    SDL_GPURenderPass* pass = SDL_BeginGPURenderPassWithViews(cmd, &c, 1, &d, 2);
+    if (!pass) fail("the motion's pass");
+    struct { float was_at[2][16], texel[4]; } u{};
+    for (int v = 0; v < 2; v++) {
+        const gr::Mat4 m = between(views.view_proj[v], (valid_ ? before_ : views).view_proj[v], views.eye[v]);
+        std::memcpy(u.was_at[v], &m, sizeof u.was_at[v]);
+    }
+    u.texel[0] = 1 / float(width), u.texel[1] = 1 / float(height);
+    SDL_BindGPUGraphicsPipeline(pass, motion_);
+    const SDL_GPUTextureSamplerBinding picture{color_, point_};
+    SDL_BindGPUFragmentSamplers(pass, 0, &picture, 1);
+    SDL_PushGPUFragmentUniformData(cmd, 0, &u, sizeof u);
+    SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+    SDL_EndGPURenderPass(pass);
+#else
+    (void)cmd, (void)views, (void)motion, (void)depth, (void)motion_format, (void)depth_format, (void)width, (void)height;
+#endif
+}
+
+void Temporal::resolve(SDL_GPUCommandBuffer* cmd, const Views& views, SDL_GPUTexture* target, const TemporalOptions& options) {
+    const int next = 1 - last_;
+    SDL_GPUColorTargetInfo targets[2] = {};
+    targets[0].texture = target;
+    targets[1].texture = history_[next];
+    for (SDL_GPUColorTargetInfo& t : targets) t.load_op = SDL_GPU_LOADOP_DONT_CARE, t.store_op = SDL_GPU_STOREOP_STORE; // every pixel is written
+#ifdef SDL_PROP_GPU_GRAPHICSPIPELINE_CREATE_VIEW_COUNT_NUMBER
+    SDL_GPURenderPass* pass = views_ > 1 ? SDL_BeginGPURenderPassWithViews(cmd, targets, 2, nullptr, Uint32(views_)) : SDL_BeginGPURenderPass(cmd, targets, 2, nullptr);
+#else
+    SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, targets, 2, nullptr);
+#endif
+    if (!pass) fail("its pass");
+    struct { float was_at[2][16], size[4], share[4], reach[4], motion[4]; } u{};
+    for (int v = 0; v < 2; v++) {
+        const int e = v < views.count ? v : 0;
+        const gr::Mat4 m = between(views.view_proj[e], before_.view_proj[e], views.eye[e]);
+        std::memcpy(u.was_at[v], &m, sizeof u.was_at[v]);
+    }
+    const float size[4] = {float(w_), float(h_), 1 / float(w_), 1 / float(h_)};
+    const float share[4] = {options.blend, options.fresh, valid_ ? 1.0f : 0.0f, srgb_ ? 1.0f : 0.0f}, reach[4] = {options.trusted, options.clamp, options.floor, options.sharp ? 1.0f : 0.0f};
+    std::memcpy(u.size, size, sizeof size);
+    std::memcpy(u.share, share, sizeof share);
+    std::memcpy(u.reach, reach, sizeof reach);
+    u.motion[0] = options.moving, u.motion[1] = 1 / std::max(options.speed, 1e-3f);
+    SDL_BindGPUGraphicsPipeline(pass, pipeline_);
+    const SDL_GPUTextureSamplerBinding pictures[2] = {{color_, point_}, {history_[last_], linear_}};
+    SDL_BindGPUFragmentSamplers(pass, 0, pictures, 2);
+    SDL_PushGPUFragmentUniformData(cmd, 0, &u, sizeof u);
+    SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+    SDL_EndGPURenderPass(pass);
+    last_ = next;
+    before_ = views;
+    valid_ = true;
+}
+
+} // namespace iso

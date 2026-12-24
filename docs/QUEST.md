@@ -19,7 +19,11 @@ The headset in developer mode, connected to adb (USB, or `adb connect <address>:
     tools/quest.sh run tech_hub --at 31.3,20.83,-0.9 --heading 90
     tools/quest.sh log
 
-`run` writes the options, the viewer's own, to `args.txt` in the app's files; the app adds `--xr --foveation 2` before them.
+`run` writes the options, the viewer's own, to `args.txt` in the app's files; the app adds
+`--xr --foveation 2 --msaa 2 --space-warp` before them.
+In the headset: the left stick walks, the right one turns and
+rises; A the next strength of the temporal blending, X that off and on, B space warp off and on.
+
 Its messages are in `viewer.log` there: every two seconds the frames drawn a second, the GPU's time, the CPU's, the draws.
 
 The GPU's time a drawn frame is the share of time it was busy over the frames drawn, the compositor's work in it. The
@@ -39,6 +43,15 @@ and 430k triangles. One view, the headset lying as it was: not the worst of the 
 | the same, MSAA 2x | 36 | 18.7 ms |
 | the same, MSAA 4x, eyes at 0.8 | 36 | 17 ms |
 | the same, MSAA 4x, no lights at all | 36 | 11 ms |
+
+With temporal antialiasing, at 1680 x 1760 (these a little later, the clocks at 545 to 640 MHz):
+
+| | Drawn a second | GPU, a drawn frame |
+|---|---|---|
+| MSAA 4x, foveation 2, no temporal antialiasing | 36 | 20 to 22 ms |
+| MSAA 2x, foveation 2, temporal antialiasing | 36 | 21 to 22 ms |
+| the same without foveation | 36 | 22 to 23 ms |
+| **the same with foveation 2 and space warp (the app's own setting)** | 36, shown at 72 | 22 to 23 ms |
 
 - Recording a frame takes 4.6 ms of the CPU, 2.7 of it culling.
 - The GPU reads the game's BC textures as they are (632 of tech_hub's 687; the others are not in blocks we read so).
