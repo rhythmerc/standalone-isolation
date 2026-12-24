@@ -11,7 +11,7 @@ namespace iso {
 std::vector<std::string> Display::options() const {
     return {"--msaa", std::to_string(msaa), taa ? "--taa" : "--no-taa", upscale ? "--upscale" : "--no-upscale", "--taa-fall", std::to_string(fall), "--taa-blend", std::to_string(blend), "--eye-scale", std::to_string(scale), dynamic ? "--dynamic" : "--no-dynamic", "--dynamic-least", std::to_string(least),
             "--sharpen", sharpening == Sharpening::Rcas ? "rcas" : sharpening == Sharpening::Qsr ? "qsr" : "off", "--rcas", std::to_string(rcas), qsr_quality ? "--qsr-quality" : "--qsr-fast",
-            space_warp ? "--space-warp" : "--no-space-warp", "--foveation", std::to_string(foveation),
+            space_warp ? "--space-warp" : "--no-space-warp", "--foveation", std::to_string(foveation), "--reflections", reflections == 0 ? "off" : reflections == 1 ? "game" : "room",
             "--turn", comfort.snap ? "snap" : "smooth", "--turn-step", std::to_string(comfort.step), "--turn-speed", std::to_string(comfort.turn_speed), comfort.body ? "--body" : "--no-body"};
 }
 
@@ -143,6 +143,11 @@ bool DebugPanel::draw(Display& d, const Facts& facts, const Pointer& pointer, in
     }
     row("Own body");
     ImGui::Checkbox("##body", &d.comfort.body);
+    ImGui::SameLine(at + 90), ImGui::TextUnformatted("Reflections"), ImGui::SameLine(0, 30);
+    ImGui::PushID("reflections");
+    for (int n = 0; n < 3; n++) if (choice(n == 0 ? "Off" : n == 1 ? "Game's" : "In the room", d.reflections == n)) d.reflections = n;
+    ImGui::PopID();
+    ImGui::NewLine();
     ImGui::Spacing();
     if (ImGui::Button("Defaults")) d = {}, scale_ = 0;
     ImGui::SameLine(at), ImGui::AlignTextToFramePadding(), ImGui::TextDisabled("Kept for the next start. Closed as it was opened.");

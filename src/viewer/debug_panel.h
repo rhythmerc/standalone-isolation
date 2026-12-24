@@ -27,6 +27,7 @@ struct Display {
     bool qsr_quality = true; // else its fast filter
     bool space_warp = true;
     int foveation = 3;
+    int reflections = 2;             // none, as the game has them, as if on the room's walls (render/level_renderer.h)
     Comfort comfort;         // turning, in the running game
     std::vector<std::string> options() const; // the viewer's options that give this
     bool operator==(const Display&) const = default;

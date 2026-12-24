@@ -20,6 +20,7 @@ layout(location = 3) in vec2 v_uv;
 layout(location = 4) in mediump vec4 v_color;
 layout(location = 5) in mediump vec4 v_scale;
 layout(location = 6) in mediump vec2 v_weight;
+layout(location = 7) flat in int v_room;
 layout(location = 0) out vec4 o_color;
 
 layout(set = 2, binding = 0) uniform mediump sampler2D t_diffuse;
@@ -29,6 +30,7 @@ layout(set = 2, binding = 3) uniform mediump sampler2D t_alpha;
 layout(set = 2, binding = 4) uniform mediump sampler2D t_dirt;
 layout(set = 2, binding = 5) uniform mediump sampler2D t_noise; // breaks the dirt's edge up
 layout(set = 2, binding = 6) uniform mediump sampler2D t_gobos; // the pictures in spotlights' beams, 8 x 8 of 128 texels
+layout(set = 2, binding = 7) uniform mediump samplerCubeArray t_cubes; // the rooms', then the materials' own
 
 struct Light {
     vec4 place;             // position, how far it reaches
@@ -39,14 +41,16 @@ struct Light {
     vec4 across;            // a spot's: with `up`, -1 to 1 over its beam a metre ahead; its picture's number from 1, or none
     mediump vec4 up;        // and how near it begins
 };
-layout(std430, set = 2, binding = 7) readonly buffer Lights { Light lights[]; };
-layout(std430, set = 2, binding = 8) readonly buffer Cells { uvec2 cells[]; }; // first, count
-layout(std430, set = 2, binding = 9) readonly buffer Lists { uvec4 lists[]; }; // a cell's lights: the ball that holds all it lights (its radius in half precision, the lower 16 bits of w), the light's number above
+layout(std430, set = 2, binding = 8) readonly buffer Lights { Light lights[]; };
+layout(std430, set = 2, binding = 9) readonly buffer Cells { uvec2 cells[]; }; // first, count
+layout(std430, set = 2, binding = 10) readonly buffer Lists { uvec4 lists[]; }; // a cell's lights: the ball that holds all it lights (its radius in half precision, the lower 16 bits of w), the light's number above
+struct Room { vec4 at, low, high; mediump vec4 color; }; // where its cube was taken (w: its walls are known), its walls, its color and glow
+layout(std430, set = 2, binding = 11) readonly buffer Rooms { Room rooms[]; }; // as in t_cubes
 
 layout(set = 3, binding = 0) uniform Frame {
     vec4 eye[2]; // w: the pictures' mip bias; 1: the depth goes into the alpha of what is not blended
     vec4 grid_origin; // and a cell's size
-    ivec4 grid_size;
+    ivec4 grid_size; // and reflections: 0 none, 1 as if far away, 2 as if on the room's walls
     mediump vec4 look; // exposure, ambient, 1: the target encodes sRGB itself, 1: albedo alone
 };
 layout(set = 3, binding = 1) uniform Material {
@@ -57,9 +61,9 @@ layout(set = 3, binding = 1) uniform Material {
     mediump vec4 glass;    // a pane's tint and density
     vec4 dirt;     // UV scale, its noise's, how much it is there or how much it dulls (DIRT_OVER, else), how dark it is where little light gets
     mediump vec4 shade;    // the color where little light gets; the noise's strength
-    uvec4 flags;
+    uvec4 flags;   // and its own cube's number, how much of what it mirrors is light by itself, how strong that is
 };
-const uint NORMAL = 1u, DIELECTRIC = 2u, METAL_MASK = 4u, EMISSIVE = 8u, ALPHA_MAP = 16u, ALPHA_RED = 32u, GLASS = 64u, VERTEX_COLOR = 128u, GRAY = 256u, BLENDED = 512u, EYE = 1024u, DIRT = 2048u, DIRT_OVER = 4096u, NOISE = 8192u, SHADED = 16384u, NOISE_CUTS = 32768u, VERTEX_ALPHA = 65536u, DECAL_CUTS = 131072u, COATED = 262144u;
+const uint NORMAL = 1u, DIELECTRIC = 2u, METAL_MASK = 4u, EMISSIVE = 8u, ALPHA_MAP = 16u, ALPHA_RED = 32u, GLASS = 64u, VERTEX_COLOR = 128u, GRAY = 256u, BLENDED = 512u, EYE = 1024u, DIRT = 2048u, DIRT_OVER = 4096u, NOISE = 8192u, SHADED = 16384u, NOISE_CUTS = 32768u, VERTEX_ALPHA = 65536u, DECAL_CUTS = 131072u, COATED = 262144u, MIRRORS = 524288u;
 
 half brightness(half3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
 float squared(float x) { return x * x; }
@@ -250,19 +254,39 @@ void main() {
             if (shape.w > 0.0 && n_l > 0.0) gleam += color * held(min(n_l * lobe(dot(n, normalize(vec3(w) + to_eye)), gloss_here), 5000.0));
         }
     }
+    // The room in it, from the cube taken there. As the game has it this is a part of the surface's own color: it is lit, or
+    // dark, with the room (and hardly ever light by itself).
+    half3 room = vec3(0.0), glow = vec3(0.0);
+    if ((has & MIRRORS) != 0u && grid_size.w > 0) {
+        const uint id = v_room >= 0 ? uint(v_room) : flags.y;
+        vec3 way = reflect(-to_eye, n) + 1e-5; // (no part of it 0)
+        const vec4 taken = rooms[id].at;
+        if (grid_size.w > 1 && taken.w > 0.5) { // where it meets the walls, seen from where the cube was taken
+            const vec3 low = rooms[id].low.xyz, high = rooms[id].high.xyz, from = clamp(v_pos, low, high);
+            const vec3 far = max((high - from) * sign(way), (low - from) * sign(way)) / max(abs(way), vec3(1e-4));
+            way = from + way * min(far.x, min(far.y, far.z)) - taken.xyz;
+        }
+        const half4 color = rooms[id].color;
+        const half3 seen = textureLod(t_cubes, vec4(way, float(id)), log2(0.765625 - 0.75 * gloss) + 5.66667).rgb;
+        room = min(seen * seen * reflected * color.rgb * uintBitsToFloat(flags.w), vec3(2.0));
+        glow = room * color.a * uintBitsToFloat(flags.z);
+    }
+    if ((has & (GLASS | BLENDED)) != (GLASS | BLENDED)) diffuse += room;
     half cover = 1.0;
     if ((has & GLASS) != 0u && (has & BLENDED) != 0u) {
         // A pane: what comes through it is tinted and dimmed, dirt covers it. (Its color comes ready for its cover.)
         const half n_v = clamp(dot(n, to_eye), 0.0, 1.0);
         const half3 straight = pow(max(glass.rgb, vec3(0.001)), vec3(glass.w)), through = pow(straight, vec3(1.0 / (n_v * n_v * 0.255 + 0.745)));
         diffuse += through * ((1.0 - alpha) * (1.0 - brightness(straight)) * (1.0 - mirror) * numbers.w);
-        cover = mix(1.0 - brightness(through) * (1.0 - mirror), 1.0, alpha);
+        cover = min(mix(1.0 - brightness(through) * (1.0 - mirror), 1.0, alpha) + brightness(room), 1.0);
+        diffuse += room;
     } else if ((has & BLENDED) != 0u) {
         cover = clamp(alpha, 0.0, 1.0);
         diffuse *= cover;
         gleam *= cover;
+        glow *= cover;
     }
-    half3 color = (diffuse * lit + reflected * gleam) * look.x;
+    half3 color = (diffuse * lit + reflected * gleam + glow) * look.x;
     if ((has & EMISSIVE) != 0u) color += diffuse * emission.rgb * (alpha * look.x);
     color = min(color, vec3(100.0)); // (its square has to fit)
     if (look.w > 0.5) color = albedo * cover;

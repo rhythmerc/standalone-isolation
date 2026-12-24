@@ -106,10 +106,15 @@ Options read_options(int argc, char** argv) {
         else if (a == "--body") o.comfort.body = true;
         else if (a == "--no-body") o.comfort.body = false;
         else if (a == "--albedo") o.look.albedo = true;
+        else if (a == "--reflections") {
+            const std::string how = next();
+            if (how != "off" && how != "game" && how != "room") throw std::runtime_error("--reflections off, game or room");
+            o.look.reflections = how == "off" ? Reflections::Off : how == "game" ? Reflections::AsGame : Reflections::InRoom;
+        }
         else if (a[0] == '-') throw std::runtime_error("unknown option " + a);
         else o.level = a;
     }
-    if (o.level.empty() && o.game.empty()) throw std::runtime_error("viewer <level folder> [--at x,y,z] [--heading d] [--pitch d] [--exposure e] [--ambient a] [--albedo] [--shot out.ppm] [--no-occlusion] [--no-lods] [--no-face-culling] [--lod-scale s] [--check-culling spots] [--taa] [--taa-blend share] [--taa-fall f] [--sharpen off|rcas|qsr] [--rcas strength] [--check-shimmer spots] [--xr [--full-rate] [--eye-scale s] [--foveation 0..3] [--turn snap|smooth] [--turn-step degrees] [--turn-speed degrees] [--body] [--space-warp] [--upscale] [--dynamic] [--dynamic-least scale] [--part scale] [--check-dynamic] [--panel] [--check-display]]");
+    if (o.level.empty() && o.game.empty()) throw std::runtime_error("viewer <level folder> [--at x,y,z] [--heading d] [--pitch d] [--exposure e] [--ambient a] [--albedo] [--reflections off|game|room] [--shot out.ppm] [--no-occlusion] [--no-lods] [--no-face-culling] [--lod-scale s] [--check-culling spots] [--taa] [--taa-blend share] [--taa-fall f] [--sharpen off|rcas|qsr] [--rcas strength] [--check-shimmer spots] [--xr [--full-rate] [--eye-scale s] [--foveation 0..3] [--turn snap|smooth] [--turn-step degrees] [--turn-speed degrees] [--body] [--space-warp] [--upscale] [--dynamic] [--dynamic-least scale] [--part scale] [--check-dynamic] [--panel] [--check-display]]");
     if (o.sharpening == Sharpening::Rcas) o.temporal.sharpen = o.rcas;
     return o;
 }
@@ -299,7 +304,7 @@ int run_headset(Options& o) {
     o.look.bias = o.temporal.bias;
     Display display, wanted;
     wanted.msaa = o.msaa, wanted.taa = o.taa, wanted.fall = o.temporal.fall, wanted.blend = o.temporal.blend, wanted.scale = o.eye_scale, wanted.upscale = o.upscale, wanted.dynamic = o.dynamic, wanted.least = o.dynamic_least;
-    wanted.sharpening = o.sharpening, wanted.rcas = o.rcas, wanted.qsr_quality = o.qsr_quality, wanted.space_warp = o.space_warp, wanted.foveation = o.foveation, wanted.comfort = o.comfort;
+    wanted.sharpening = o.sharpening, wanted.rcas = o.rcas, wanted.qsr_quality = o.qsr_quality, wanted.space_warp = o.space_warp, wanted.foveation = o.foveation, wanted.reflections = int(o.look.reflections), wanted.comfort = o.comfort;
     wanted.msaa = gpu->msaa();
     DebugPanel::Facts facts;
     facts.width = session->eye(0).width, facts.height = session->eye(0).height, facts.msaa = gpu->msaa_levels(), facts.qsr = session->can_sharpen();
@@ -380,6 +385,7 @@ int run_headset(Options& o) {
         o.temporal.sharpen = display.sharpening == Sharpening::Rcas ? display.rcas : 0;
         settings.sharpening = display.sharpening == Sharpening::Qsr ? display.qsr_quality ? 2 : 1 : 0;
         settings.space_warp = display.space_warp, settings.foveation = display.foveation;
+        o.look.reflections = Reflections(display.reflections);
         session->set_settings(settings);
         std::printf("display: %d x %d", w, h);
         for (const std::string& option : display.options()) std::printf(" %s", option.c_str());

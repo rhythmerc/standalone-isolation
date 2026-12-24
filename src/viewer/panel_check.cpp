@@ -45,12 +45,13 @@ int main() {
         expect("QSR fast", [](Display& w) { w.qsr_quality = false; }, [&] { click(279, 391); });
         expect("space warp off", [](Display& w) { w.space_warp = false; }, [&] { click(279, 436); });
         expect("foveation medium", [](Display& w) { w.foveation = 2; }, [&] { click(533, 481); });
+        expect("reflections, the game's", [](Display& w) { w.reflections = 1; }, [&] { click(692, 625); });
         expect("resolution, held: not yet", [](Display&) {}, [&] { for (int i = 0; i < 12; i++) frame(650 - float(i) * 40, 256, i >= 3); });
         expect("resolution, let go: 50%", [](Display& w) { w.scale = 0.5f; }, [&] { for (int i = 0; i < 3; i++) frame(210, 256, false); });
         const int before = changes;
         expect("the pointer passing over", [](Display&) {}, [&] { for (int i = 0; i < 60; i++) frame(float(i) * 20, float(i) * 11, false); });
         wrong += changes != before;
-        expect("defaults", [](Display& w) { w = {}; }, [&] { click(80, 533); });
+        expect("defaults", [](Display& w) { w = {}; }, [&] { click(80, 676); });
     }
     SDL_DestroyRenderer(renderer);
     SDL_DestroySurface(surface);

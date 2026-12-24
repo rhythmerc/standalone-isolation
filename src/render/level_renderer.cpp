@@ -34,7 +34,7 @@ static_assert(sizeof(Vertex) == 32);
 struct Skin { std::array<uint8_t, 4> bones, weights; };
 constexpr Uint32 kMostMovers = 1024;
 constexpr Uint32 kMostBones = 7200, kMostFigureParts = 4096; // (the first as the game has it)
-enum Flag : Uint32 { Normal = 1, Dielectric = 2, MetalMask = 4, Emissive = 8, AlphaMap = 16, AlphaRed = 32, Glass = 64, VertexColor = 128, Gray = 256, IsBlended = 512, Eye = 1024, Dirt = 2048, DirtOver = 4096, Noise = 8192, Shaded = 16384, NoiseCuts = 32768, VertexAlpha = 65536, DecalCuts = 131072, Coated = 262144 }; // level.frag's
+enum Flag : Uint32 { Normal = 1, Dielectric = 2, MetalMask = 4, Emissive = 8, AlphaMap = 16, AlphaRed = 32, Glass = 64, VertexColor = 128, Gray = 256, IsBlended = 512, Eye = 1024, Dirt = 2048, DirtOver = 4096, Noise = 8192, Shaded = 16384, NoiseCuts = 32768, VertexAlpha = 65536, DecalCuts = 131072, Coated = 262144, Mirrors = 524288 }; // level.frag's
 
 int8_t packed(float x) { return int8_t(std::lround(std::clamp(x, -1.0f, 1.0f) * 127)); }
 
@@ -183,6 +183,78 @@ void LevelRenderer::load_gobos(gr::Uploader& up) {
     textures_.push_back(gobos_);
 }
 
+// Every room's cube, then those that materials name themselves, in one array: which one is an instance's choice, so that it breaks no batch.
+void LevelRenderer::load_cubes(gr::Uploader& up, const Rooms& rooms) {
+    constexpr uint32_t kSide = 128, kMips = 7; // (as all of the game's are; one of another size is left out)
+    struct Record { float at[4], low[4], high[4], color[4]; }; // level.frag's
+    std::vector<Record> records;
+    std::vector<Uint8> texels;
+    const size_t cube_bytes = [] { size_t n = 0; for (uint32_t m = 0; m < kMips; m++) n += size_t(kSide >> m) * (kSide >> m) * 24; return n; }();
+    auto add = [&](const TexturePack& pack, int index, const Record& record) {
+        if (index >= 0 && size_t(index) < pack.textures.size())
+            if (Cube c = decode_cube(pack, pack.textures[size_t(index)]); c.side == kSide) {
+                c.mips.resize(std::min<size_t>(c.mips.size(), kMips));
+                for (size_t m = c.mips.size(); m < kMips; m++) { // (one without its smaller ones)
+                    const size_t side = kSide >> m;
+                    const std::vector<Uint8>& of = c.mips[m - 1];
+                    std::vector<Uint8> made(side * side * 24);
+                    for (size_t f = 0; f < 6; f++) for (size_t y = 0; y < side; y++) for (size_t x = 0; x < side; x++) for (size_t k = 0; k < 4; k++) {
+                        const size_t at = (f * side * 2 + y * 2) * side * 2 + x * 2;
+                        made[((f * side + y) * side + x) * 4 + k] = Uint8((of[at * 4 + k] + of[at * 4 + 4 + k] + of[(at + side * 2) * 4 + k] + of[(at + side * 2) * 4 + 4 + k] + 2) / 4);
+                    }
+                    c.mips.push_back(std::move(made));
+                }
+                for (const auto& mip : c.mips) texels.insert(texels.end(), mip.begin(), mip.end());
+                records.push_back(record);
+                return;
+            }
+        texels.resize(texels.size() + cube_bytes); // (black: nothing is mirrored)
+        records.push_back(record);
+    };
+    for (const Room& r : rooms.rooms)
+        add(own_, r.texture, {{r.at[0], r.at[1], r.at[2], r.low != r.high ? 1.0f : 0.0f}, {r.low[0], r.low[1], r.low[2], 0}, {r.high[0], r.high[1], r.high[2], 0}, {r.color[0], r.color[1], r.color[2], r.glow}});
+    for (size_t m = 0; m < materials_.materials.size(); m++) {
+        const Shader& s = materials_.shaders[size_t(materials_.materials[m].shader)];
+        const TextureRef* t = s.family == 17 && (s.features >> 31 & 1) ? materials_.texture(m, 7) : nullptr;
+        if (t && cube_at_.try_emplace({t->source, t->index}, int(records.size())).second) add(t->source ? shared_ : own_, t->index, {{}, {}, {}, {1, 1, 1, 1}});
+    }
+    if (records.empty()) add(own_, -1, {});
+    rooms_ = up.buffer(SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, records.data(), Uint32(records.size() * sizeof(Record)));
+
+    SDL_GPUTextureCreateInfo info{};
+    info.type = SDL_GPU_TEXTURETYPE_CUBE_ARRAY;
+    info.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    info.width = info.height = kSide;
+    info.layer_count_or_depth = Uint32(records.size() * 6);
+    info.num_levels = kMips;
+    if (!(cubes_ = SDL_CreateGPUTexture(gpu_.device(), &info))) fail("the rooms' cubes");
+    textures_.push_back(cubes_);
+    constexpr size_t kAtOnce = 32; // cubes
+    const SDL_GPUTransferBufferCreateInfo ti{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, Uint32(std::min(records.size(), kAtOnce) * cube_bytes), 0};
+    SDL_GPUTransferBuffer* const staging = SDL_CreateGPUTransferBuffer(gpu_.device(), &ti);
+    for (size_t first = 0; first < records.size(); first += kAtOnce) {
+        const size_t count = std::min(records.size() - first, kAtOnce);
+        void* const to = staging ? SDL_MapGPUTransferBuffer(gpu_.device(), staging, true) : nullptr;
+        SDL_GPUCommandBuffer* const cmd = to ? SDL_AcquireGPUCommandBuffer(gpu_.device()) : nullptr;
+        if (!cmd) fail("the rooms' cubes");
+        std::memcpy(to, texels.data() + first * cube_bytes, count * cube_bytes);
+        SDL_UnmapGPUTransferBuffer(gpu_.device(), staging);
+        SDL_GPUCopyPass* const copy = SDL_BeginGPUCopyPass(cmd);
+        size_t at = 0;
+        for (size_t c = 0; c < count; c++) for (uint32_t m = 0; m < kMips; m++) for (Uint32 f = 0; f < 6; f++) {
+            const Uint32 side = kSide >> m;
+            const SDL_GPUTextureTransferInfo from{staging, Uint32(at), side, side};
+            const SDL_GPUTextureRegion region{cubes_, m, Uint32(first + c) * 6 + f, 0, 0, 0, side, side, 1};
+            SDL_UploadToGPUTexture(copy, &from, &region, false);
+            at += size_t(side) * side * 4;
+        }
+        SDL_EndGPUCopyPass(copy);
+        if (!SDL_SubmitGPUCommandBuffer(cmd)) fail("the rooms' cubes");
+    }
+    SDL_ReleaseGPUTransferBuffer(gpu_.device(), staging);
+}
+
 int LevelRenderer::surface(gr::Uploader& up, int material) {
     const auto [found, fresh] = surface_of_.try_emplace(material, int(surfaces_.size()));
     if (!fresh) return found->second;
@@ -263,6 +335,11 @@ int LevelRenderer::surface(gr::Uploader& up, int material) {
         const float *shade = feature(34) ? materials_.vertex_parameter(m, 28, 3) : nullptr, *strength = materials_.vertex_parameter(m, 40, 1);
         if (shade) flags |= Shaded, std::copy_n(shade, 3, s.shade);
         s.shade[3] = strength ? *strength : 1;
+    }
+    if (const TextureRef* t = f.family == 17 && feature(31) ? materials_.texture(m, 7) : nullptr) {
+        flags |= Mirrors;
+        s.flags[1] = Uint32(cube_at_.at({t->source, t->index}));
+        s.flags[2] = std::bit_cast<Uint32>(number(24, 0)), s.flags[3] = std::bit_cast<Uint32>(number(25, 1)); // how much of it is light, how strong it is
     }
     s.flags[0] = flags;
     s.textures[0] = diffuse ? diffuse : gpu_.white_texture();
@@ -383,6 +460,9 @@ LevelRenderer::LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& f
     const Uint32 flat = 0xFFFF8080u;
     flat_ = up.texture_rgba(1, 1, &flat, false);
     load_gobos(up);
+    Rooms rooms = load_rooms(folder, level.placements.size(), own_);
+    measure_rooms(rooms, load_occluders(folder), level.placements);
+    load_cubes(up, rooms);
 
     std::vector<float> spread[3];
     std::map<std::array<int, 3>, int> cell_at;
@@ -393,6 +473,7 @@ LevelRenderer::LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& f
         Part part;
         for (size_t a = 0; a < 3; a++) for (size_t k = 0; k < 4; k++) part.instance.rows[a * 4 + k] = t[k * 4 + a];
         set_constants(part.instance, p.place->constants.data());
+        part.instance.room = rooms.of[size_t(p.place - level.placements.data())];
         part.geometry = p.model; part.renderable = p.renderable; part.place = int(p.place - level.placements.data());
         put(part);
         part.group = p.group; part.from = p.from; part.to = p.to;
@@ -795,20 +876,20 @@ void LevelRenderer::light_around(SDL_GPUCommandBuffer* cmd, gr::Vec3 eye) {
 void LevelRenderer::make_pipelines(SDL_GPUTextureFormat color, SDL_GPUTextureFormat depth, SDL_GPUSampleCount samples, int views, [[maybe_unused]] bool foveated) {
     made_ = {color, depth, views, foveated};
     auto shader = [&](const unsigned char* code, size_t size, bool vertex, Uint32 buffers) {
-        SDL_GPUShader* s = gpu_.create_shader({code, size, "", "", "", ""}, vertex, vertex ? 0 : 7, vertex ? 1 : 2, buffers);
+        SDL_GPUShader* s = gpu_.create_shader({code, size, "", "", "", ""}, vertex, vertex ? 0 : 8, vertex ? 1 : 2, buffers);
         if (!s) fail("a shader");
         return s;
     };
 #define ISO_SHADER(name, vertex, buffers) (views > 1 ? shader(shaders::name##_multiview_spv, sizeof shaders::name##_multiview_spv, vertex, buffers) : shader(shaders::name##_spv, sizeof shaders::name##_spv, vertex, buffers))
-    SDL_GPUShader *vs = ISO_SHADER(level_vert, true, 0), *bent = ISO_SHADER(level_vert_skinned, true, 1), *const fs[2][2] = {{ISO_SHADER(level_frag, false, 3), ISO_SHADER(level_frag_cutout, false, 3)}, {ISO_SHADER(level_frag_whole, false, 3), ISO_SHADER(level_frag_whole_cutout, false, 3)}};
+    SDL_GPUShader *vs = ISO_SHADER(level_vert, true, 0), *bent = ISO_SHADER(level_vert_skinned, true, 1), *const fs[2][2] = {{ISO_SHADER(level_frag, false, 4), ISO_SHADER(level_frag_cutout, false, 4)}, {ISO_SHADER(level_frag_whole, false, 4), ISO_SHADER(level_frag_whole_cutout, false, 4)}};
 #undef ISO_SHADER
     const SDL_GPUVertexBufferDescription buffers[3] = {{0, sizeof(Vertex), SDL_GPU_VERTEXINPUTRATE_VERTEX, 0}, {1, sizeof(Instance), SDL_GPU_VERTEXINPUTRATE_INSTANCE, 0}, {2, sizeof(Skin), SDL_GPU_VERTEXINPUTRATE_VERTEX, 0}};
-    const SDL_GPUVertexAttribute attributes[13] = {{0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 0},      {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_BYTE4_NORM, 12},
+    const SDL_GPUVertexAttribute attributes[14] = {{0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 0},      {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_BYTE4_NORM, 12},
                                                   {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_BYTE4_NORM, 16}, {3, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, 20},
                                                   {4, 0, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM, 28}, {5, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 0},
                                                   {6, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 16},     {7, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 32},
                                                   {8, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 48},     {9, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 64},
-                                                  {10, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 80},
+                                                  {10, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 80},    {13, 1, SDL_GPU_VERTEXELEMENTFORMAT_INT, 96},
                                                   {11, 2, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4, 0},     {12, 2, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM, 4}};
     for (int whole = 0; whole < 2; whole++) for (int skinned = 0; skinned < (skin_ ? 2 : 1); skinned++) for (int k = 0; k < Kinds; k++) for (int front = 0; front < 2; front++) {
         SDL_GPUColorTargetDescription target{};
@@ -825,7 +906,7 @@ void LevelRenderer::make_pipelines(SDL_GPUTextureFormat color, SDL_GPUTextureFor
         SDL_GPUGraphicsPipelineCreateInfo info{};
         info.vertex_shader = skinned ? bent : vs;
         info.fragment_shader = fs[whole][k == Cutout];
-        info.vertex_input_state = {buffers, skinned ? 3u : 2u, attributes, skinned ? 13u : 11u};
+        info.vertex_input_state = {buffers, skinned ? 3u : 2u, attributes, skinned ? 14u : 12u};
         info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
         info.rasterizer_state.cull_mode = front ? SDL_GPU_CULLMODE_BACK : SDL_GPU_CULLMODE_NONE;
         info.rasterizer_state.front_face = SDL_GPU_FRONTFACE_CLOCKWISE; // (no placement mirrors)
@@ -922,7 +1003,7 @@ LevelRenderer::~LevelRenderer() {
     for (auto& form : pipelines_) for (auto& skinned : form) for (auto& kind : skinned) for (auto* p : kind) SDL_ReleaseGPUGraphicsPipeline(d, p);
     for (auto* p : mover_pipelines_) if (p) SDL_ReleaseGPUGraphicsPipeline(d, p);
     if (mover_staging_) SDL_ReleaseGPUTransferBuffer(d, mover_staging_);
-    for (auto* b : {vertices_, indices_, instances_, movers_, skin_, bones_, lights_, cells_, lists_}) SDL_ReleaseGPUBuffer(d, b);
+    for (auto* b : {vertices_, indices_, instances_, movers_, skin_, bones_, lights_, cells_, lists_, rooms_}) SDL_ReleaseGPUBuffer(d, b);
     SDL_ReleaseGPUTransferBuffer(d, staging_);
     if (bone_staging_) SDL_ReleaseGPUTransferBuffer(d, bone_staging_);
     if (light_staging_) SDL_ReleaseGPUTransferBuffer(d, light_staging_);
@@ -1030,6 +1111,7 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
             Instance& i = out[at];
             std::memset(i.rows, 0, sizeof i.rows);
             i.rows[0] = float(o.pose);
+            i.room = -1;
             set_constants(i, o.constants);
             const int surface = figure_surfaces_[size_t(p.renderable)];
             drawn_.push_back({p.geometry, surface, at++, 1, distance, true});
@@ -1087,6 +1169,7 @@ DrawStats LevelRenderer::draw(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass
     frame.eye[0][3] = look.bias; frame.eye[1][3] = look.depth_in_alpha;
     std::copy_n(grid_, 4, frame.grid);
     std::copy_n(grid_size_, 4, frame.size);
+    frame.size[3] = int(look.reflections);
     frame.look[0] = look.exposure; frame.look[1] = look.ambient; frame.look[2] = look.srgb_target; frame.look[3] = look.albedo;
     const gr::Mat4 matrices[2] = {views.view_proj[0], views.view_proj[views.count > 1 ? 1 : 0]};
     SDL_PushGPUVertexUniformData(cmd, 0, matrices, sizeof matrices);
@@ -1103,10 +1186,10 @@ DrawStats LevelRenderer::draw(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass
             SDL_BindGPUVertexBuffers(pass, 0, vb, d.skinned ? 3 : 2);
             if (d.skinned) SDL_BindGPUVertexStorageBuffers(pass, 0, &bones_, 1);
             SDL_BindGPUIndexBuffer(pass, &ib, SDL_GPU_INDEXELEMENTSIZE_32BIT);
-            SDL_GPUBuffer* const storage[3] = {lights_, cells_, lists_};
-            SDL_BindGPUFragmentStorageBuffers(pass, 0, storage, 3);
-            const SDL_GPUTextureSamplerBinding gobos{gobos_, gpu_.sampler(false, false)};
-            SDL_BindGPUFragmentSamplers(pass, 6, &gobos, 1);
+            SDL_GPUBuffer* const storage[4] = {lights_, cells_, lists_, rooms_};
+            SDL_BindGPUFragmentStorageBuffers(pass, 0, storage, 4);
+            const SDL_GPUTextureSamplerBinding all[2] = {{gobos_, gpu_.sampler(false, false)}, {cubes_, gpu_.sampler(true, true)}};
+            SDL_BindGPUFragmentSamplers(pass, 6, all, 2);
         }
         if (d.surface != surface) {
             surface = d.surface;

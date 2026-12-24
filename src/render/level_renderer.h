@@ -6,6 +6,7 @@
 #include "formats/level.h"
 #include "formats/materials.h"
 #include "formats/lights.h"
+#include "formats/rooms.h"
 #include "render/gpu_context.h"
 #include "render/math3d.h"
 #include "render/occlusion.h"
@@ -23,7 +24,8 @@ struct Views {
     int count = 1;
 };
 
-struct Look { float exposure = 3, ambient = 0.02f; bool srgb_target = false, albedo = false, depth_in_alpha = false; float bias = 0; }; // (the last two: temporal.h's)
+enum class Reflections { Off, AsGame, InRoom }; // the rooms' cubes: none, as if far away (the game's way), as if on the room's walls
+struct Look { float exposure = 3, ambient = 0.02f; bool srgb_target = false, albedo = false, depth_in_alpha = false; float bias = 0; Reflections reflections = Reflections::InRoom; }; // (the last two: temporal.h's)
 
 struct Culling { bool occlusion = true, lods = true, faces = true; float lod_scale = 1; };
 
@@ -62,7 +64,7 @@ public:
 
 private:
     enum Kind { Solid, Cutout, Blended, Kinds };
-    struct Instance { float rows[12], vertex_scale[4], diffuse_scale[4], atlas[4]; };
+    struct Instance { float rows[12], vertex_scale[4], diffuse_scale[4], atlas[4]; Sint32 room = -1; }; // room: whose cube it reflects (-1: its material's own)
     struct Part { Instance instance; gr::Vec3 center, half[3]; float radius, from, to; int group, cell, geometry, place, renderable, other = -1; }; // drawn from .. to metres from its LOD group (-1: always); other: the surface a script gave it
     struct Geometry { Uint32 first_index = 0, index_count = 0; Sint32 vertex = 0; gr::Vec3 center, half; float radius = 0; bool ready = false, skinned = false; };
     struct Surface { float tint[4], shine[4], numbers[4], emission[4], glass[4], dirt[4], shade[4]; Uint32 flags[4]; SDL_GPUTexture* textures[6]; Kind kind; bool two_sided; }; // (the shader's Material first)
@@ -85,6 +87,7 @@ private:
     void light_around(SDL_GPUCommandBuffer* cmd, gr::Vec3 eye); // the running game's lights, about the eye
     SDL_GPUTexture* texture(gr::Uploader& up, const TexturePack& pack, const Texture& t);
     void load_gobos(gr::Uploader& up);
+    void load_cubes(gr::Uploader& up, const Rooms& rooms);
     int surface(gr::Uploader& up, int material); // made the first time it is asked for
     void swap_parts(const LivePart* parts, uint32_t count);
 
@@ -97,6 +100,9 @@ private:
     SDL_GPUBuffer *lights_ = nullptr, *cells_ = nullptr, *lists_ = nullptr;
     SDL_GPUTransferBuffer* staging_ = nullptr;
     SDL_GPUTexture* flat_ = nullptr;
+    SDL_GPUTexture* cubes_ = nullptr;   // the rooms' cubes and the materials' own, one after another
+    SDL_GPUBuffer* rooms_ = nullptr;    // a record each, in that order
+    std::map<std::pair<int, int>, int> cube_at_; // a material's own: where from and which -> its place there
     SDL_GPUTexture* gobos_ = nullptr;   // the pictures in the spotlights' beams, 8 x 8 of them
     std::map<std::pair<int, int>, int> gobo_at_; // where from and which -> its place there
     std::vector<SDL_GPUTexture*> textures_;

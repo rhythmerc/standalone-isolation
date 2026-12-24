@@ -33,6 +33,14 @@ None of that code is here: the shaders in `src/render/shaders` are ours, written
   plastic head-on, green squared one at that angle, red squared a metal; parameter 3 is how much the angle counts. Ours is fitted
   to it, with `t = 1 - cos`: a plastic `r (0.04 + 0.064 gloss) + (0.2 + 0.4 gloss^3) t^4` (0.02 off on average, 0.18 at most, at the
   very edge), a metal `r + 0.49 (1 - r) t^5` (0.01). So a plastic mirrors a tenth of its number at most, seen head-on.
+- **The room mirrored** (feature 31): the room's cube (formats/rooms.md), or the material's own (texture 7), in the way of the reflection,
+  at the mip `log2(0.75 (1 - gloss) + 1/64) + 5.667`, squared, times parameter 25, the hue and how much is mirrored. It is added to the
+  **diffuse color** (the sum held to 2): so it is lit with the surface, and dark where the room is. Parameter 24 says how much of it is light
+  by itself: 0 nearly everywhere. A pane gets it whole, and covers more by its brightness.
+  The game takes the cube as if it were far away. Ours (`--reflections room`) goes to where the way meets the room's walls and looks there from
+  where the cube was taken: with two eyes the other looks endlessly deep. `game` and `off` are there to compare.
+  On a Quest 3 (eyes at 1.5, full rate): 13.9 million cycles a frame without and 14.8 with, in the Torrens' corridor; 21.4 and 22.2 in
+  tech_hub. The game's way and ours cost the same.
 - **Coated plastic** (feature 2): the diffuse to the power `0.5 + 0.5 / sqrt(1 - 0.444 (1 - cos^2))`: deeper, seen aslant.
 - **Emissive** (feature 35): diffuse x alpha x tint (30) x strength (29). The tint's fourth component multiplies the
   strength, or replaces it when negative. A negative tint color: the diffuse is its own brightness times that color.
@@ -215,7 +223,7 @@ with what is behind it.
 ## Not done yet
 
 The game's indirect light (`radiosity_runtime.bin`; a flat ambient stands in), light shadows, diffuse bias and
-area lights, environment maps (a fixed cube a surface, one read a pixel; bare metal is dark without; the first room's floor also has a mirrored picture), occlusion maps (feature 32), second layers (features 16, 20, 24), parallax, fog, terrain and its blends (family 52), particles, the characters' shaders' own rules,
+area lights, true mirrors (feature 11: the first room's floor), occlusion maps (feature 32), second layers (features 16, 20, 24), parallax, fog, terrain and its blends (family 52), particles, the characters' shaders' own rules,
 the game's exposure and tone curve.
 
 ## Handedness

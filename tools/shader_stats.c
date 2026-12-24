@@ -69,8 +69,8 @@ int main(int argc, char** argv) {
     CK(vkCreateDevice(pd, &dci, 0, &dev));
 
     // The descriptor sets as SDL_GPU lays them out: the vertex shader's storage buffer set 0, its uniforms set 1; the
-    // fragment shader's 7 samplers and 3 storage buffers set 2, its uniform buffers set 3.
-    enum { SAMPLERS = 7, BUFFERS = 3 };
+    // fragment shader's 8 samplers and 4 storage buffers set 2, its uniform buffers set 3.
+    enum { SAMPLERS = 8, BUFFERS = 4 };
     VkDescriptorSetLayoutBinding b0[1], b1[1], b2[SAMPLERS + BUFFERS], b3[4];
     b0[0] = (VkDescriptorSetLayoutBinding){0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, 0};
     b1[0] = (VkDescriptorSetLayoutBinding){0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, 0};
@@ -119,9 +119,10 @@ int main(int argc, char** argv) {
                                              {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, 0, 0, VK_SHADER_STAGE_FRAGMENT_BIT, fm, "main"}};
     // (Where the attributes lie does not change the statistics.)
     VkVertexInputBindingDescription vb = {0, 176, VK_VERTEX_INPUT_RATE_VERTEX};
-    VkVertexInputAttributeDescription va[11];
+    VkVertexInputAttributeDescription va[12];
     for (uint32_t i = 0; i < 11; ++i) va[i] = (VkVertexInputAttributeDescription){i, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 16 * i};
-    VkPipelineVertexInputStateCreateInfo vi = {VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO, 0, 0, 1, &vb, 11, va};
+    va[11] = (VkVertexInputAttributeDescription){13, 0, VK_FORMAT_R32_SINT, 0};
+    VkPipelineVertexInputStateCreateInfo vi = {VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO, 0, 0, 1, &vb, 12, va};
     VkPipelineInputAssemblyStateCreateInfo ia = {VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO, 0, 0,
                                                  VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST};
     VkPipelineViewportStateCreateInfo vp = {VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, 0, 0, 1, 0, 1, 0};

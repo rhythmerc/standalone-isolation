@@ -20,6 +20,7 @@ layout(location = 11) in uvec4 a_bones;
 layout(location = 12) in vec4 a_weights;
 layout(std430, set = 0, binding = 0) readonly buffer Bones { vec4 bones[]; }; // three rows each, the mesh at rest to the world
 #endif
+layout(location = 13) in int a_room; // whose cube it reflects, -1: its material's own
 layout(set = 1, binding = 0) uniform Views { mat4 view_proj[2]; };
 
 layout(location = 0) out vec3 v_pos;
@@ -29,6 +30,7 @@ layout(location = 3) out vec2 v_uv;
 layout(location = 4) out vec4 v_color;
 layout(location = 5) out vec4 v_scale;
 layout(location = 6) out vec2 v_weight; // of dirt: how clean (the color's red and green), and how much a noise may change that
+layout(location = 7) flat out int v_room; // (whole all the way: a half added for safety was rounded to the next cube)
 
 vec4 row0, row1, row2;
 vec3 turn(vec3 d) { return vec3(dot(row0.xyz, d), dot(row1.xyz, d), dot(row2.xyz, d)); }
@@ -58,5 +60,6 @@ void main() {
     v_weight.x = clamp(v_color.r + v_color.g, 0.0, 1.0);
     v_weight.y = 1.0 - 2.0 * abs(v_weight.x - 0.5); // (here, not a pixel: from all to none it stays little, and the edge soft)
     v_scale = a_diffuse_scale;
+    v_room = a_room;
     gl_Position = view_proj[view] * vec4(v_pos, 1.0);
 }
