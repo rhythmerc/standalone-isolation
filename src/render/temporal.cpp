@@ -20,36 +20,6 @@ float halton(unsigned i, unsigned base) {
     return r;
 }
 
-// Clip space of `now` -> of `last`. In double throughout, and from the eye: an error of a twentieth of a pixel a frame is
-// half a pixel over the ten frames a history holds.
-gr::Mat4 between(const gr::Mat4& now, const gr::Mat4& last, const gr::Vec3& eye) {
-    double a[4][8], b[4][4];
-    const double e[3] = {double(eye.x), double(eye.y), double(eye.z)};
-    for (int i = 0; i < 4; i++) {
-        for (int k = 0; k < 4; k++) a[i][k] = double(now.at(i, k)), b[i][k] = double(last.at(i, k)), a[i][4 + k] = i == k;
-        for (int k = 0; k < 3; k++) a[i][3] += double(now.at(i, k)) * e[k], b[i][3] += double(last.at(i, k)) * e[k];
-    }
-    for (int c = 0; c < 4; c++) { // Gauss and Jordan
-        int most = c;
-        for (int i = c + 1; i < 4; i++) if (std::abs(a[i][c]) > std::abs(a[most][c])) most = i;
-        for (int k = 0; k < 8; k++) std::swap(a[c][k], a[most][k]);
-        const double by = a[c][c] != 0 ? 1 / a[c][c] : 0;
-        for (double& v : a[c]) v *= by;
-        for (int i = 0; i < 4; i++) {
-            const double f = i == c ? 0 : a[i][c];
-            for (int k = 0; k < 8; k++) a[i][k] -= f * a[c][k];
-        }
-    }
-    gr::Mat4 out;
-    for (int i = 0; i < 4; i++)
-        for (int k = 0; k < 4; k++) {
-            double sum = 0;
-            for (int j = 0; j < 4; j++) sum += b[i][j] * a[j][4 + k];
-            out.at(i, k) = float(sum);
-        }
-    return out;
-}
-
 [[noreturn]] void fail(const char* what) { throw std::runtime_error(std::string("temporal antialiasing: ") + what + ": " + SDL_GetError()); }
 
 } // namespace
@@ -95,6 +65,36 @@ Temporal::~Temporal() {
     for (SDL_GPUTexture* t : {color_, history_[0], history_[1]}) SDL_ReleaseGPUTexture(device, t);
     for (SDL_GPUSampler* s : {point_, linear_}) SDL_ReleaseGPUSampler(device, s);
     for (SDL_GPUGraphicsPipeline* p : {pipeline_, motion_}) if (p) SDL_ReleaseGPUGraphicsPipeline(device, p);
+}
+
+// Clip space of `now` -> of `last`. In double throughout, and from the eye: an error of a twentieth of a pixel a frame is
+// half a pixel over the ten frames a history holds.
+gr::Mat4 Temporal::between(const gr::Mat4& now, const gr::Mat4& last, const gr::Vec3& eye) {
+    double a[4][8], b[4][4];
+    const double e[3] = {double(eye.x), double(eye.y), double(eye.z)};
+    for (int i = 0; i < 4; i++) {
+        for (int k = 0; k < 4; k++) a[i][k] = double(now.at(i, k)), b[i][k] = double(last.at(i, k)), a[i][4 + k] = i == k;
+        for (int k = 0; k < 3; k++) a[i][3] += double(now.at(i, k)) * e[k], b[i][3] += double(last.at(i, k)) * e[k];
+    }
+    for (int c = 0; c < 4; c++) { // Gauss and Jordan
+        int most = c;
+        for (int i = c + 1; i < 4; i++) if (std::abs(a[i][c]) > std::abs(a[most][c])) most = i;
+        for (int k = 0; k < 8; k++) std::swap(a[c][k], a[most][k]);
+        const double by = a[c][c] != 0 ? 1 / a[c][c] : 0;
+        for (double& v : a[c]) v *= by;
+        for (int i = 0; i < 4; i++) {
+            const double f = i == c ? 0 : a[i][c];
+            for (int k = 0; k < 8; k++) a[i][k] -= f * a[c][k];
+        }
+    }
+    gr::Mat4 out;
+    for (int i = 0; i < 4; i++)
+        for (int k = 0; k < 4; k++) {
+            double sum = 0;
+            for (int j = 0; j < 4; j++) sum += b[i][j] * a[j][4 + k];
+            out.at(i, k) = float(sum);
+        }
+    return out;
 }
 
 Views Temporal::jittered(const Views& views, const TemporalOptions& options) {
@@ -183,7 +183,7 @@ void Temporal::resolve(SDL_GPUCommandBuffer* cmd, const Views& views, SDL_GPUTex
     std::memcpy(u.size, size, sizeof size);
     std::memcpy(u.share, share, sizeof share);
     std::memcpy(u.reach, reach, sizeof reach);
-    u.motion[0] = options.moving, u.motion[1] = 1 / std::max(options.speed, 1e-3f);
+    u.motion[0] = options.moving, u.motion[1] = 1 / std::max(options.speed, 1e-3f), u.motion[3] = options.keep;
     SDL_BindGPUGraphicsPipeline(pass, pipeline_);
     const SDL_GPUTextureSamplerBinding pictures[2] = {{color_, point_}, {history_[last_], linear_}};
     SDL_BindGPUFragmentSamplers(pass, 0, pictures, 2);

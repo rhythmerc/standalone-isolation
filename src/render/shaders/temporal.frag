@@ -13,7 +13,8 @@ layout(set = 3, binding = 0) uniform Temporal {
     vec4 size;      // and one over it
     vec4 share;     // the new frame's: on the same surface, elsewhere; 1: there is a history; 1: the target encodes sRGB
     vec4 reach;     // standard deviations: on the same surface, elsewhere; and there this much more; 1: the sharp history
-    vec4 motion;    // the new frame's share on the same surface as it moves; one over the pixels a frame that takes
+    vec4 motion;    // the new frame's share on the same surface as it moves; one over the pixels a frame that takes;
+                    // unused; how much of the trust stays as it moves
 };
 layout(location = 0) out mediump vec4 o_color;
 layout(location = 1) out highp vec4 o_history;
@@ -35,10 +36,9 @@ mediump vec3 history_at(vec2 uv) {
     const vec2 at0 = (c - 1.0) * size.zw, at3 = (c + 2.0) * size.zw, at12 = (c + w2 / w12) * size.zw;
     const mediump float m = w12.x * w12.y, l = w0.x * w12.y, r = w3.x * w12.y, t = w12.x * w0.y, b = w12.x * w3.y;
     mediump vec3 sum = textureLod(u_history, vec3(at12, layer), 0.0).rgb * m;
-    sum += textureLod(u_history, vec3(at0.x, at12.y, layer), 0.0).rgb * l;
-    sum += textureLod(u_history, vec3(at3.x, at12.y, layer), 0.0).rgb * r;
-    sum += textureLod(u_history, vec3(at12.x, at0.y, layer), 0.0).rgb * t;
-    sum += textureLod(u_history, vec3(at12.x, at3.y, layer), 0.0).rgb * b;
+    const mediump vec3 cl = textureLod(u_history, vec3(at0.x, at12.y, layer), 0.0).rgb, cr = textureLod(u_history, vec3(at3.x, at12.y, layer), 0.0).rgb;
+    const mediump vec3 ct = textureLod(u_history, vec3(at12.x, at0.y, layer), 0.0).rgb, cb = textureLod(u_history, vec3(at12.x, at3.y, layer), 0.0).rgb;
+    sum += cl * l + cr * r + ct * t + cb * b;
     return max(sum / (m + l + r + t + b), vec3(0.0));
 }
 
@@ -68,7 +68,7 @@ void main() {
             const vec4 off = abs(textureGather(u_history, vec3(was, float(v_layer)), 3) - expected);
             const mediump float apart = min(min(off.x, off.y), min(off.z, off.w)) / max(expected, 1e-5);
             const mediump float same = depth > 0.0 ? 1.0 - smoothstep(0.02, 0.06, apart) : 0.0;
-            const mediump float moving = min(length((was - uv) * size.xy) * motion.y, 1.0), still = same * (1.0 - moving);
+            const mediump float moving = min(length((was - uv) * size.xy) * motion.y, 1.0), still = same * mix(1.0, motion.w, moving);
             const mediump vec3 most = deviation * mix(reach.y, reach.x, still) + reach.z * still;
             const mediump vec3 held = clamp(to_ycc(history_at(was)), mean - most, mean + most);
             c = max(from_ycc(mix(held, y, mix(share.y, mix(share.x, motion.x, moving), same))), vec3(0.0));

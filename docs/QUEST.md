@@ -20,9 +20,10 @@ The headset in developer mode, connected to adb (USB, or `adb connect <address>:
     tools/quest.sh log
 
 `run` writes the options, the viewer's own, to `args.txt` in the app's files; the app adds
-`--xr --foveation 2 --msaa 2 --space-warp` before them.
+`--xr --foveation 2 --start-unfoveated --msaa 2 --space-warp` before them.
 In the headset: the left stick walks, the right one turns and
-rises; A the next strength of the temporal blending, X that off and on, B space warp off and on.
+rises; A the next strength of the temporal blending, X that off and on, B space warp off and on, Y
+foveation on and off (it starts off).
 
 Its messages are in `viewer.log` there: every two seconds the frames drawn a second, the GPU's time, the CPU's, the draws.
 

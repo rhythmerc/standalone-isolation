@@ -10,14 +10,15 @@ namespace iso {
 
 struct TemporalOptions {
     float blend = 0.1f;   // the new frame's share where the history is the same surface
-    float moving = 0.3f;  // and there, moving `speed` pixels a frame or more: each look at a moved history blurs it a little
+    float moving = 0.2f;  // and there, moving `speed` pixels a frame or more: each look at a moved history blurs it a little
     float speed = 2;
+    float keep = 1;       // how much of the trust below stays then (0..1)
     float fresh = 0.4f;   // and where it is not
     float clamp = 1.25f;  // how far from the new frame's colors the history may be, standard deviations: elsewhere
     float trusted = 4;    // and on the same surface
-    float floor = 0.03f;  // and there this much more, of the display's range: a glint this frame missed is kept
+    float floor = 0.1f;  // and there this much more, of the display's range: a glint this frame missed is kept
     float spread = -1;    // the jitter's reach, of a pixel (below 0: half of one with MSAA, else all of it)
-    float bias = -0.5f;   // the pictures' mip level
+    float bias = 0;   // the pictures' mip level
     bool sharp = true;    // the history read with a Catmull-Rom filter, else bilinear
 };
 
@@ -37,6 +38,8 @@ public:
     // Space warp's pictures (the engine's Session::SpaceWarpTargets) from color()'s depths, before resolve(): each texel's
     // movement since the last frame, of what is nearest in and around it, and its depth. No geometry is drawn again.
     void motion(SDL_GPUCommandBuffer* cmd, const Views& views, SDL_GPUTexture* motion, SDL_GPUTexture* depth, SDL_GPUTextureFormat motion_format, SDL_GPUTextureFormat depth_format, int width, int height);
+    // Clip space of `now` -> of `last`, for what stands still (from the eye of `now`).
+    static gr::Mat4 between(const gr::Mat4& now, const gr::Mat4& last, const gr::Vec3& eye);
     void restart() { valid_ = false; } // the history is of no use any more
 
 private:
