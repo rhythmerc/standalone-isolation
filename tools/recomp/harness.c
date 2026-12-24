@@ -20,6 +20,7 @@ extern const int case_count;
 extern const Segment segments[];
 extern const int segment_count;
 
+void dispatch(CPU* c, uint64_t to) { abort(); } // (a call through a pointer: none of these functions should get here)
 int64_t g_image_delta = 0; // the image is mapped at its own address
 
 enum { ARENA = 1 << 17, STACK = ARENA - 8192 };
@@ -64,6 +65,11 @@ static uint64_t rnd(void) { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed 
 static uint64_t pointer(void) { return (uint64_t)(uintptr_t)arena + (rnd() % (ARENA / 2) & ~15ull); }
 static float small(void) { return (float)((double)(int64_t)rnd() / 9.3e18 * 100); }
 
+// With local registers a function keeps to the calling convention and no more: rcx, rsi, rdi and r8 to r11 are left as they
+// may be, and so are xmm2 up and the stack a function has given back (this much of it).
+enum { DEAD = 16384 };
+static int scratch(int i) { return i == 1 || i == 6 || i == 7 || (i >= 8 && i <= 11); }
+
 // Stops a function that does not end, by CPU time: a busy machine does not count. 0: off.
 static void watchdog(int ms) {
     struct itimerval t = {{0, 0}, {ms / 1000, ms % 1000 * 1000}};
@@ -95,7 +101,7 @@ enum { REPLAY = 0 };
 #else
 enum { REPLAY = 1 };
 #endif
-typedef struct { int which, run, changes, unused; uint64_t g[16]; uint8_t x[16][16]; } Run;
+typedef struct { int which, run, changes, original_ps; uint64_t g[16]; uint8_t x[16][16]; } Run;
 typedef struct { uint64_t at, value; } Change;
 
 // The state a function starts from: the same for the same function and run, on any machine.
@@ -123,21 +129,26 @@ __attribute__((noinline)) static void nothing(CPU* c) { __asm__ volatile("" :: "
 static uint64_t timed_va;
 __attribute__((noinline)) static void original(CPU* c) { run_native(c, timed_va); }
 #endif
-// Nanoseconds a call, from the same state each time (what it changed is put back between calls): the best of five rounds.
+// Nanoseconds a call, from the same state each time (what it changed is put back between calls): the best of five rounds, each 100 calls
+// or 0.1 ms (in tens).
 static double timed(void (*volatile f)(CPU*), const CPU* begin, const Change* changes, int count) {
     double best = 1e18;
     for (int round = 0; round < 5; round++) {
         const double t = now_ns();
-        for (int i = 0; i < 100; i++) {
+        int calls = 0;
+        while (calls < 100 && (calls % 10 || now_ns() - t < 1e5)) {
+            calls++;
             CPU c = *begin;
             f(&c);
             for (int j = 0; j < count; j++) if (changes[j].at != STACK - 8) memcpy(arena + changes[j].at, start_mem + changes[j].at, 8);
         }
-        const double ns = (now_ns() - t) / 100;
+        const double ns = (now_ns() - t) / calls;
         if (ns < best) best = ns;
     }
     return best;
 }
+
+static int by_size(const void* a, const void* b) { return (*(const double*)a > *(const double*)b) - (*(const double*)a < *(const double*)b); }
 
 int main(int argc, char** argv) {
     if (argc < 3 || offsetof(CPU, xmm) != 184) return fprintf(stderr, "harness <binary> <runs>, or CPU's layout moved: %zu\n", offsetof(CPU, xmm)), 2;
@@ -177,6 +188,8 @@ int main(int argc, char** argv) {
     int more = REPLAY ? fread(&run, sizeof run, 1, record) == 1 : 0;
     int same = 0, differ = 0, never = 0, nan_only = 0, rough = 0;
     long compared = 0;
+    double* const plain_ratio = calloc((size_t)case_count + 1, 8), *const local_ratio = calloc((size_t)case_count + 1, 8);
+    int ratios = 0, loose = 0;
     double original_ns = 0, lifted_ns = 0, local_ns = 0;
     for (int k = 0; k < case_count; k++) {
         int good = 0, bad = 0, nans = 0;
@@ -192,9 +205,11 @@ int main(int argc, char** argv) {
             __asm__ volatile("cld");
             if (ns) continue; // the original does not run from this state
             memcpy(native_mem, arena, ARENA);
+            const double expected_ns = 0;
             for (int i = 0; i < ARENA; i += 8) if (memcmp(native_mem + i, start_mem + i, 8)) { changes[count].at = i; memcpy(&changes[count++].value, native_mem + i, 8); }
 #else
             count = run.changes;
+            const double expected_ns = run.original_ps / 1000.0;
             memcpy(&n.rax, run.g, sizeof run.g);
             memcpy(n.xmm, run.x, sizeof run.x);
             if (count > ARENA / 8 || fread(changes, sizeof(Change), (size_t)count, record) != (size_t)count) return fprintf(stderr, "the record ends early\n"), 2;
@@ -212,10 +227,18 @@ int main(int argc, char** argv) {
                 watchdog(0);
                 const char* what = NULL;
                 int which = 0;
+            again:
                 if (ls) { what = "signal"; which = ls; }
-                for (int i = 0; i < 16 && !what; i++) if ((&n.rax)[i] != (&l.rax)[i]) { what = "register"; which = i; }
-                for (int i = 0; i < 16 && !what; i++) if (!alike(n.xmm[i].u8, l.xmm[i].u8, 16, &nans)) { what = "xmm"; which = i; }
-                for (int i = 0; i < ARENA && !what; i += 8) if (!alike(native_mem + i, arena + i, 8, &nans)) { what = "memory"; which = i; }
+                for (int i = 0; i < 16 && !what; i++) if ((&n.rax)[i] != (&l.rax)[i] && !(way && scratch(i))) { what = "register"; which = i; }
+                for (int i = 0; i < (way ? 2 : 16) && !what; i++) if (!alike(n.xmm[i].u8, l.xmm[i].u8, 16, &nans)) { what = "xmm"; which = i; }
+                for (int i = 0; i < ARENA && !what; i += 8) if (!(way && i >= STACK - DEAD && i < STACK) && !alike(native_mem + i, arena + i, 8, &nans)) { what = "memory"; which = i; }
+                // A bool's register: the bits over its byte are whatever was there, at times the caller's own.
+                if (what && way && what[0] == 'r' && which == 0 && (n.rax & 255) == (l.rax & 255) && (n.rax & 255) < 2) {
+                    l.rax = n.rax;
+                    loose++;
+                    what = NULL;
+                    goto again;
+                }
                 if (!what) continue;
                 bad = 1;
                 if (cases[k].rough) break;
@@ -228,29 +251,34 @@ int main(int argc, char** argv) {
                                n.xmm[i].u32[2], n.xmm[i].u32[3], l.xmm[i].u32[0], l.xmm[i].u32[1], l.xmm[i].u32[2], l.xmm[i].u32[3]);
             }
             if (bad) continue;
+            int original_ps = 0;
+            if (!good) { // timed from the first state it runs from
+                memcpy(arena, start_mem, ARENA);
+                memcpy(arena + STACK - 8, &back, 8);
+                const double none = timed(nothing, &begin, changes, count);
+                const double plain = timed(cases[k].lifted, &begin, changes, count) - none, local = timed(cases[k].local, &begin, changes, count) - none;
+                double its = expected_ns; // (replaying: from the record)
+#ifdef __x86_64__
+                timed_va = (uint64_t)(uintptr_t)just_return;
+                const double call = timed(original, &begin, changes, count);
+                timed_va = cases[k].va;
+                its = timed(original, &begin, changes, count) - call;
+                original_ps = its > 0 && its < 2e6 ? (int)(its * 1000) : 0;
+                __asm__ volatile("cld");
+#endif
+                if (getenv("TIMES")) printf("TIME %#lx %.1f %.1f %.1f\n", (unsigned long)cases[k].va, its, plain, local);
+                original_ns += its, lifted_ns += plain, local_ns += local;
+                if (its > 5) plain_ratio[ratios] = plain / its, local_ratio[ratios++] = local / its;
+            }
 #ifdef __x86_64__
             if (record) {
-                Run w = {k, r, count, 0, {0}, {{0}}};
+                Run w = {k, r, count, original_ps, {0}, {{0}}};
                 memcpy(w.g, &n.rax, sizeof w.g);
                 memcpy(w.x, n.xmm, sizeof w.x);
                 fwrite(&w, sizeof w, 1, record);
                 fwrite(changes, sizeof(Change), (size_t)count, record);
             }
 #endif
-            if (!good) { // timed from the first state it runs from
-                memcpy(arena, start_mem, ARENA);
-                memcpy(arena + STACK - 8, &back, 8);
-                const double none = timed(nothing, &begin, changes, count);
-                lifted_ns += timed(cases[k].lifted, &begin, changes, count) - none;
-                local_ns += timed(cases[k].local, &begin, changes, count) - none;
-#ifdef __x86_64__
-                timed_va = (uint64_t)(uintptr_t)just_return;
-                const double call = timed(original, &begin, changes, count);
-                timed_va = cases[k].va;
-                original_ns += timed(original, &begin, changes, count) - call;
-                __asm__ volatile("cld");
-#endif
-            }
             good++; compared++;
         }
         while (REPLAY && more && run.which == k) { // (a function given up on: past the rest of its runs)
@@ -261,7 +289,10 @@ int main(int argc, char** argv) {
     }
     if (REPLAY && more) return fprintf(stderr, "the record was not read to its end\n"), 2;
     if (record) fclose(record);
-    printf("functions %d: same %d (%d but for which NaN), differ %d, differ with a rough reciprocal %d, never ran from a random state %d; %ld runs compared\n", case_count, same, nan_only, differ, rough, never, compared);
-    printf("one call of each, us: %s%.2f, lifted %.2f, with local registers %.2f\n", REPLAY ? "(originals not here) " : "original ", original_ns / 1e3, lifted_ns / 1e3, local_ns / 1e3);
+    printf("functions %d: same %d (%d but for which NaN), differ %d, differ with a rough reciprocal %d, never ran from a random state %d; %ld runs compared (%d but for the bits over a bool)\n", case_count, same, nan_only, differ, rough, never, compared, loose);
+    printf("one call of each, us: original (on the PC) %.2f, lifted %.2f, with local registers %.2f\n", original_ns / 1e3, lifted_ns / 1e3, local_ns / 1e3);
+    qsort(plain_ratio, (size_t)ratios, sizeof(double), by_size);
+    qsort(local_ratio, (size_t)ratios, sizeof(double), by_size);
+    if (ratios) printf("times the original, %d functions of 5 ns or more: lifted %.2f (middle), with local registers %.2f, a tenth over %.2f\n", ratios, plain_ratio[ratios / 2], local_ratio[ratios / 2], local_ratio[ratios * 9 / 10]);
     return differ != 0;
 }

@@ -50,7 +50,7 @@ Phases 1 and 2 can run side by side. The VR mods are Windows DLLs: their feature
 ## Risks
 
 1. Memory ordering: x86 code may rely on ordering ARM does not give. Conservative first, relaxed where measured.
-2. CPU time of lifted code: unknown until phase 2.
+2. CPU time of lifted code: small functions take 1.5 to 3 times the PC's own on the Quest (RECOMP.md); a whole frame is unknown.
 3. Many small lights, shadows and smoke carry the look, and are expensive on a tiled GPU.
 4. Physics and AI at a 36 Hz step.
 
