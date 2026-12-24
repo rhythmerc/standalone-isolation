@@ -17,6 +17,8 @@ ap = argparse.ArgumentParser()
 ap.add_argument('binary'); ap.add_argument('out')
 ap.add_argument('--count', type=int, default=500); ap.add_argument('--runs', type=int, default=20)
 ap.add_argument('--seed', type=int, default=1); ap.add_argument('--min', type=int, default=24)
+ap.add_argument('--exact-reciprocals', action='store_true', help="the lifter's own rcpps and rsqrtps")
+ap.add_argument('--part', default='1/1', help='k/n: the k-th of n parts of the sample, each its own out folder')
 a = ap.parse_args()
 
 image = Image(a.binary)
@@ -45,6 +47,8 @@ for f in order:
     if leaf(*f): picked.append(f)
 print('leaves of %d bytes or more: %d of %d looked at' % (a.min, len(picked), looked))
 
+part, parts = map(int, a.part.split('/'))
+picked = picked[part - 1::parts]
 os.makedirs(a.out, exist_ok=True)
 lifter = Lifter(image.high - image.low, image.read, image.low)
 bodies, table, todo, errors, instructions = [], [], collections.Counter(), collections.Counter(), 0
@@ -65,7 +69,15 @@ print('lifted %d (%d instructions); with an instruction not translated %d, lifte
 for name, n in (todo + errors).most_common(12): print('  %d: %s' % (n, name))
 
 with open(os.path.join(a.out, 'lifted.c'), 'w') as f:
-    f.write('#include "cpu64.h"\n\n' + '\n\n'.join(bodies) + '\n\n')
+    f.write('#include "cpu64.h"\n\n')
+    if not a.exact_reciprocals:
+        # rcpps and rsqrtps are rough on the CPU and exact in the lifter: the CPU's own here, so that nothing else hides
+        # behind their difference.
+        f.write('#include <xmmintrin.h>\n'
+                'static inline float cpu_rcp(float v) { return _mm_cvtss_f32(_mm_rcp_ss(_mm_set_ss(v))); }\n'
+                'static inline float cpu_rsqrt(float v) { return _mm_cvtss_f32(_mm_rsqrt_ss(_mm_set_ss(v))); }\n'
+                '#define sse_rcp cpu_rcp\n#define sse_rsqrt cpu_rsqrt\n\n')
+    f.write('\n\n'.join(bodies) + '\n\n')
     f.write('typedef struct { uint64_t va; void (*lifted)(CPU*); } Case;\nconst Case cases[] = {\n')
     f.writelines('{%#x, L_%012X},\n' % (v, v) for v in table)
     f.write('};\nconst int case_count = %d;\n' % len(table))
@@ -77,4 +89,6 @@ flags = '-O1 -g -fPIE -pie -fwrapv -fno-strict-aliasing -ffp-contract=off -w'.sp
 subprocess.run(['gcc', *flags, '-I', os.path.join(PCRECOMP, 'runtime', 'recomp64_cpu'), '-I', a.out,
                 os.path.join(os.path.dirname(os.path.abspath(__file__)), 'harness.c'), os.path.join(a.out, 'lifted.c'),
                 '-lm', '-Wl,--unresolved-symbols=ignore-all', '-o', exe], check=True)
-sys.exit(subprocess.run([exe, a.binary, str(a.runs)]).returncode)
+code = subprocess.run([exe, a.binary, str(a.runs)]).returncode
+if code < 0: print('the harness itself died, by signal %d: nothing above counts' % -code)
+sys.exit(code != 0)

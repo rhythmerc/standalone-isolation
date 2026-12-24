@@ -1,28 +1,13 @@
 #include "formats/level.h"
+#include "formats/reader.h"
 
-#include <bit>
+#include <algorithm>
 #include <cstring>
 #include <fstream>
 #include <stdexcept>
 
 namespace iso {
 namespace {
-
-// Reads within its bytes, or throws.
-struct Reader {
-    const Bytes& bytes;
-    size_t at = 0;
-
-    template <typename T> T get() {
-        if (at > bytes.size() || bytes.size() - at < sizeof(T)) throw std::runtime_error("read past the end of a file");
-        T value;
-        std::memcpy(&value, bytes.data() + at, sizeof(T));
-        at += sizeof(T);
-        return value;
-    }
-    uint32_t big() { return __builtin_bswap32(get<uint32_t>()); }
-    void skip(size_t n) { at += n; }
-};
 
 std::string text_at(const Bytes& bytes, size_t start, size_t size, uint32_t offset) {
     if (offset >= size) throw std::runtime_error("a name outside the name table");
