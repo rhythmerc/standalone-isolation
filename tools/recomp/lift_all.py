@@ -1,0 +1,116 @@
+"""Lifts all of the player's binary into C and builds it: lifted.so, which the runtime (runtime/pc.c) runs in its place.
+
+  python lift_all.py <bin/AlienIsolation> <out folder> [--jobs 10] [--cc clang]
+
+Everything written is derived from the game: it goes to an ignored folder and stays there.
+"""
+import argparse, bisect, collections, concurrent.futures, os, re, struct, subprocess, sys, time
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from capstone.x86 import X86_OP_IMM
+from image import Image
+from lift import GameLifter, PRELUDE, RUNTIME
+HERE = os.path.dirname(os.path.abspath(__file__))
+EACH = 32768 # bytes of the original's code a file: by address, so that a function more or less leaves the others' files as they are
+FLAGS = '-O1 -fPIC -fvisibility=hidden -fwrapv -fno-strict-aliasing -ffp-contract=off -fno-stack-protector -w'.split()
+
+def add_unlisted(lifter):
+    """Code without unwind entries, all of it hand-written: from each address it is known by (a symbol, a call or jump to it) to the next."""
+    image = lifter.image
+    listed = sorted(lifter.sizes.items())
+    plt, plt_size = image.section('.plt')
+    lifter.sizes.pop(plt, None)
+    end = sum(image.section('.fini'))
+    gaps = [(a + s, b) for (a, s), (b, _) in zip(listed, listed[1:]) if b - (a + s) > 15] # (less is padding)
+    gaps.append((image.section('.fini')[0], end))
+    gaps.append((image.section('.init')[0], sum(image.section('.init'))))
+    inside = lambda va: next((g for g in gaps if g[0] <= va < g[1]), None)
+    entry, = struct.unpack_from('<Q', image.data, 24)
+    starts = {va for _, va, kind in image.symbols() if va and inside(va)} | {entry, image.section('.init')[0], image.section('.fini')[0]}
+    # Calls and jumps into the gaps: every four bytes that would be the distance to one, then the function around it read to be sure.
+    text, text_size = image.section('.text')
+    code = image.read(text, text_size)
+    listed_at, around = [va for va, _ in listed], set()
+    low, high, distance = gaps[-1][0], end, struct.Struct('<i').unpack_from
+    for m in re.finditer(rb'[\xe8\xe9\x80-\x8f]', code[:-4]):
+        to = text + m.end() + 4 + distance(code, m.end())[0]
+        if low <= to < high and inside(to): around.add(listed[bisect.bisect_right(listed_at, text + m.start()) - 1])
+    for va, size in around:
+        if va == plt: continue
+        for i in lifter.md.disasm(image.read(va, size), va):
+            if (i.mnemonic == 'call' or i.mnemonic[0] == 'j') and i.operands[0].type == X86_OP_IMM:
+                if not va <= i.operands[0].imm < va + size and inside(i.operands[0].imm): starts.add(i.operands[0].imm)
+    # Pointers to it in what the program can write (the lists of what runs at the start and the end among them).
+    for lo, size, _, off, flags in image.segments:
+        if flags & 2: starts.update(p for p, in struct.iter_unpack('<Q', image.data[off:off + size // 8 * 8]) if low <= p < high and inside(p))
+    # And what it calls itself, until nothing new turns up.
+    while True:
+        order = sorted(starts)
+        for va, after in zip(order, order[1:] + [end]):
+            lifter.sizes[va] = min(after, inside(va)[1]) - va
+            for i in lifter.instructions(va):
+                if (i.mnemonic == 'call' or i.mnemonic[0] == 'j') and i.operands and i.operands[0].type == X86_OP_IMM:
+                    to = i.operands[0].imm
+                    if (i.mnemonic == 'call' or not va <= to < va + lifter.sizes[va]) and inside(to): starts.add(to)
+        if len(starts) == len(order): break
+    return len(order)
+
+def write(k):
+    out = [], collections.Counter(), []
+    needed = set()
+    for va in groups[k]:
+        body = lifter.body(va)
+        for t in lifter.traps: out[1][t.split()[0]] += 1
+        text, called = lifter.for_whole(va, body, imports)
+        needed |= called
+        out[0].append(text)
+    path = os.path.join(a.out, 'src', 'part%04d.c' % k)
+    text = '#include "guest.h"\n' + CLAMP + ''.join('void M_%X(CPU*);\n' % v for v in sorted(needed)) + '\n'.join(out[0])
+    if not os.path.exists(path) or open(path).read() != text:
+        with open(path, 'w') as f: f.write(text)
+    return out[1]
+
+def compile_one(k):
+    source, to = os.path.join(a.out, 'src', 'part%04d.c' % k), os.path.join(a.out, 'obj', 'part%04d.o' % k)
+    newest = max(os.path.getmtime(p) for p in (source, os.path.join(HERE, 'runtime', 'guest.h')))
+    if os.path.exists(to) and os.path.getmtime(to) > newest: return 0
+    print('.', end='', flush=True)
+    return subprocess.run([a.cc, *FLAGS, '-I', RUNTIME, '-I', os.path.join(HERE, 'runtime'), '-c', source, '-o', to]).returncode
+
+if __name__ == '__main__':
+    ap = argparse.ArgumentParser()
+    ap.add_argument('binary'); ap.add_argument('out')
+    ap.add_argument('--jobs', type=int, default=10); ap.add_argument('--cc', default='clang')
+    ap.add_argument('--only-files', type=int, help='stop after so many files, to time them')
+    a = ap.parse_args()
+    began = time.time()
+    for d in ('src', 'obj'): os.makedirs(os.path.join(a.out, d), exist_ok=True)
+    CLAMP = PRELUDE.splitlines()[-1] + '\n'
+    lifter = GameLifter(Image(a.binary))
+    lifter.whole = True
+    imports = lifter.image.imports()
+    extra = add_unlisted(lifter)
+    order = sorted(lifter.sizes)
+    groups = [[] for _ in range(order[-1] // EACH + 1)]
+    for va in order: groups[va // EACH].append(va)
+    files = [k for k, g in enumerate(groups) if g][:a.only_files]
+    largest = sorted(files, key=lambda k: -max(lifter.sizes[v] for v in groups[k])) # (these first: the others fill in beside them)
+    print('%d functions (%d not in the unwind tables), %d files, %.0f s' % (len(order), extra, len(files), time.time() - began), flush=True)
+    import multiprocessing
+    with multiprocessing.get_context('fork').Pool(a.jobs) as pool: traps = sum(pool.map(write, largest, chunksize=1), collections.Counter())
+    print('lifted, %.0f s; not translated (each traps if it is reached): %s' % (time.time() - began, dict(traps.most_common())), flush=True)
+    table = os.path.join(a.out, 'src', 'table.c')
+    with open(table, 'w') as f:
+        f.write('#include <stdint.h>\ntypedef struct CPU CPU;\n')
+        f.writelines('void M_%X();\n' % v for v in order)
+        f.write('const uint32_t guest_count = %d;\nconst uint32_t guest_at[] = {%s};\n' % (len(order), ','.join('%#x' % v for v in order)))
+        f.write('void (*const guest_lifted[])() = {%s};\n' % ','.join('M_%X' % v for v in order))
+        text = lifter.image.section('.init')[0], sum(lifter.image.section('.fini'))
+        f.write('const uint64_t guest_text[2] = {%#x, %#x}, guest_plt[2] = {%#x, %#x};\n' % (*text, imports and min(imports), max(imports) + 16))
+    with concurrent.futures.ThreadPoolExecutor(a.jobs) as pool: failed = sum(1 for r in pool.map(compile_one, largest) if r)
+    print('compiled, %.0f s; %d files failed' % (time.time() - began, failed), flush=True)
+    if failed or a.only_files: sys.exit(failed != 0)
+    objects = [os.path.join(a.out, 'obj', 'part%04d.o' % k) for k in files]
+    with open(os.path.join(a.out, 'objects'), 'w') as f: f.write('\n'.join(objects))
+    subprocess.run([a.cc, *FLAGS, '-g', '-shared', '-I', RUNTIME, '-I', os.path.join(HERE, 'runtime'), table, os.path.join(HERE, 'runtime', 'pc.c'),
+                    '@' + os.path.join(a.out, 'objects'), '-Wl,-z,noexecstack', '-lm', '-ldl', '-lpthread', '-o', os.path.join(a.out, 'lifted.so')], check=True)
+    print('linked, %.0f s' % (time.time() - began))

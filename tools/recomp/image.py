@@ -43,3 +43,42 @@ class Image:
                 raise SystemExit('an unwind entry that disagrees with its table')
             found.append((h + start, size))
         return found
+
+    def section(self, name):
+        """(address, size) of a section, by its header."""
+        d = self.data
+        off, = struct.unpack_from('<Q', d, 40)
+        size, count, names = struct.unpack_from('<HHH', d, 58)
+        text, = struct.unpack_from('<Q', d, off + names * size + 24)
+        for i in range(count):
+            n, _, _, va, _, length = struct.unpack_from('<IIQQQQ', d, off + i * size)
+            if d[text + n:d.index(b'\0', text + n)].decode() == name: return va, length
+        raise KeyError(name)
+
+    def symbols(self):
+        """(name, address, type) of the dynamic symbols; address 0: imported."""
+        at, length = self.section('.dynsym')
+        names, _ = self.section('.dynstr')
+        for i in range(0, length, 24):
+            n, info, _, _, va, _ = struct.unpack('<IBBHQQ', self.read(at + i, 24))
+            yield self.text(names + n), va, info & 15
+
+    def text(self, va):
+        got = b''
+        while b'\0' not in got: got += self.read(va + len(got), 64)
+        return got[:got.index(b'\0')].decode()
+
+    def imports(self):
+        """The PLT's stubs: address -> (the slot it jumps through, the import's name)."""
+        rela, length = self.section('.rela.plt')
+        names = [n for n, _, _ in self.symbols()]
+        by_slot = {}
+        for i in range(0, length, 24):
+            slot, info, _ = struct.unpack('<QQq', self.read(rela + i, 24))
+            by_slot[slot] = names[info >> 32]
+        plt, length = self.section('.plt')
+        found = {}
+        for va in range(plt + 16, plt + length, 16):
+            slot = va + 6 + struct.unpack('<i', self.read(va + 2, 4))[0]
+            found[va] = slot, by_slot[slot]
+        return found

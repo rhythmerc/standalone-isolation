@@ -10,6 +10,7 @@ The lifter is pcrecomp's `lift64_cpu.py` (https://github.com/sp00nznet/pcrecomp,
   forms of each function (below).
 - `tools/recomp/lift_test.py`: picks functions, lifts them and builds the harness. Functions that call nothing, or with
   `--calls` functions that call others, with all they call lifted too.
+- `tools/recomp/lift_all.py`, `runtime/`, `names.py`, `run_pc.sh`: the whole program, below.
 - `tools/recomp/harness.c`: runs each original on this CPU and its lifted C from the same random state, and compares. The
   image's data is read only and the test memory has unmapped space either side. With `--record` it writes down what the
   originals did; its ARM64 build (`--arm64 <NDK clang>`) replays that on the Quest. Both time the code.
@@ -63,9 +64,29 @@ calls to known functions, 9,600 to the PLT and other places, 8,400 through point
 a register or table (nearly all tail calls through pointers; few are switches); 700 functions use thread-local storage.
 x87: about ten instructions. The binary imports 828 functions and 13 objects.
 
+## The whole program on the PC (2026-12-23)
+
+`lift_all.py <binary> out/game` lifts all 135,191 functions (213 of them hand-written ones that the unwind tables leave out,
+found by symbol, call and pointer), compiles 947 files and links `lifted.so`, 105 MB: about 4 minutes from nothing, 1 after a
+change to the lifter. `run_pc.sh` runs it.
+
+- **How**: `lifted.so` is preloaded into the player's own game (`runtime/pc.c`). The system's loader does what it always did.
+  Before the first instruction all of the game's code is made not executable, so that what enters it, the entry point or a
+  library's callback, faults and is sent to the lifted function. None of the original can run unseen.
+- Two stacks a thread: the game's own, which libraries it calls run on too, and one for the C functions.
+- An instruction that is not translated traps with its address. They are MMX and AVX (video and pictures, which have SSE
+  versions picked by `cpuid`; ours says there is no AVX) and some x87.
+- **So far**: without Steam, the original starts, writes its preferences, finds no Steam and leaves. The lifted game does the
+  same: the same messages and exit code, `preferences` the same byte for byte, five runs of five. A run goes out to
+  libraries 1.86 million times (128 different functions) and back in 25,000 times. 0.86 s against 0.81.
+
+Found on the way, wrong before without a word: `fs:` was read without the thread's base, and `lock add`, `lock sub` and the
+like and `xchg` were not atomic.
+
 ## Next
 
-1. Calls through pointers and into other libraries, thread-local storage. Globals the tests can write and put back.
-2. Lift all of it; run the game's own start-up on the PC, lifted code beside the original.
-3. The 828 imports on Android. Exceptions. Memory ordering between threads on ARM.
-4. How much CPU time a frame of the game takes on the PC, for a forecast.
+1. Past the Steam check, with Steam running: threads, pictures, sound, the menu. The check itself stays as it is.
+2. C++ exceptions: throwing through lifted functions is not done yet. A signal handler of the game's that interrupts lifted
+   code would use the wrong place on the C stack.
+3. How much CPU time a frame of the game takes on the PC, original and lifted, for a forecast.
+4. The 828 imports on Android, and memory ordering between threads on ARM.

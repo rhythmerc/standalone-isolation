@@ -2,7 +2,7 @@
 tables, a few more instructions, and a form of each function that keeps its registers in locals."""
 import os, re, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'pcrecomp', 'tools', 'lift'))
-from capstone.x86 import X86_OP_IMM, X86_OP_MEM, X86_OP_REG
+from capstone.x86 import X86_OP_IMM, X86_OP_MEM, X86_OP_REG, X86_REG_FS, X86_REG_RIP
 import lift64_cpu
 from lift64_cpu import Lifter
 
@@ -11,7 +11,7 @@ REGISTERS = 'rax rcx rdx rbx rsp rbp rsi rdi r8 r9 r10 r11 r12 r13 r14 r15'.spli
 ARGUMENTS = 'rdi rsi rdx rcx r8 r9 rax r10 rsp'.split() # (rax: how many vectors a variadic call has; r10: a nested function's)
 RESULTS = ['rax', 'rdx']
 OUTSIDE = ('syscall', 'cpuid', 'rdtsc', 'int', 'hlt', 'ud2', 'xgetbv')
-PLAIN_HELPERS = re.compile(r'^(flags_\w+|op_(shl|shr|sar|rol|ror|inc|dec|neg|bsf|bsr|imul\w*)|push64|pop64|sse_compare|dispatch)$')
+PLAIN_HELPERS = re.compile(r'^(flags_\w+|op_(shl|shr|sar|rol|ror|inc|dec|neg|bsf|bsr|imul\w*|bt\w?|shld|shrd|adc|sbb)|push64|pop64|sse_compare|dispatch|guest_(trap|rdtsc|cpuid|mxcsr))$')
 
 
 class Unsupported(Exception):
@@ -23,7 +23,30 @@ class GameLifter(Lifter):
         super().__init__(image.high - image.low, image.read, image.low)
         self.image = image
         self.sizes = dict(image.functions())
+        self.whole = False # lifting all of it: what cannot be translated becomes a trap, and calls may go anywhere
         self.known = {}
+
+    def addr_expr(self, insn, op):
+        at = super().addr_expr(insn, op)
+        return '(guest_fs() + (uint64_t)(%s))' % at if op.mem.segment == X86_REG_FS else at
+
+    def atomic(self, insn):
+        """Read, change and write in one step: what has a lock prefix, and xchg with memory. xadd and cmpxchg are pcrecomp's."""
+        m, ops = insn.mnemonic.split()[-1], insn.operands
+        d = ops[0] if ops[0].type == X86_OP_MEM else ops[1]
+        bits, at = d.size * 8, self.addr_expr(insn, d)
+        if m == 'xchg':
+            r = ops[1] if d is ops[0] else ops[0]
+            return ['{ uint%d_t _t = __atomic_exchange_n((uint%d_t*)(uintptr_t)(%s), (uint%d_t)(%s), __ATOMIC_SEQ_CST); %s }'
+                    % (bits, bits, at, bits, self.src(insn, r), self.dst_write(insn, r, '_t'))]
+        ways = {'add': ('add', 'flags_add(c, _t, _v, %d)'), 'sub': ('sub', 'flags_sub(c, _t, _v, %d)'), 'or': ('or', 'flags_logicz(c, _t | _v, %d)'),
+                'and': ('and', 'flags_logicz(c, _t & _v, %d)'), 'xor': ('xor', 'flags_logicz(c, _t ^ _v, %d)'),
+                'inc': ('add', 'op_inc(c, _t, %d)'), 'dec': ('sub', 'op_dec(c, _t, %d)')}
+        if m not in ways: raise Unsupported('%s %s' % (insn.mnemonic, insn.op_str))
+        how, flags = ways[m]
+        value = self.src_ext(insn, ops[1], d.size) if len(ops) > 1 else '1'
+        return ['{ uint%d_t _v = (uint%d_t)(%s), _t = __atomic_fetch_%s((uint%d_t*)(uintptr_t)(%s), _v, __ATOMIC_SEQ_CST); %s; }'
+                % (bits, bits, value, how, bits, at, flags % d.size)]
 
     def instructions(self, va):
         return list(self.md.disasm(self.image.read(va, self.sizes[va]), va))
@@ -49,11 +72,13 @@ class GameLifter(Lifter):
         return found
 
     def table(self, insns, n):
-        """The targets of a jump through a table of addresses: jmp [r*8 + table], or a mov of that and a jmp r."""
+        """The targets of a jump through a table: of addresses (jmp [r*8 + table], or a mov of that and a jmp r), or of
+        distances from the table (lea t, [table]; movsxd r, [t + r*4]; add r, t; jmp r)."""
         o = insns[n].operands[0]
         if o.type == X86_OP_REG:
             for p in reversed(insns[max(0, n - 12):n]):
                 if p.operands and p.operands[0].type == X86_OP_REG and p.operands[0].reg == o.reg:
+                    if p.mnemonic == 'add': return self.distances(insns, n, p)
                     if p.mnemonic != 'mov': return []
                     o = p.operands[1]
                     break
@@ -66,8 +91,36 @@ class GameLifter(Lifter):
             targets.append(to)
         return targets
 
+    def distances(self, insns, n, add):
+        regs = {o.reg for o in add.operands if o.type == X86_OP_REG}
+        load = next((p for p in reversed(insns[max(0, n - 24):n]) if p.mnemonic == 'movsxd' and p.operands[0].reg in regs
+                     and p.operands[1].type == X86_OP_MEM and p.operands[1].mem.scale == 4 and p.operands[1].mem.base), None)
+        if not load: return []
+        # Where the table is: the nearest before that gives one (it may be set far above, outside a loop), else any.
+        base, places = load.operands[1].mem.base, []
+        for p in insns:
+            if p.mnemonic in ('lea', 'mov') and p.operands[0].type == X86_OP_REG and p.operands[0].reg == base:
+                o = p.operands[1]
+                if o.type == X86_OP_IMM: places.append((p.address, o.imm))
+                elif p.mnemonic == 'lea' and o.mem.base == X86_REG_RIP: places.append((p.address, p.address + p.size + o.mem.disp))
+        starts = {i.address for i in insns}
+        for _, table in sorted(places, key=lambda x: (x[0] > load.address, abs(x[0] - load.address))):
+            targets = []
+            while len(targets) < 4096:
+                try: to = table + int.from_bytes(self.image.read(table + 4 * len(targets), 4), 'little', signed=True)
+                except KeyError: break
+                if to not in starts: break
+                targets.append(to)
+            if targets: return targets
+        return []
+
     def translate(self, insn, labels):
         m, ops = insn.mnemonic, insn.operands
+        if (m.startswith('lock ') and m.split()[-1] not in ('xadd', 'cmpxchg')) or (m == 'xchg' and any(o.type == X86_OP_MEM for o in ops)): return self.atomic(insn)
+        if self.whole and m == 'stmxcsr': return [self.dst_write(insn, ops[0], 'guest_getcsr()')]
+        if m in ('mfence', 'sfence', 'lfence'): return ['__atomic_thread_fence(__ATOMIC_SEQ_CST);']
+        if self.whole and m in ('rdtsc', 'cpuid', 'syscall'): return ['guest_%s(c);' % m]
+        if self.whole and m == 'ldmxcsr': return super().translate(insn, labels) + ['guest_mxcsr(c);']
         if m in ('div', 'idiv') and ops[0].size == 8:
             sign, kind = ('', '__int128') if m == 'idiv' else ('u', 'unsigned __int128')
             return ['{ %s _n = (%s)(((unsigned __int128)c->rdx << 64) | c->rax); %sint64_t _d = (%sint64_t)(%s);'
@@ -93,7 +146,7 @@ class GameLifter(Lifter):
     def body(self, va):
         """The function's statements: labels, and dispatch(c, address) where it calls, followed by return where it jumps."""
         insns = self.instructions(va)
-        self.jumptables = {}
+        self.jumptables, self.traps = {}, []
         starts = {i.address for i in insns}
         labels = {i.operands[0].imm for i in insns if i.mnemonic[0] == 'j' and i.operands[0].type == X86_OP_IMM} & starts
         tables = {i.address: self.table(insns, n) for n, i in enumerate(insns) if i.mnemonic == 'jmp' and i.operands[0].type != X86_OP_IMM}
@@ -105,13 +158,20 @@ class GameLifter(Lifter):
                 lines = ['{ uint64_t _ct = %s;' % self._target(i, i.operands[0]), '  switch (_ct) {'] if tables[i.address] else ['{ uint64_t _ct = %s;' % self._target(i, i.operands[0])]
                 if tables[i.address]: lines += ['  case 0x%X: goto L_%X;' % (t, t) for t in sorted(set(tables[i.address]))] + ['  }']
                 lines += ['  dispatch(c, _ct); return; }']
-            else: lines = self.translate(i, labels)
+            else:
+                try: lines = self.translate(i, labels)
+                except Exception as e:
+                    if not self.whole: raise
+                    lines = ['RECOMP_TODO']
+            if self.whole and any('RECOMP_TODO' in l for l in lines):
+                self.traps.append('%s %s' % (i.mnemonic, i.op_str))
+                lines = ['guest_trap(c, 0x%Xull, "%s %s");' % (i.address, i.mnemonic, i.op_str)]
             for line in lines:
                 if 'RECOMP_TODO' in line: raise Unsupported('%s %s' % (i.mnemonic, i.op_str))
                 line = re.sub(r' ?c->rip = \w+;', '', line)
                 out.append('    ' + re.sub(r'goto L_0*([0-9A-F]+);', r'goto L_\1;', line))
-        if insns[-1].mnemonic.split()[-1] not in ('ret', 'jmp', 'ud2'):
-            out.append('    dispatch(c, 0x%Xull); return;' % (va + self.sizes[va]))
+        if insns[-1].mnemonic.split()[-1] not in ('ret', 'jmp', 'ud2', 'hlt'):
+            out.append('    dispatch(c, 0x%Xull); return;' % (insns[-1].address + insns[-1].size))
         return '\n'.join(out)
 
     def plain(self, va, body):
@@ -137,6 +197,24 @@ class GameLifter(Lifter):
                 '    own.mxcsr = cpu->mxcsr; %s\n%s\ndone:;\n    %s\n}\n#undef OUT\n#undef BACK\n'
                 % (copy('cpu->', 'own.', ARGUMENTS, range(8)), copy('own.', 'cpu->', RESULTS, range(2)), va,
                    copy('own.', 'cpu->', ARGUMENTS, range(8)), body, copy('cpu->', 'own.', RESULTS + ['rsp'], range(2))))
+
+    def for_whole(self, va, body, imports):
+        """(the fast form, the functions it names) for all of the program: imports called through their slots, and what is not a
+        function's start by its address. A function that calls setjmp keeps its registers in the CPU struct throughout."""
+        called = {va}
+        jumps = [s for s, (_, name) in imports.items() if name == '_setjmp']
+        sets = any('dispatch(c, 0x%Xull);' % s in body for s in jumps)
+        text = self.local(va, body)
+        if sets:
+            keep = 'GuestJump *_j = guest_jump(cpu); _j->saved = own; if (__builtin_setjmp(_j->at)) { own = _j->saved; own.rax = cpu->rax; } else own.rax = 0; own.rsp += 8;'
+            for s in jumps: text = text.replace('{ OUT; M_%X(cpu); BACK; }' % s, '{ OUT; %s }' % keep)
+            text = text.replace('CPU own = {0};', 'volatile CPU held; held = (CPU){0};\n#define own (*(CPU*)&held)\n', 1) + '#undef own\n'
+        def target(m):
+            to = int(m[1], 16)
+            if to in imports: return 'call_import(cpu, 0x%X)' % imports[to][0]
+            if to in self.sizes: called.add(to); return m[0]
+            return 'dispatch(cpu, 0x%X)' % to
+        return re.sub(r'M_([0-9A-F]+)\(cpu\)', target, text), called
 
 
 # The helpers must be inlined, all of them: one call that takes the address of a function's registers keeps them in memory.
