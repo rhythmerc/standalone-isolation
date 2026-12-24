@@ -31,7 +31,7 @@ struct TexturePack {
 struct Shader {
     int family;
     uint64_t features;
-    std::vector<uint8_t> samplers, pixel; // by slot and by parameter: where the material has it, 255 nowhere
+    std::vector<uint8_t> samplers, vertex, pixel; // by slot and by parameter: where the material has it, 255 nowhere
 };
 struct TextureRef { int16_t index, source; }; // source: 0 the level's, 2 the global pack's
 
@@ -39,7 +39,7 @@ struct Material {
     std::string name;
     std::vector<TextureRef> textures;
     int shader;
-    std::vector<float> pixel; // the pixel shader's constants
+    std::vector<float> vertex, pixel; // the shaders' constants
 };
 
 struct Materials {
@@ -49,6 +49,8 @@ struct Materials {
     const TextureRef* texture(size_t material, size_t slot) const;
     // A pixel shader parameter's first number, `count` of them there, or null.
     const float* parameter(size_t material, size_t index, size_t count) const;
+    // A vertex shader parameter's first number, `count` of them there, or null.
+    const float* vertex_parameter(size_t material, size_t index, size_t count) const;
 };
 
 TexturePack load_textures(const std::filesystem::path& headers, const std::filesystem::path& pak);

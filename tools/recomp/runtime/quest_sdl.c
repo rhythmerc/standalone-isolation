@@ -3,6 +3,7 @@
 // the game's own code before the renderer is joined to it. Callbacks are the game's addresses, called as they are (runtime/quest.c).
 //
 //   ISO_KEYS="<second>:<key>[*<seconds held>] ..."   keys pressed by themselves (Return, Escape, Up, Down, Left, Right, Space, letters);
+//                 Stick, StickBack, StickLeft, StickRight, LookLeft, LookRight, LookUp and LookDown: a controller's sticks (ISO_PAD=1);
 //                 "@<part of a path>" in it waits until the game has opened such a file, and the seconds count from then
 //   ISO_FPS=36                                       frames no closer together than that
 //   ISO_GL=1                                         names each GL question that has no answer here
@@ -109,10 +110,15 @@ static void* typist(void* list) {
         char name[32];
         if (*one == '@') { wait_opened(one + 1); continue; }
         if (sscanf(one, "%lf:%31[^*]*%lf", &at, name, &held) < 2) continue;
-        if (!strcmp(name, "Stick")) { // (the left one, forwards)
+        static const struct { const char* name; int axis, to; } sticks[] = {{"Stick", 1, -32767}, {"StickBack", 1, 32767}, {"StickLeft", 0, -32767}, {"StickRight", 0, 32767},
+                                                                          {"LookLeft", 2, -32767}, {"LookRight", 2, 32767}, {"LookUp", 3, -32767}, {"LookDown", 3, 32767}};
+        int stick = -1;
+        for (int i = 0; i < 8; i++) if (!strcmp(name, sticks[i].name)) stick = i;
+        if (stick >= 0) {
             wait_for(typing_from + at - now());
             SAY("%.1f s: %s\n", now(), name);
-            __atomic_store_n(&pad_axes[1], -32767, __ATOMIC_RELAXED), wait_for(held), __atomic_store_n(&pad_axes[1], 0, __ATOMIC_RELAXED);
+            int16_t* const axis = &pad_axes[sticks[stick].axis];
+            __atomic_store_n(axis, sticks[stick].to, __ATOMIC_RELAXED), wait_for(held), __atomic_store_n(axis, 0, __ATOMIC_RELAXED);
             continue;
         }
         int code = 0, key = 0;

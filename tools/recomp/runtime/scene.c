@@ -1,6 +1,7 @@
 // Reads the game's scene where its renderer would: after the frame's list for the main view is made. docs/SCENE.md has the
 // layouts. Only what changed since the last frame goes over (src/scene/live.h).
 #include "scene.h"
+#include "own_view.h"
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -72,7 +73,17 @@ int scene_read(LiveFrame* f, const LiveObject** objects, const uint64_t** gone, 
     clock_gettime(CLOCK_MONOTONIC, &t);
     f->seconds = (double)t.tv_sec + (double)t.tv_nsec * 1e-9;
     const char* const level = (const char*)(uintptr_t)LEVEL; // data\env\Production\BSP_Torrens\ .
-    if (!strncmp(level, "data\\env\\", 9)) for (int i = 0; i < 63 && level[9 + i]; i++) f->level[i] = level[9 + i] == '\\' ? '/' : level[9 + i];
+    if (!strncmp(level, "data\\env\\", 9)) for (int i = 0; i < 43 && level[9 + i]; i++) f->level[i] = level[9 + i] == '\\' ? '/' : level[9 + i];
+    uint32_t own_first = 0, own_count = 0; // the bones of the player's own body
+    const uint64_t player = own_player();
+    if (player) {
+        const uint64_t own = AT(uint64_t, player + 0x8D0);
+        if (own) own_first = AT(uint32_t, own + 0x114) / 48, own_count = AT(uint32_t, own + 0x130);
+        memcpy(f->body, (const void*)(uintptr_t)(player + 0x70), 12);
+        f->body[3] = AT(float, player + 0x174);
+        f->pace = own_pace();
+        f->flags = (own_first_person() ? LIVE_FIRST_PERSON : 0) | (own_paused() ? LIVE_PAUSED : 0);
+    }
     for (uint32_t b = 0; b < AT(uint32_t, BUCKET_COUNT); b++) {
         const uint64_t bucket = AT(uint64_t, BUCKETS + 8 * (uint64_t)b);
         const uint32_t count = AT(uint32_t, bucket + 0x10);
@@ -95,13 +106,14 @@ int scene_read(LiveFrame* f, const LiveObject** objects, const uint64_t** gone, 
                 memcpy(o.constants, plain, sizeof plain);
                 memcpy(o.constants, (const void*)(uintptr_t)(at + 0x50), 12), memcpy(o.constants + 16, (const void*)(uintptr_t)(at + 0x60), 12);
                 o.pose = AT(uint32_t, at + 0xD0) / 48, o.bones = AT(uint8_t, at + 0xD8);
+                if (o.pose - own_first < own_count) o.hidden |= LIVE_OWN;
             } else
             // (types that keep less than all of the constants have others' values after theirs: only what the type has)
             memcpy(o.constants, (const void*)(uintptr_t)(at + 0x50), type == 0 ? 112 : 80);
             Known* const k = find(at);
             f->objects++;
             if (!k->last.id) used++;
-            else if (!memcmp(&k->last, &o, sizeof o)) { k->seen = number; continue; }
+            else if (k->seen == number - 1 && !memcmp(&k->last, &o, sizeof o)) { k->seen = number; continue; } // (one that was gone is told again, however alike)
             k->last = o, k->seen = number;
             changed[f->changed++] = o;
         }

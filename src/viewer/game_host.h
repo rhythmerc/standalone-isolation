@@ -28,6 +28,8 @@ public:
 
     // The player's controller, as it is now.
     void pad(const Pad& pad);
+    // Where he looks and walks, when that is ours to say.
+    void head(const LiveHead& head);
 
 private:
     static void scene(const LiveFrame* frame, const LiveObject* changed, const uint64_t* removed, const float* bones);

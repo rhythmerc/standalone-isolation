@@ -24,7 +24,7 @@ struct Vertex { float position[3]; int8_t normal[4], tangent[4]; float uv[2]; ui
 static_assert(sizeof(Vertex) == 32);
 struct Skin { std::array<uint8_t, 4> bones, weights; };
 constexpr Uint32 kMostBones = 7200, kMostFigureParts = 4096; // (the first as the game has it)
-enum Flag : Uint32 { Normal = 1, Dielectric = 2, MetalMask = 4, Emissive = 8, AlphaMap = 16, AlphaRed = 32, Glass = 64, VertexColor = 128, Gray = 256, IsBlended = 512, Eye = 1024 }; // level.frag's
+enum Flag : Uint32 { Normal = 1, Dielectric = 2, MetalMask = 4, Emissive = 8, AlphaMap = 16, AlphaRed = 32, Glass = 64, VertexColor = 128, Gray = 256, IsBlended = 512, Eye = 1024, Dirt = 2048, DirtOver = 4096, Noise = 8192, Shaded = 16384, NoiseCuts = 32768, VertexAlpha = 65536 }; // level.frag's
 
 int8_t packed(float x) { return int8_t(std::lround(std::clamp(x, -1.0f, 1.0f) * 127)); }
 
@@ -293,7 +293,10 @@ LevelRenderer::LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& f
         if (alpha && f.family != 23) flags |= AlphaMap;
         if (feature(f.alpha_red)) flags |= AlphaRed; // (CathodeLib calls it the green channel; the shaders read red)
         if (feature(f.glass)) flags |= Glass;
-        if (feature(f.vertex_color) && !feature(f.no_vertex_color) && s.kind != Blended) flags |= VertexColor; // (elsewhere it weighs layers)
+        const bool layered = f.family == 17 && (feature(52) || feature(34));
+        const bool colored = feature(f.vertex_color) && !feature(f.no_vertex_color); // (elsewhere it weighs layers)
+        if (colored && !layered && (s.kind != Blended || f.family == 17)) flags |= VertexColor;
+        if (colored && f.family == 17 && !feature(52) && s.kind == Blended) flags |= VertexAlpha;
         if (s.kind == Blended) flags |= IsBlended;
         if (feature(f.emissive)) {
             flags |= Emissive;
@@ -314,11 +317,25 @@ LevelRenderer::LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& f
             s.emission[3] = std::max(number(1, 0.42f), 0.01f), s.glass[3] = std::clamp(number(3, 0.15f), 0.01f, 1.0f); // how large, how soft its edge
             s.shine[0] = 0.04f, s.shine[2] = 0.9f; // (ours too)
         }
+        SDL_GPUTexture *dirt = nullptr, *noise = nullptr;
+        if (f.family == 17) { // (the features' own numbers: only this family has them)
+            dirt = feature(52) ? picture(14) : nullptr;
+            noise = feature(48) ? picture(12) : nullptr;
+            if (dirt) flags |= feature(53) ? Dirt : Dirt | DirtOver;
+            if (noise) flags |= feature(43) ? Noise | NoiseCuts : Noise;
+            s.dirt[0] = number(48, 1); s.dirt[1] = number(39, 1); s.dirt[2] = number(47, 1); s.dirt[3] = number(49, 0);
+            if (!feature(53)) s.dirt[2] = std::clamp(s.dirt[2], 0.0f, 1.0f);
+            const float *shade = feature(34) ? mats.vertex_parameter(m, 28, 3) : nullptr, *strength = mats.vertex_parameter(m, 40, 1);
+            if (shade) flags |= Shaded, std::copy_n(shade, 3, s.shade);
+            s.shade[3] = strength ? *strength : 1;
+        }
         s.flags[0] = flags;
         s.textures[0] = diffuse ? diffuse : gpu.white_texture();
         s.textures[1] = normal ? normal : flat_;
         s.textures[2] = specular ? specular : gpu.white_texture();
         s.textures[3] = alpha ? alpha : gpu.white_texture();
+        s.textures[4] = dirt ? dirt : gpu.white_texture();
+        s.textures[5] = noise ? noise : gpu.white_texture();
         surfaces_.push_back(s);
         return found->second;
     };
@@ -610,7 +627,7 @@ void LevelRenderer::light_around(SDL_GPUCommandBuffer* cmd, gr::Vec3 eye) {
 void LevelRenderer::make_pipelines(SDL_GPUTextureFormat color, SDL_GPUTextureFormat depth, SDL_GPUSampleCount samples, int views, [[maybe_unused]] bool foveated) {
     made_ = {color, depth, views, foveated};
     auto shader = [&](const unsigned char* code, size_t size, bool vertex, Uint32 buffers) {
-        SDL_GPUShader* s = gpu_.create_shader({code, size, "", "", "", ""}, vertex, vertex ? 0 : 4, vertex ? 1 : 2, buffers);
+        SDL_GPUShader* s = gpu_.create_shader({code, size, "", "", "", ""}, vertex, vertex ? 0 : 6, vertex ? 1 : 2, buffers);
         if (!s) fail("a shader");
         return s;
     };
@@ -747,7 +764,7 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
     const Uint32 figures_from = at;
     for (const auto& [id, f] : figures_) {
         const LiveObject& o = f.object;
-        if (o.hidden || !o.bones || size_t(o.pose + o.bones) * 12 > posed_.size()) continue;
+        if ((o.hidden & ~LIVE_OWN) || (o.hidden && !own_body) || !o.bones || size_t(o.pose + o.bones) * 12 > posed_.size()) continue;
         const gr::Vec3 center{o.rows[3], o.rows[7], o.rows[11]};
         const float distance = gr::length(center - eye);
         const float away = culling.lods ? distance * culling.lod_scale : 0;
@@ -818,9 +835,9 @@ DrawStats LevelRenderer::draw(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass
         }
         if (d.surface != surface) {
             surface = d.surface;
-            SDL_GPUTextureSamplerBinding t[4];
-            for (int k = 0; k < 4; k++) t[k] = {s.textures[k], gpu_.sampler(false, false)};
-            SDL_BindGPUFragmentSamplers(pass, 0, t, 4);
+            SDL_GPUTextureSamplerBinding t[6];
+            for (int k = 0; k < 6; k++) t[k] = {s.textures[k], gpu_.sampler(false, false)};
+            SDL_BindGPUFragmentSamplers(pass, 0, t, 6);
             SDL_PushGPUFragmentUniformData(cmd, 1, s.tint, offsetof(Surface, textures));
         }
         const Geometry& g = geometry_[size_t(d.geometry)];

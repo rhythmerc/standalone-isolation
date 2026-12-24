@@ -24,7 +24,7 @@ The headset in developer mode, connected to adb (USB, or `adb connect <address>:
 by the load and at least 85%, no sharpening, space warp, foveation high), then what the debug panel was left at (`display.txt`, there too). So a run to compare
 settings must name each of them, or start after `adb shell rm` of that file.
 
-In the headset: the left stick walks, the right one turns and rises. **Y or Menu opens the debug panel** (with the game: Menu held and the right stick clicked): the right
+In the headset (without the game): the left stick walks, the right one turns and rises. **Y or Menu opens the debug panel** (with the game: Menu held and the right stick clicked): the right
 controller points, its trigger or A clicks. It sets MSAA, temporal antialiasing (its sharpness and the new frame's share),
 the resolution (taken up as the slider is let go), sharpening, space warp and foveation, all at once and kept.
 
@@ -65,7 +65,7 @@ The Touch controllers are the gamepad the game expects (`src/viewer/touch_pad.h`
 | Touch | Gamepad | In the game |
 |---|---|---|
 | Left stick; its click | left stick; click | walk, move through menus; sprint |
-| Right stick; its click | right stick; click | look; crouch |
+| Right stick; its click | right stick; click | turn (sideways alone, below); crouch |
 | Triggers | triggers | left aims, right fires, throws, strikes |
 | Grips | shoulders | left peeks, right the motion tracker |
 | A, B, X, Y | the same | use, back, reload, torch |
@@ -73,6 +73,23 @@ The Touch controllers are the gamepad the game expects (`src/viewer/touch_pad.h`
 | Menu, held 0.4 s | Back | the game's map and items |
 | Menu held + right stick | D-pad | left and right change weapon |
 | Menu held + right stick's click | (ours) | the debug panel |
+
+### Walking and turning
+
+While the player has control (the game's follow camera is on and nothing is paused) the view is ours, not the game's camera
+(`src/viewer/first_person.h`):
+
+- **The eyes** stand 1.57 m over the player's feet, 0.95 m crouched, level: no bob, sway, roll or shake.
+- **Walking** has no curve: the stick's push is the speed, from the first frame and to the last. The game walks its player by
+  its animation's steps; those are replaced by ours, so its walls, doors and triggers work as ever. The game's frames come
+  unevenly: the eyes go on at the asked speed and are led to the body by little. Measured: 67 mm every frame at 2.4 m/s, where
+  the body's own steps were 0 to 134.
+- **Turning** is ours: snap (45 degrees; 15 to 90) or smooth (120 degrees a second; no curve), about the head. The stick never
+  pitches. Set in the debug panel, or `--turn snap|smooth --turn-step --turn-speed`.
+- The game is told where the head looks, so what is aimed at and used is what is looked at.
+- The player's own body is hidden (`--body` or the panel shows it).
+
+Scripted moments still take the game's camera whole (docs/VR_MOMENTS.md). `--trace <file>` writes both views each frame.
 
 A whole gamepad connected to the headset goes to the game as it is. Rumble is not passed on yet. `--press "62:a 66:menu*1.2
 66.4:look-down*0.3"` works the controllers by a list (second from the start, name, seconds held), through the same code.

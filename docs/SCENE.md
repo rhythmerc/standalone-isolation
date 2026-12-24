@@ -47,6 +47,29 @@ Their parts are objects of type 4, whose own place says only where the character
 
 In the first level: 697 bones, 65 parts drawn as characters', all but four of type 4.
 
+## The player
+
+Read and written by `tools/recomp/runtime/own_view.c`. The game object is at `*0x4024F60`:
+
+| At | What |
+|---|---|
+| +0x10 | the characters: list +0x100, count +0x108; the first is the player |
+| +0xB0 | the camera manager: +0x348 the camera in use, +0x350 the first-person one (the same: the player has control) |
+
+| In the player | What |
+|---|---|
+| +0x70 | where he stands |
+| +0x174, +0x178, +0x180 | heading, radians, `atan2(x, z)` |
+| +0x380 | what he does: its id at +0x32 (0x10 stands, 0x2E walks, 0x12 the wake-up), its speed at +0x60 |
+| +0x830, +0x838 | this frame's step from the animation, in his own space: right, ahead |
+
+- The first-person camera has its behaviors at +0x80; the following one's pitch is at +0x22C and +0x234, as -pitch / 90 degrees.
+- The step is written before `0xC28C30` moves the body by it; the heading and pitch before the player's camera is made (`0xB99A60`).
+- Paused: `*(0x4024F40) + 4 & 0x179FF`. The frame's time: a double at 0x40254C8.
+- The game has a VR camera of its own (`0x2620E10`, for the Rift DK1), its device functions stubbed out. Not used.
+
+An object that leaves the main view's list and comes back unchanged is told again: without that, rooms stayed empty when re-entered.
+
 ## Handing it over
 
 `tools/recomp/runtime/scene.c` reads the camera and the objects of the buckets in use, and passes on those that changed since the

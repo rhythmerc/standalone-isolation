@@ -10,7 +10,16 @@ None of that code is here: the shaders in `src/render/shaders` are ours, written
 
 - **Diffuse**: the texel as stored, squared, times the tint (parameter 7) and the placement's own tint. Textures flagged
   sRGB are not sampled as sRGB. The tint's fourth component is an opacity.
-- **Vertex color** (feature 0) multiplies the diffuse, except where it weighs layers (feature 48) or on decals.
+- **Vertex color** (feature 0) multiplies the diffuse, and its alpha what is blended, except where it weighs dirt (features 48, 52)
+  or light (34).
+- **Dirt** (feature 52; texture 14, UV scale parameter 48): the weight is `w = red + green` of the vertex color, 1 clean. With a
+  noise (feature 48; texture 12, scale 39) `n = clamp((2 noise - 1) (1 - 2 |w - 0.5|) strength + w)`, the strength vertex
+  parameter 40; without, `n = w`.
+  - Feature 53, dimming: `d = mix(dirt^2, 1, n w)`; the diffuse times `d`, the reflectance times `d.g ^ (parameter 47)`.
+  - Else lying on it: `m = (1 - n)(1 - w) dirt.a clamp(parameter 47)`; the diffuse goes to `dirt^2` by `m`, the reflectance
+    times `(1 - m)^3`, the gloss times `1 - 0.3 m`; a pane's alpha goes to 1 by `m`. Parameter 49: how much the occlusion below darkens it.
+  - A decal (43) with a noise: its alpha times `n`.
+- **Occlusion** (feature 34): the vertex color's blue. Diffuse and reflection times `mix(vertex parameter 28, 1, blue)`.
 - **Normal map**: x and y in red and green, z from them. The bitangent is `cross(tangent, normal) * position.w`.
 - **Specular map**: red is the reflectance (times parameter 14, one number), green the gloss (times parameter 16, at most
   0.996), blue the metalness mask with feature 47. Its UV scale is parameter 15.
@@ -42,7 +51,7 @@ and parameters: `kFamilies` in `level_renderer.cpp`. Beside that:
 - **Hair** is cut out at half its alpha, both sides drawn.
 - **Skin**: the specular picture says where it shines. How much (4% reflected) is our choice, as are the eyes' 4% and gloss.
 
-Not there: light through skin, hair's own highlight, dirt and second layers, the eye's depth, wrinkles, motion vectors for what moves.
+Not there: light through skin, hair's own highlight, second layers, the eye's depth, wrinkles, motion vectors for what moves.
 A part is culled by a sphere about where its character stands.
 
 ## Lights
@@ -172,7 +181,7 @@ with what is behind it.
 ## Not done yet
 
 The game's indirect light (`radiosity_runtime.bin`; a flat ambient stands in), light shadows and gobos, diffuse bias and
-area lights, environment maps, dirt, second layers, parallax, fog, terrain and its blends (family 52), particles, the characters' shaders' own rules,
+area lights, environment maps, occlusion maps (feature 32), second layers (features 16, 20, 24), parallax, fog, terrain and its blends (family 52), particles, the characters' shaders' own rules,
 the game's exposure and tone curve.
 
 ## Handedness

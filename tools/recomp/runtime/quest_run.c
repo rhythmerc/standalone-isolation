@@ -14,6 +14,7 @@
 #define _GNU_SOURCE
 #include "quest.h"
 #include "scene.h"
+#include "own_view.h"
 #include <ctype.h>
 #include <dlfcn.h>
 #include <elf.h>
@@ -435,8 +436,9 @@ __attribute__((visibility("default"))) int game_run(int count, char** given, voi
     if (!IN_LIFTED(guest_link)(resolve, getenv("ISO_GO_ON") != NULL)) return 1;
 
     if (getenv("ISO_SCENE") || scene_to) {
+        if (!IN_LIFTED(guest_around)(0xc28c30, own_view_step, NULL) || !IN_LIFTED(guest_around)(0xb99a60, own_view_look, NULL) || !IN_LIFTED(guest_around)(0xbf98f0, own_view_look, NULL)) return SAY("no camera steps\n"), 1; // (docs/SCENE.md)
         if (getenv("ISO_SCENE")) scene_file = fopen(getenv("ISO_SCENE"), "wb");
-        if (!IN_LIFTED(guest_after)(0xb99fa0, write_scene)) return SAY("no SORT_MAIN_RENDER_LIST\n"), 1; // (docs/SCENE.md)
+        if (!IN_LIFTED(guest_around)(0xb99fa0, NULL, write_scene)) return SAY("no SORT_MAIN_RENDER_LIST\n"), 1; // (docs/SCENE.md)
     }
 
     // Its start: the constructors of its globals, then main, as __libc_start_main is given them.

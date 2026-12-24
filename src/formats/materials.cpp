@@ -104,7 +104,8 @@ Materials load_materials(const std::filesystem::path& folder) {
         s.skip(8 + 1 + 2 + 1 + 4); // requirements, model, cycles, registers, hash
         skip_states(s);
         for (int k = 0; k < samplers; k++) skip_states(s);
-        s.skip(samplers + constants[0] + constants[1]);
+        s.skip(samplers + constants[0]);
+        for (size_t k = 0; k < constants[1]; k++) out.shaders[i].vertex.push_back(s.get<uint8_t>());
         for (size_t k = 0; k < constants[2]; k++) out.shaders[i].pixel.push_back(s.get<uint8_t>());
         s.skip(constants[3] + constants[4]);
         for (int k = 0; k < remaps; k++) out.shaders[i].samplers.push_back(s.get<uint8_t>());
@@ -113,7 +114,8 @@ Materials load_materials(const std::filesystem::path& folder) {
     const Bytes mtl = read_file(folder / "renderable/level_models.mtl");
     Reader m{mtl, 8};
     const size_t records = size_t(m.get<uint32_t>()) + 4;
-    m.at = 20;
+    m.at = 16;
+    const size_t vertex_constants = m.get<uint32_t>();
     const size_t pixel_constants = m.get<uint32_t>();
     const Bytes cst = read_file(folder / "renderable/level_models.cst");
     m.at = 40;
@@ -131,7 +133,9 @@ Materials load_materials(const std::filesystem::path& folder) {
         uint8_t count[5];
         for (uint32_t& x : first) x = m.get<uint32_t>();
         for (uint8_t& x : count) x = m.get<uint8_t>();
-        Reader c{cst, pixel_constants + size_t(first[2]) * 4};
+        Reader c{cst, vertex_constants + size_t(first[1]) * 4};
+        for (int k = 0; k < count[1]; k++) out.materials[i].vertex.push_back(c.get<float>());
+        c.at = pixel_constants + size_t(first[2]) * 4;
         for (int k = 0; k < count[2]; k++) out.materials[i].pixel.push_back(c.get<float>());
         m.skip(11);
         out.materials[i].shader = m.get<int32_t>();
@@ -148,13 +152,18 @@ const TextureRef* Materials::texture(size_t material, size_t slot) const {
     return &m.textures[s.samplers[slot]];
 }
 
+static const float* number(const std::vector<uint8_t>& places, const std::vector<float>& constants, size_t index, size_t count) {
+    return index >= places.size() || places[index] == 255 || places[index] + count > constants.size() ? nullptr : &constants[places[index]];
+}
+
 const float* Materials::parameter(size_t material, size_t index, size_t count) const {
-    if (material >= materials.size()) return nullptr;
-    const Material& m = materials[material];
-    if (m.shader < 0 || size_t(m.shader) >= shaders.size()) return nullptr;
-    const Shader& s = shaders[size_t(m.shader)];
-    if (index >= s.pixel.size() || s.pixel[index] == 255 || s.pixel[index] + count > m.pixel.size()) return nullptr;
-    return &m.pixel[s.pixel[index]];
+    if (material >= materials.size() || materials[material].shader < 0 || size_t(materials[material].shader) >= shaders.size()) return nullptr;
+    return number(shaders[size_t(materials[material].shader)].pixel, materials[material].pixel, index, count);
+}
+
+const float* Materials::vertex_parameter(size_t material, size_t index, size_t count) const {
+    if (material >= materials.size() || materials[material].shader < 0 || size_t(materials[material].shader) >= shaders.size()) return nullptr;
+    return number(shaders[size_t(materials[material].shader)].vertex, materials[material].vertex, index, count);
 }
 
 Pixels decode_top(const TexturePack& pack, const Texture& t) {

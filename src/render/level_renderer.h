@@ -50,13 +50,14 @@ public:
     void set_samples(SDL_GPUSampleCount samples);
     std::string summary() const { return summary_; }
     Culling culling;
+    bool own_body = true; // the running game's player: his own body drawn, too
 
 private:
     enum Kind { Solid, Cutout, Blended, Kinds };
     struct Instance { float rows[12], vertex_scale[4], diffuse_scale[4], atlas[4]; };
     struct Part { Instance instance; gr::Vec3 center, half[3]; float radius, from, to; int group, cell, geometry, place; }; // drawn from .. to metres from its LOD group (-1: always)
     struct Geometry { Uint32 first_index = 0, index_count = 0; Sint32 vertex = 0; gr::Vec3 center, half; float radius = 0; bool ready = false, skinned = false; };
-    struct Surface { float tint[4], shine[4], numbers[4], emission[4], glass[4]; Uint32 flags[4]; SDL_GPUTexture* textures[4]; Kind kind; bool two_sided; }; // (the shader's Material first)
+    struct Surface { float tint[4], shine[4], numbers[4], emission[4], glass[4], dirt[4], shade[4]; Uint32 flags[4]; SDL_GPUTexture* textures[6]; Kind kind; bool two_sided; }; // (the shader's Material first)
     struct Batch { int geometry, surface; size_t first, count; };              // of parts_
     struct Drawn { int geometry, surface; Uint32 first, count; float nearest; bool skinned = false; }; // of the instances uploaded
 

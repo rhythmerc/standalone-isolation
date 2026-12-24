@@ -13,6 +13,7 @@ std::string given[3];
 int (*run)(int, char**, void (*)(const LiveFrame*, const LiveObject*, const uint64_t*, const float*));
 void (*say_pad)(const int16_t*, uint32_t);
 unsigned (*screen_shown)(int*);
+void (*say_head)(const LiveHead*);
 } // namespace
 
 GameHost& GameHost::start(const std::string& libraries, const std::string& player, const std::vector<std::string>& settings, void* screen) {
@@ -23,6 +24,7 @@ GameHost& GameHost::start(const std::string& libraries, const std::string& playe
     if (!library) throw std::runtime_error(dlerror());
     run = reinterpret_cast<decltype(run)>(dlsym(library, "game_run"));
     if (!run) throw std::runtime_error("libgame.so without game_run");
+    say_head = reinterpret_cast<decltype(say_head)>(dlsym(library, "game_head"));
     if (void* const player_parts = dlopen((libraries + "/libplayer.so").c_str(), RTLD_NOW)) {
         say_pad = reinterpret_cast<decltype(say_pad)>(dlsym(player_parts, "player_pad"));
         const auto give = reinterpret_cast<void (*)(void*)>(dlsym(player_parts, "player_screen"));
@@ -49,6 +51,8 @@ void GameHost::scene(const LiveFrame* frame, const LiveObject* changed, const ui
 }
 
 void GameHost::pad(const Pad& pad) { if (say_pad) say_pad(pad.axes, pad.buttons); }
+
+void GameHost::head(const LiveHead& head) { if (say_head) say_head(&head); }
 
 bool GameHost::interface_shown() const {
     int now = 0;

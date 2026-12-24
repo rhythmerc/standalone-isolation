@@ -16,6 +16,8 @@ layout(set = 2, binding = 0) uniform sampler2D t_diffuse;
 layout(set = 2, binding = 1) uniform sampler2D t_normal;
 layout(set = 2, binding = 2) uniform sampler2D t_specular;
 layout(set = 2, binding = 3) uniform sampler2D t_alpha;
+layout(set = 2, binding = 4) uniform sampler2D t_dirt;
+layout(set = 2, binding = 5) uniform sampler2D t_noise; // breaks the dirt's edge up
 
 struct Light {
     vec4 place;     // position, how far it reaches
@@ -24,9 +26,9 @@ struct Light {
     vec4 shape;     // cosines of the outer and inner half angles (a strip: half its length), softness, gloss scale (0: no specular)
     vec4 more;      // defocus, where it ends
 };
-layout(std430, set = 2, binding = 4) readonly buffer Lights { Light lights[]; };
-layout(std430, set = 2, binding = 5) readonly buffer Cells { uvec2 cells[]; }; // first, count
-layout(std430, set = 2, binding = 6) readonly buffer Lists { uint lists[]; };
+layout(std430, set = 2, binding = 6) readonly buffer Lights { Light lights[]; };
+layout(std430, set = 2, binding = 7) readonly buffer Cells { uvec2 cells[]; }; // first, count
+layout(std430, set = 2, binding = 8) readonly buffer Lists { uint lists[]; };
 
 layout(set = 3, binding = 0) uniform Frame {
     vec4 eye[2]; // w: the pictures' mip bias; 1: the depth goes into the alpha of what is not blended
@@ -40,9 +42,11 @@ layout(set = 3, binding = 1) uniform Material {
     vec4 numbers;  // UV scales of the normal and the alpha map, opacity, a pane's lightness
     vec4 emission; // color
     vec4 glass;    // a pane's tint and density
+    vec4 dirt;     // UV scale, its noise's, how much it is there or how much it dulls (DIRT_OVER, else), how dark it is where little light gets
+    vec4 shade;    // the color where little light gets; the noise's strength
     uvec4 flags;
 };
-const uint NORMAL = 1u, DIELECTRIC = 2u, METAL_MASK = 4u, EMISSIVE = 8u, ALPHA_MAP = 16u, ALPHA_RED = 32u, GLASS = 64u, VERTEX_COLOR = 128u, GRAY = 256u, BLENDED = 512u, EYE = 1024u;
+const uint NORMAL = 1u, DIELECTRIC = 2u, METAL_MASK = 4u, EMISSIVE = 8u, ALPHA_MAP = 16u, ALPHA_RED = 32u, GLASS = 64u, VERTEX_COLOR = 128u, GRAY = 256u, BLENDED = 512u, EYE = 1024u, DIRT = 2048u, DIRT_OVER = 4096u, NOISE = 8192u, SHADED = 16384u, NOISE_CUTS = 32768u, VERTEX_ALPHA = 65536u;
 
 float brightness(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
 float squared(float x) { return x * x; }
@@ -85,6 +89,30 @@ void main() {
         alpha = (has & ALPHA_RED) != 0u ? a.r : a.a;
     }
     alpha *= numbers.z * v_scale.a;
+    // Dirt, by the vertex color's red and green (1: clean) and a noise about its edge. It dims what it is on, or (DIRT_OVER) lies on it.
+    const float weight = clamp(v_color.r + v_color.g, 0.0, 1.0);
+    float clean = weight, covered = 0.0;
+    vec2 kept = vec2(1.0); // of the reflectance and the gloss
+    if ((has & NOISE) != 0u) clean = clamp((texture(t_noise, v_uv * dirt.y, eye[0].w).r * 2.0 - 1.0) * (1.0 - 2.0 * abs(weight - 0.5)) * shade.w + weight, 0.0, 1.0);
+    if ((has & NOISE_CUTS) != 0u) alpha *= clean;
+    if ((has & VERTEX_ALPHA) != 0u) alpha *= v_color.a;
+    const vec3 lightless = (has & SHADED) != 0u ? mix(shade.rgb, vec3(1.0), v_color.b) : vec3(1.0);
+    albedo *= lightless;
+    if ((has & DIRT) != 0u) {
+        vec4 d = texture(t_dirt, v_uv * dirt.x, eye[0].w);
+        d.rgb *= d.rgb;
+        if ((has & DIRT_OVER) != 0u) {
+            covered = (1.0 - clean) * (1.0 - weight) * d.a * dirt.z;
+            albedo = mix(albedo, d.rgb * (1.0 + dirt.w * (lightless - 1.0)), covered);
+            const float left = 1.0 - covered;
+            kept = vec2(left * left * left, 1.0 - 0.3 * covered);
+            if ((has & GLASS) != 0u) alpha = mix(alpha, 1.0, covered);
+        } else {
+            d.rgb = mix(d.rgb, vec3(1.0), clean * weight);
+            albedo *= d.rgb;
+            kept.x = pow(max(d.g, 1e-4), dirt.z);
+        }
+    }
 #ifdef CUTOUT
     if (alpha < 0.5) discard;
 #endif
@@ -101,10 +129,10 @@ void main() {
 
     // Specular: red the reflectance, green the gloss, blue (METAL_MASK) how much it is metal.
     const vec3 s = texture(t_specular, v_uv * shine.y, eye[0].w).rgb;
-    const float reflectance = clamp(s.r * shine.x, 0.0, 1.0), gloss = min(s.g * shine.z, 0.996);
+    const float reflectance = clamp(s.r * shine.x, 0.0, 1.0) * kept.x, gloss = min(s.g * shine.z, 0.996) * kept.y;
     const float metal = (has & METAL_MASK) != 0u ? s.b : (has & DIELECTRIC) != 0u ? 0.0 : 1.0;
     const float grazing = squared(squared(1.0 - clamp(dot(n, to_eye), 0.0, 1.0))) * (1.0 - clamp(dot(n, to_eye), 0.0, 1.0));
-    const float mirror = clamp(reflectance + (max(gloss, reflectance) - reflectance) * grazing * shine.w, 0.0, 1.0);
+    const float mirror = clamp(reflectance + (max(gloss, reflectance) - reflectance) * grazing * shine.w, 0.0, 1.0) * lightless.g;
     const vec3 hue = albedo / max(max(albedo.r, albedo.g), max(albedo.b, 1e-4));
     vec3 diffuse = mix(albedo * (1.0 - mirror), hue * 0.03125, squared(squared(metal)));
     const vec3 reflected = mix(vec3(1.0), hue, metal) * mirror;

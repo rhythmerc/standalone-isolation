@@ -232,17 +232,27 @@ void dispatch(CPU* c, uint64_t to) {
     out(c, to);
 }
 
-// Something of ours after one of the game's functions, where it is called through a pointer.
-static void (*after_original)(CPU*);
-static void (*after_then)(void);
-static void after(CPU* c) { after_original(c); after_then(); }
-int guest_after(uint64_t to, void (*then)(void)) {
+// Something of ours before and after some of the game's functions, where they are called through a pointer.
+enum { MOST_AROUND = 6 };
+static struct { void (*original)(CPU*); void (*before)(void); void (*after)(void); } around[MOST_AROUND];
+static int arounds;
+static void go_around(CPU* c, int i) {
+    if (around[i].before) around[i].before();
+    around[i].original(c);
+    if (around[i].after) around[i].after();
+}
+#define AROUND(i) static void around_##i(CPU* c) { go_around(c, i); }
+AROUND(0) AROUND(1) AROUND(2) AROUND(3) AROUND(4) AROUND(5)
+int guest_around(uint64_t to, void (*before)(void), void (*after)(void)) {
+    static void (*const slots[MOST_AROUND])(CPU*) = {around_0, around_1, around_2, around_3, around_4, around_5};
     Binary* const b = binaries;
     const int k = to - b->text < b->size ? find(b, to) : -1;
-    void (**const own)(CPU*) = k < 0 || after_then ? NULL : malloc(b->code->count * sizeof *own);
+    if (k < 0 || arounds == MOST_AROUND) return 0;
+    void (**const own)(CPU*) = malloc(b->code->count * sizeof *own);
     if (!own) return 0;
     memcpy(own, b->lifted, b->code->count * sizeof *own);
-    after_original = own[k], after_then = then, own[k] = after;
+    around[arounds].original = own[k], around[arounds].before = before, around[arounds].after = after;
+    own[k] = slots[arounds++];
     b->lifted = own;
     return 1;
 }

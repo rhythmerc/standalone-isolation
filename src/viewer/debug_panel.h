@@ -3,6 +3,8 @@
 // The headset's debug panel (Dear ImGui on the engine's panel canvas, after open-ac's): what the picture is made with,
 // changed while it runs. The right controller points at it, its trigger or A clicks.
 
+#include "viewer/first_person.h"
+
 #include <SDL3/SDL.h>
 
 #include <string>
@@ -25,6 +27,7 @@ struct Display {
     bool qsr_quality = true; // else its fast filter
     bool space_warp = true;
     int foveation = 3;
+    Comfort comfort;         // turning, in the running game
     std::vector<std::string> options() const; // the viewer's options that give this
     bool operator==(const Display&) const = default;
 };

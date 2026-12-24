@@ -11,7 +11,8 @@ namespace iso {
 std::vector<std::string> Display::options() const {
     return {"--msaa", std::to_string(msaa), taa ? "--taa" : "--no-taa", upscale ? "--upscale" : "--no-upscale", "--taa-fall", std::to_string(fall), "--taa-blend", std::to_string(blend), "--eye-scale", std::to_string(scale), dynamic ? "--dynamic" : "--no-dynamic", "--dynamic-least", std::to_string(least),
             "--sharpen", sharpening == Sharpening::Rcas ? "rcas" : sharpening == Sharpening::Qsr ? "qsr" : "off", "--rcas", std::to_string(rcas), qsr_quality ? "--qsr-quality" : "--qsr-fast",
-            space_warp ? "--space-warp" : "--no-space-warp", "--foveation", std::to_string(foveation)};
+            space_warp ? "--space-warp" : "--no-space-warp", "--foveation", std::to_string(foveation),
+            "--turn", comfort.snap ? "snap" : "smooth", "--turn-step", std::to_string(comfort.step), "--turn-speed", std::to_string(comfort.turn_speed), comfort.body ? "--body" : "--no-body"};
 }
 
 DebugPanel::DebugPanel(SDL_Renderer* renderer) : renderer_(renderer) {
@@ -123,6 +124,25 @@ bool DebugPanel::draw(Display& d, const Facts& facts, const Pointer& pointer, in
     for (int n = 0; n < 4; n++) if (choice(n == 0 ? "Off" : n == 1 ? "Low" : n == 2 ? "Medium" : "High", d.foveation == n)) d.foveation = n;
     ImGui::PopID();
     ImGui::NewLine();
+    ImGui::Separator();
+    row("Turning");
+    ImGui::PushID("turning");
+    if (choice("Snap", d.comfort.snap)) d.comfort.snap = true;
+    if (choice("Smooth", !d.comfort.snap)) d.comfort.snap = false;
+    ImGui::PopID();
+    ImGui::NewLine();
+    if (d.comfort.snap) {
+        row("  Step");
+        ImGui::PushID("step");
+        for (int n : {15, 30, 45, 60, 90}) if (choice(std::to_string(n).c_str(), int(d.comfort.step + 0.5f) == n)) d.comfort.step = float(n);
+        ImGui::PopID();
+        ImGui::NewLine();
+    } else {
+        row("  Speed");
+        ImGui::SliderFloat("##turn", &d.comfort.turn_speed, 30, 300, "%.0f degrees a second", ImGuiSliderFlags_AlwaysClamp);
+    }
+    row("Own body");
+    ImGui::Checkbox("##body", &d.comfort.body);
     ImGui::Spacing();
     if (ImGui::Button("Defaults")) d = {}, scale_ = 0;
     ImGui::SameLine(at), ImGui::AlignTextToFramePadding(), ImGui::TextDisabled("Kept for the next start. Closed as it was opened.");
