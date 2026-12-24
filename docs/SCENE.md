@@ -74,6 +74,9 @@ Read and written by `tools/recomp/runtime/own_view.c`. The game object is at `*0
 - The first-person camera has its behaviors at +0x80; the following one's pitch is at +0x22C and +0x234, as -pitch / 90 degrees,
   its yaw at +0x238 and +0x23C, radians. As she walks the camera's yaw is written over the player's heading: without it her body
   never turns, and she walks the way she first stood.
+- Walking, it is her animation that moves her: the shift is at (+0x380) +0x40 and +0x48, taken if the flags at +0x30 have 0x20
+  and not 0x40. The asked position goes to +0xC0 (the last to +0xB0), and Havok gets `(C0 - B0) / dt`, with the animation's
+  velocity (+0x80, +0x88) on top: that is zeroed, or she slides on after stopping.
 - The step is written before `0xC28C30` moves the body by it; the heading and pitch before the player's camera is made (`0xB99A60`).
 - Paused: `*(0x4024F40) + 4 & 0x179FF`. The frame's time: a double at 0x40254C8.
 - The game has a VR camera of its own (`0x2620E10`, for the Rift DK1), its device functions stubbed out. Not used.
@@ -96,6 +99,20 @@ another, for what moves.
 
 On the headset, `--go "x,z x,z*seconds"` walks by itself, `--press "own+2:a*0.5"` presses from when the player has control, and
 `--orders <file>` takes both while it runs (`go`, `press`, `look`, `movers`), looked at twice a second.
+
+## Films on monitors
+
+A monitor's picture is a texture of the level (`screen_anim_...`) that the game swaps for one it draws a Flash film into.
+
+| Where | What |
+|---|---|
+| 0x4468320 | +0x1948 the textures' table, 128 bytes each; +0x1950 how many, +0x195C how many of them the level's own (the shared ones follow) |
+| A texture | +0x5C its own number (16 bits), +0x5E the one shown instead, 0xFFFF: none |
+| `*0x4786DE8` + 0x267278 + 32 x number | the texture, its views; the shader view's +0xD0 is OpenGL's name for it |
+
+`scene.c` finds which textures are swapped, `quest_ui.c` draws the film (it is the game's interface, into an sRGB target) and reads it
+back without waiting, `LevelRenderer::film` shows it on every surface with that texture. Seen: the sign-in at Ripley's console on
+its three monitors. The other levels' monitors are made the same way; none has been tried.
 
 ## Next
 

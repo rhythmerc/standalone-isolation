@@ -21,6 +21,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <map>
 #ifdef SDL_PLATFORM_ANDROID
 #include <android/native_window_jni.h>
 #include <unistd.h>
@@ -330,6 +331,7 @@ int run_headset(Options& o) {
     GameHost* const game = o.game.empty() ? nullptr : &GameHost::start(o.game, o.player, o.game_settings, window);
     LiveFrame live{};
     std::string live_level;
+    std::map<std::pair<int, int>, GameHost::Film> films; // on the monitors now
     int scenes = 0;
     double follow_ms = 0;
     FirstPerson person;
@@ -545,11 +547,17 @@ int run_headset(Options& o) {
                 while (folder.ends_with('/')) folder.pop_back();
                 try { load(std::filesystem::path(o.player) / "share/data/data/env" / folder); }
                 catch (const std::exception& error) { level.reset(), std::printf("%s: %s\n", folder.c_str(), error.what()); }
+                if (level) for (const auto& [at, f] : films) level->film(at.first, at.second, f.width, f.height, f.rgba.data());
                 temporal->restart();
             }
             const Uint64 began = SDL_GetTicksNS();
             if (level) level->follow(s.frame, s.lists());
             follow_ms += double(SDL_GetTicksNS() - began) / 1e6;
+        }
+        if (game) for (GameHost::Film& f : game->films()) {
+            const std::pair at{int(f.is.source), int(f.is.index)};
+            if (level) level->film(at.first, at.second, f.width, f.height, f.rgba.empty() ? nullptr : f.rgba.data());
+            if (f.rgba.empty()) films.erase(at); else films.insert_or_assign(at, std::move(f));
         }
         if (person.on()) {
             const float ahead = person.heading(at_head), s = std::sin(ahead), c = std::cos(ahead);

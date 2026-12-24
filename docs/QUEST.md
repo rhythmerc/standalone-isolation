@@ -56,7 +56,10 @@ files. They must be there, not on shared storage.
 - The game waits for its own threads by turning on the spot (`pause`). A wait over 0.1 ms now sleeps between looks: the game's
   main thread went from 27 to 15 ms of CPU a frame at 36 a second, with nothing slower.
 - `ISO_PAD=1`: a controller is there: the headset's, below. `ISO_KEYS` can push the left stick too (`60:Stick*5`).
-- `ISO_FPS` holds the game to a rate. The game's frames and ours are not in step yet.
+- `ISO_FPS` holds the game to a rate (40 for play: a little over what is drawn, so that it is the headset that sets the pace).
+- The game starts its frame when the headset's word on head and hands arrives, and waits for it; `ISO_OWN_PACE=1` turns that off.
+  What is shown is 28 ms behind the controller's reading on average, 31 at most (32 and 57 before).
+- The game's own drawing is left out (`tools/recomp/runtime/steps.c`): `ISO_STEPS=1` measures its steps, `ISO_LEAVE_OUT=none` does all.
 
 ### Controllers
 
@@ -81,9 +84,8 @@ While the player has control (the game's follow camera is on and nothing is paus
 
 - **The eyes** stand 1.57 m over the player's feet, 0.95 m crouched, level: no bob, sway, roll or shake.
 - **Walking** has no curve: the stick's push is the speed, from the first frame and to the last. The game walks its player by
-  its animation's steps; those are replaced by ours, so its walls, doors and triggers work as ever. The game's frames come
-  unevenly: the eyes go on at the asked speed and are led to the body by little. Measured: 67 mm every frame at 2.4 m/s, where
-  the body's own steps were 0 to 134.
+  its animation's steps; those are replaced by ours, so its walls, doors and triggers work as ever. The eyes go
+  where the body went, to the millimetre, and stop with it (docs/SCENE.md, how she is moved).
   As she walks, the game takes her heading from its camera: that has to be told where the player looks, or she goes on the way she
   first stood (docs/SCENE.md). Turned first and then walked, standing and crouched, she goes where the player looks.
 - **Turning** is ours: snap (45 degrees; 15 to 90) or smooth (120 degrees a second; no curve), about the head. The stick never
@@ -120,7 +122,7 @@ Prompts and the HUD ("Ⓐ SIGN IN", objectives, health) are first drawn into sma
 by draws without indices. Of such draws only those that show a texture the interface drew into are done: the rest are the game's
 own picture. The buttons shown are the pad's once it has been used.
 
-Monitors in the world are no part of this: they are parts of the level, and scripts change their materials (docs/SCENE.md).
+Monitors in the world show films of the same kind, drawn here too and shown by the level's renderer (docs/SCENE.md).
 
 ### Measured
 

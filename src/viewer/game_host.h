@@ -26,6 +26,10 @@ public:
     // The scenes since the last call, in their order: each says only what changed.
     std::vector<Scene> take();
 
+    // The films on the level's monitors: their new pictures since the last call (without pixels: that film is over).
+    struct Film { LiveFilm is; int width, height; std::vector<uint8_t> rgba; };
+    std::vector<Film> films();
+
     // The player's controller, as it is now.
     void pad(const Pad& pad);
     // Where she looks and walks, when that is ours to say.
@@ -34,7 +38,9 @@ public:
 private:
     static void scene(const LiveFrame* frame, const LiveLists* lists);
     std::mutex lock_;
+    static void film(const LiveFilm* is, int width, int height, const uint8_t* rgba);
     std::vector<Scene> waiting_;
+    std::vector<Film> films_;
 };
 
 } // namespace iso

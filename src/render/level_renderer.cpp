@@ -30,7 +30,7 @@ static_assert(sizeof(Vertex) == 32);
 struct Skin { std::array<uint8_t, 4> bones, weights; };
 constexpr Uint32 kMostMovers = 1024;
 constexpr Uint32 kMostBones = 7200, kMostFigureParts = 4096; // (the first as the game has it)
-enum Flag : Uint32 { Normal = 1, Dielectric = 2, MetalMask = 4, Emissive = 8, AlphaMap = 16, AlphaRed = 32, Glass = 64, VertexColor = 128, Gray = 256, IsBlended = 512, Eye = 1024, Dirt = 2048, DirtOver = 4096, Noise = 8192, Shaded = 16384, NoiseCuts = 32768, VertexAlpha = 65536 }; // level.frag's
+enum Flag : Uint32 { Normal = 1, Dielectric = 2, MetalMask = 4, Emissive = 8, AlphaMap = 16, AlphaRed = 32, Glass = 64, VertexColor = 128, Gray = 256, IsBlended = 512, Eye = 1024, Dirt = 2048, DirtOver = 4096, Noise = 8192, Shaded = 16384, NoiseCuts = 32768, VertexAlpha = 65536, DecalCuts = 131072, Coated = 262144 }; // level.frag's
 
 int8_t packed(float x) { return int8_t(std::lround(std::clamp(x, -1.0f, 1.0f) * 127)); }
 
@@ -153,6 +153,32 @@ SDL_GPUTexture* LevelRenderer::texture(gr::Uploader& up, const TexturePack& pack
     return made;
 }
 
+void LevelRenderer::load_gobos(gr::Uploader& up) {
+    constexpr uint32_t kSide = 128, kAcross = 8; // level.frag's
+    std::vector<Uint32> all(size_t(kSide * kAcross) * (kSide * kAcross));
+    for (const Material& m : materials_.materials) {
+        if (materials_.shaders[size_t(m.shader)].family != 27 || m.textures.empty() || m.textures[0].index < 0) continue;
+        const TextureRef r = m.textures[0];
+        const TexturePack& pack = r.source ? shared_ : own_;
+        const std::pair at{int(r.source), int(r.index)};
+        if (size_t(r.index) >= pack.textures.size() || gobo_at_.contains(at) || gobo_at_.size() == kAcross * kAcross) continue;
+        const Pixels p = decode_top(pack, pack.textures[size_t(r.index)]);
+        if (p.rgba.empty()) continue;
+        const uint32_t n = uint32_t(gobo_at_.size()), left = n % kAcross * kSide, top = n / kAcross * kSide;
+        for (uint32_t y = 0; y < kSide; y++) for (uint32_t x = 0; x < kSide; x++) { // each the mean of what it stands for
+            const uint32_t x0 = x * p.width / kSide, y0 = y * p.height / kSide, x1 = std::max((x + 1) * p.width / kSide, x0 + 1), y1 = std::max((y + 1) * p.height / kSide, y0 + 1);
+            uint32_t sum[4] = {};
+            for (uint32_t v = y0; v < y1; v++) for (uint32_t u = x0; u < x1; u++) for (size_t k = 0; k < 4; k++) sum[k] += p.rgba[(size_t(v) * p.width + u) * 4 + k];
+            const uint32_t count = (x1 - x0) * (y1 - y0);
+            all[size_t(top + y) * (kSide * kAcross) + left + x] = sum[0] / count | sum[1] / count << 8 | sum[2] / count << 16 | sum[3] / count << 24;
+        }
+        gobo_at_.emplace(at, int(n));
+    }
+    gobos_ = up.texture_rgba(kSide * kAcross, kSide * kAcross, all.data(), false);
+    if (!gobos_) fail("the lights' pictures");
+    textures_.push_back(gobos_);
+}
+
 int LevelRenderer::surface(gr::Uploader& up, int material) {
     const auto [found, fresh] = surface_of_.try_emplace(material, int(surfaces_.size()));
     if (!fresh) return found->second;
@@ -180,6 +206,7 @@ int LevelRenderer::surface(gr::Uploader& up, int material) {
     SDL_GPUTexture* alpha = feature(f.alpha) || f.family == 23 ? picture(f.t_alpha) : nullptr;
     rgb(f.tint, s.tint, 1); s.tint[3] = number(f.uv, 1);
     s.shine[0] = number(f.reflectance, 0.17f); s.shine[1] = number(f.specular_uv, 1); s.shine[2] = number(f.gloss, 0.5f); s.shine[3] = number(f.fresnel, 1);
+    if (f.family == 17 && !feature(f.specular)) { s.shine[0] = 0.08f; s.shine[2] = 0; } // (as its shaders have it)
     s.numbers[0] = number(f.normal_uv, 1); s.numbers[1] = number(f.alpha_uv, 1); s.numbers[2] = number(f.opacity, 1);
     if (const float* t = f.tint < 0 ? nullptr : materials_.parameter(m, size_t(f.tint), 4)) s.numbers[2] *= t[3]; s.numbers[3] = number(f.lightness, 1);
     s.two_sided = feature(f.two_sided) || f.family == 22; // (hair is flat cards)
@@ -221,8 +248,13 @@ int LevelRenderer::surface(gr::Uploader& up, int material) {
         dirt = feature(52) ? picture(14) : nullptr;
         noise = feature(48) ? picture(12) : nullptr;
         if (dirt) flags |= feature(53) ? Dirt : Dirt | DirtOver;
-        if (noise) flags |= feature(43) ? Noise | NoiseCuts : Noise;
+        if (noise) flags |= feature(43) || (feature(7) && !feature(52)) ? Noise | NoiseCuts : Noise;
         s.dirt[0] = number(48, 1); s.dirt[1] = number(39, 1); s.dirt[2] = number(47, 1); s.dirt[3] = number(49, 0);
+        if (feature(2)) flags |= Coated;
+        if (feature(43) && feature(7) && !feature(52)) { // (no dirt: its number says how opaque the tint is)
+            const float* t = materials_.parameter(m, size_t(f.tint), 4);
+            flags |= DecalCuts, s.dirt[2] = t ? t[3] : 1;
+        }
         if (!feature(53)) s.dirt[2] = std::clamp(s.dirt[2], 0.0f, 1.0f);
         const float *shade = feature(34) ? materials_.vertex_parameter(m, 28, 3) : nullptr, *strength = materials_.vertex_parameter(m, 40, 1);
         if (shade) flags |= Shaded, std::copy_n(shade, 3, s.shade);
@@ -346,6 +378,7 @@ LevelRenderer::LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& f
     if (live && !skins.empty()) skin_ = up.buffer(SDL_GPU_BUFFERUSAGE_VERTEX, skins.data(), Uint32(skins.size() * sizeof(Skin)));
     const Uint32 flat = 0xFFFF8080u;
     flat_ = up.texture_rgba(1, 1, &flat, false);
+    load_gobos(up);
 
     std::vector<float> spread[3];
     std::map<std::array<int, 3>, int> cell_at;
@@ -474,6 +507,36 @@ void LevelRenderer::swap_parts(const LivePart* parts, uint32_t count) {
     live_stats_.swapped = others_.size();
 }
 
+void LevelRenderer::film(int source, int index, int width, int height, const uint8_t* rgba) {
+    const TexturePack& pack = source ? shared_ : own_;
+    if (index < 0 || size_t(index) >= pack.textures.size()) return;
+    const std::pair at{source, index};
+    auto playing = films_.find(at);
+    if (!rgba && playing == films_.end()) return;
+    gr::Uploader up(gpu_.device());
+    if (playing == films_.end()) {
+        const auto [held, first] = held_.try_emplace(at, nullptr);
+        if (first) held->second = texture(up, pack, pack.textures[size_t(index)]);
+        playing = films_.emplace(at, Film{held->second, held->second, 0, 0}).first;
+    }
+    Film& f = playing->second;
+    SDL_GPUTexture* now = f.own;
+    if (rgba) {
+        std::vector<Uint32> texels(size_t(width) * size_t(height));
+        std::memcpy(texels.data(), rgba, texels.size() * 4);
+        if (f.width == width && f.height == height) up.update_rgba(now = f.shown, Uint32(width), Uint32(height), texels.data(), true, true);
+        else if (!(now = up.texture_rgba(Uint32(width), Uint32(height), texels.data(), true))) fail("a film's picture");
+        else textures_.push_back(now), f.width = width, f.height = height;
+    }
+    if (!up.submit()) fail("upload");
+    if (now != f.shown) {
+        for (Surface& s : surfaces_) for (SDL_GPUTexture*& t : s.textures) if (t == f.shown && t) t = now;
+        if (f.shown != f.own) std::erase(textures_, f.shown), SDL_ReleaseGPUTexture(gpu_.device(), f.shown); // (once the frames that use it are done)
+        held_[at] = f.shown = now;
+    }
+    if (!rgba) films_.erase(playing);
+}
+
 void LevelRenderer::follow(const LiveFrame& frame, const LiveLists& lists) {
     const auto [changed, removed, bones, parts] = lists;
     if (frame.parts) swap_parts(parts, frame.parts);
@@ -494,7 +557,10 @@ void LevelRenderer::follow(const LiveFrame& frame, const LiveLists& lists) {
             std::array<float, 16> t{};
             for (size_t a = 0; a < 3; a++) for (size_t k = 0; k < 4; k++) t[k * 4 + a] = o.rows[a * 4 + k];
             if (o.hidden) live_lights_.erase(o.id);
-            else live_lights_[o.id] = make_light(t, o.constants);
+            else {
+                const int m = o.first < level_.renderables.size() ? level_.renderables[o.first].material : -1;
+                live_lights_[o.id] = make_light(t, o.constants, m < 0 ? nullptr : &materials_.materials[size_t(m)]);
+            }
             continue;
         }
         if (o.type == 4) { // a character's part
@@ -558,6 +624,17 @@ constexpr float kCell = 2;
 constexpr Sint32 kAround[3] = {48, 16, 48}; // the running game's grid, in cells: 96 by 32 by 96 m
 constexpr Uint32 kMostLights = 1024, kMostListed = 1 << 16; // and what it holds
 
+// A spot's beam: a cone, or (square) four sides; and the picture in it. `across` and `up` make -1 to 1 of it at one metre ahead.
+void LevelRenderer::shape_beam(LightRecord& to, const Light& l) const {
+    const bool square = l.features & Light::Square;
+    const auto gobo = gobo_at_.find({l.gobo.source, l.gobo.index});
+    const float narrow = l.outer / std::sqrt(std::max(1 - l.outer * l.outer, 1e-6f)), wide = square ? std::max(l.aspect, 0.001f) : 1.0f; // (1 / tan)
+    for (size_t a = 0; a < 3; a++) to.across[a] = l.axis[0][a] * narrow / wide * (l.features & Light::GoboFlip ? -1.0f : 1.0f), to.up[a] = l.axis[1][a] * narrow;
+    to.across[3] = l.gobo.index >= 0 && gobo != gobo_at_.end() ? float(gobo->second + 1) : 0;
+    to.up[3] = l.near;
+    if (square) to.direction[3] = 4;
+}
+
 void LevelRenderer::fill_grid(Grid& grid, const std::vector<Light>& lights) const {
     constexpr size_t kMost = 48; // lights in a cell: the brightest there
     grid.records.clear(), grid.entries.clear(), grid.lists.clear();
@@ -572,7 +649,11 @@ void LevelRenderer::fill_grid(Grid& grid, const std::vector<Light>& lights) cons
                            {l.color[0] * l.visibility, l.color[1] * l.visibility, l.color[2] * l.visibility, std::min(l.begin, l.end)},
                            {line[0], line[1], line[2], float(l.type)},
                            {l.outer, l.inner, l.features & Light::SoftDiffuse ? l.softness : 0.0f, l.features & Light::Specular ? l.gloss : 0.0f},
-                           {l.defocus, l.end, 0, 0}});
+                           {l.defocus, l.end, 0, 0}, {}, {}});
+        if (l.type == Light::Spot) shape_beam(grid.records.back(), l);
+        // The cosine to what is farthest from a spot's middle: a square one's corners.
+        const float steep = l.outer > 0 ? (1 - l.outer * l.outer) / (l.outer * l.outer) : 0, wide = std::max(l.aspect, 0.001f);
+        const float widest = l.features & Light::Square && l.outer > 0 ? 1 / std::sqrt(1 + steep * (1 + wide * wide)) : l.outer;
         int from[3], to[3];
         for (size_t a = 0; a < 3; a++) {
             from[a] = std::max(0, int(std::floor((l.position[a] - reach - grid_[a]) / kCell)));
@@ -589,14 +670,14 @@ void LevelRenderer::fill_grid(Grid& grid, const std::vector<Light>& lights) cons
                     }
                     away = std::sqrt(away);
                     if (away >= reach) continue;
-                    if (l.type == Light::Spot && l.outer > 0) { // a cell its cone misses (the ball around the cell against it)
+                    if (l.type == Light::Spot && widest > 0) { // a cell its cone misses (the ball around the cell against it)
                         const float ball = kCell * 0.867f;
                         float along = 0, whole = 0;
                         for (size_t a = 0; a < 3; a++) {
                             const float v = grid_[a] + (float(at[a]) + 0.5f) * kCell - l.position[a];
                             along += v * line[a], whole += v * v;
                         }
-                        if (l.outer * std::sqrt(std::max(whole - along * along, 0.0f)) - along * std::sqrt(std::max(1 - l.outer * l.outer, 0.0f)) > ball) continue;
+                        if (widest * std::sqrt(std::max(whole - along * along, 0.0f)) - along * std::sqrt(std::max(1 - widest * widest, 0.0f)) > ball) continue;
                     }
                     const float past = std::max(away - l.begin, 0.0f), part = std::min(past / std::max(reach - l.begin, 1e-4f), 1.0f);
                     const float fall = (1 - part * part * (3 - 2 * part)) / (past * past + std::max(l.defocus, 1e-4f));
@@ -686,7 +767,7 @@ void LevelRenderer::light_around(SDL_GPUCommandBuffer* cmd, gr::Vec3 eye) {
 void LevelRenderer::make_pipelines(SDL_GPUTextureFormat color, SDL_GPUTextureFormat depth, SDL_GPUSampleCount samples, int views, [[maybe_unused]] bool foveated) {
     made_ = {color, depth, views, foveated};
     auto shader = [&](const unsigned char* code, size_t size, bool vertex, Uint32 buffers) {
-        SDL_GPUShader* s = gpu_.create_shader({code, size, "", "", "", ""}, vertex, vertex ? 0 : 6, vertex ? 1 : 2, buffers);
+        SDL_GPUShader* s = gpu_.create_shader({code, size, "", "", "", ""}, vertex, vertex ? 0 : 7, vertex ? 1 : 2, buffers);
         if (!s) fail("a shader");
         return s;
     };
@@ -995,6 +1076,8 @@ DrawStats LevelRenderer::draw(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass
             SDL_BindGPUIndexBuffer(pass, &ib, SDL_GPU_INDEXELEMENTSIZE_32BIT);
             SDL_GPUBuffer* const storage[3] = {lights_, cells_, lists_};
             SDL_BindGPUFragmentStorageBuffers(pass, 0, storage, 3);
+            const SDL_GPUTextureSamplerBinding gobos{gobos_, gpu_.sampler(false, false)};
+            SDL_BindGPUFragmentSamplers(pass, 6, &gobos, 1);
         }
         if (d.surface != surface) {
             surface = d.surface;

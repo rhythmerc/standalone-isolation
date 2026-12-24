@@ -416,6 +416,7 @@ __attribute__((visibility("default"))) int game_run(int count, char** given, voi
     call = (__typeof__(call))dlsym(lifted, "guest_call"), thread_at = (uint64_t (*)(void))dlsym(lifted, "guest_thread_at"), tid = (__typeof__(tid))dlsym(lifted, "guest_tid");
     letters();
     if (others[1]) player_opened = (void (*)(const char*))dlsym(others[1], "player_opened");
+    if (others[1]) scene_films = (void (*)(const LiveFilm*, int))dlsym(others[1], "player_films_in");
     files_named = getenv("ISO_FILES") != NULL;
     #define IN_LIFTED(name) ((__typeof__(name)*)dlsym(lifted, #name))
     // (All of them under 0x12c00000, where Java's heap starts in an app.)

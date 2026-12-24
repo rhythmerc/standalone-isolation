@@ -28,6 +28,7 @@ layout(location = 2) out vec4 v_tangent;
 layout(location = 3) out vec2 v_uv;
 layout(location = 4) out vec4 v_color;
 layout(location = 5) out vec4 v_scale;
+layout(location = 6) out vec2 v_weight; // of dirt: how clean (the color's red and green), and how much a noise may change that
 
 vec4 row0, row1, row2;
 vec3 turn(vec3 d) { return vec3(dot(row0.xyz, d), dot(row1.xyz, d), dot(row2.xyz, d)); }
@@ -54,6 +55,8 @@ void main() {
     v_tangent = vec4(turn(a_tangent.xyz), a_tangent.w);
     v_uv = a_uv * a_atlas.zw + a_atlas.xy;
     v_color = a_color * a_vertex_scale;
+    v_weight.x = clamp(v_color.r + v_color.g, 0.0, 1.0);
+    v_weight.y = 1.0 - 2.0 * abs(v_weight.x - 0.5); // (here, not a pixel: from all to none it stays little, and the edge soft)
     v_scale = a_diffuse_scale;
     gl_Position = view_proj[view] * vec4(v_pos, 1.0);
 }

@@ -36,6 +36,9 @@ typedef struct LivePart {
     uint32_t at[3];        // and where its constants begin in level_models.cst: the first three kinds. It has no number of its own in the game
 } LivePart;
 
+// A texture of the level that a film is drawn into while it plays: a monitor's.
+typedef struct LiveFilm { uint32_t source, index, texture; } LiveFilm; // as TextureRef (formats/materials.h); OpenGL's name for what it is drawn into
+
 typedef struct LiveLists { // as many as the frame says
     const LiveObject* changed;
     const uint64_t* removed;

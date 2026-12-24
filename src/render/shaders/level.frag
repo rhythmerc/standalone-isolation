@@ -10,6 +10,7 @@ layout(location = 2) in vec4 v_tangent;
 layout(location = 3) in vec2 v_uv;
 layout(location = 4) in vec4 v_color;
 layout(location = 5) in vec4 v_scale;
+layout(location = 6) in vec2 v_weight;
 layout(location = 0) out vec4 o_color;
 
 layout(set = 2, binding = 0) uniform sampler2D t_diffuse;
@@ -18,17 +19,20 @@ layout(set = 2, binding = 2) uniform sampler2D t_specular;
 layout(set = 2, binding = 3) uniform sampler2D t_alpha;
 layout(set = 2, binding = 4) uniform sampler2D t_dirt;
 layout(set = 2, binding = 5) uniform sampler2D t_noise; // breaks the dirt's edge up
+layout(set = 2, binding = 6) uniform sampler2D t_gobos; // the pictures in spotlights' beams, 8 x 8 of 128 texels
 
 struct Light {
     vec4 place;     // position, how far it reaches
     vec4 color;     // color, where the fall begins
-    vec4 direction; // a spot's way or a strip's line; the type
+    vec4 direction; // a spot's way or a strip's line; the type (4: a spot with four sides)
     vec4 shape;     // cosines of the outer and inner half angles (a strip: half its length), softness, gloss scale (0: no specular)
     vec4 more;      // defocus, where it ends
+    vec4 across;    // a spot's: with `up`, -1 to 1 over its beam a metre ahead; its picture's number from 1, or none
+    vec4 up;        // and how near it begins
 };
-layout(std430, set = 2, binding = 6) readonly buffer Lights { Light lights[]; };
-layout(std430, set = 2, binding = 7) readonly buffer Cells { uvec2 cells[]; }; // first, count
-layout(std430, set = 2, binding = 8) readonly buffer Lists { uint lists[]; };
+layout(std430, set = 2, binding = 7) readonly buffer Lights { Light lights[]; };
+layout(std430, set = 2, binding = 8) readonly buffer Cells { uvec2 cells[]; }; // first, count
+layout(std430, set = 2, binding = 9) readonly buffer Lists { uint lists[]; };
 
 layout(set = 3, binding = 0) uniform Frame {
     vec4 eye[2]; // w: the pictures' mip bias; 1: the depth goes into the alpha of what is not blended
@@ -46,7 +50,7 @@ layout(set = 3, binding = 1) uniform Material {
     vec4 shade;    // the color where little light gets; the noise's strength
     uvec4 flags;
 };
-const uint NORMAL = 1u, DIELECTRIC = 2u, METAL_MASK = 4u, EMISSIVE = 8u, ALPHA_MAP = 16u, ALPHA_RED = 32u, GLASS = 64u, VERTEX_COLOR = 128u, GRAY = 256u, BLENDED = 512u, EYE = 1024u, DIRT = 2048u, DIRT_OVER = 4096u, NOISE = 8192u, SHADED = 16384u, NOISE_CUTS = 32768u, VERTEX_ALPHA = 65536u;
+const uint NORMAL = 1u, DIELECTRIC = 2u, METAL_MASK = 4u, EMISSIVE = 8u, ALPHA_MAP = 16u, ALPHA_RED = 32u, GLASS = 64u, VERTEX_COLOR = 128u, GRAY = 256u, BLENDED = 512u, EYE = 1024u, DIRT = 2048u, DIRT_OVER = 4096u, NOISE = 8192u, SHADED = 16384u, NOISE_CUTS = 32768u, VERTEX_ALPHA = 65536u, DECAL_CUTS = 131072u, COATED = 262144u;
 
 float brightness(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
 float squared(float x) { return x * x; }
@@ -57,9 +61,9 @@ float lobe(float n_h, float gloss) {
     return a2 / squared(n_h * n_h * (a2 - 1.0) + 1.0);
 }
 
-float fall_off(float d, Light l) {
-    const float past = max(d - l.color.w, 0.0);
-    return (1.0 - smoothstep(0.0, 1.0, past / max(l.more.y - l.color.w, 1e-4))) / (past * past + max(l.more.x, 1e-4));
+float fall_off(float d, float begin, vec2 more) {
+    const float past = max(d - begin, 0.0);
+    return (1.0 - smoothstep(0.0, 1.0, past / max(more.y - begin, 1e-4))) / (past * past + max(more.x, 1e-4));
 }
 
 // The angle to a strip's end, about.
@@ -88,13 +92,15 @@ void main() {
         const vec4 a = texture(t_alpha, v_uv * numbers.y, eye[0].w);
         alpha = (has & ALPHA_RED) != 0u ? a.r : a.a;
     }
+    const float whole = (has & ALPHA_MAP) != 0u ? 1.0 : alpha;
     alpha *= numbers.z * v_scale.a;
     // Dirt, by the vertex color's red and green (1: clean) and a noise about its edge. It dims what it is on, or (DIRT_OVER) lies on it.
-    const float weight = clamp(v_color.r + v_color.g, 0.0, 1.0);
+    const float weight = v_weight.x;
     float clean = weight, covered = 0.0;
     vec2 kept = vec2(1.0); // of the reflectance and the gloss
-    if ((has & NOISE) != 0u) clean = clamp((texture(t_noise, v_uv * dirt.y, eye[0].w).r * 2.0 - 1.0) * (1.0 - 2.0 * abs(weight - 0.5)) * shade.w + weight, 0.0, 1.0);
+    if ((has & NOISE) != 0u) clean = clamp((texture(t_noise, v_uv * dirt.y, eye[0].w).r * 2.0 - 1.0) * v_weight.y * shade.w + weight, 0.0, 1.0);
     if ((has & NOISE_CUTS) != 0u) alpha *= clean;
+    if ((has & DECAL_CUTS) != 0u && whole * dirt.z * v_scale.a * ((has & NOISE_CUTS) != 0u ? clean : 1.0) < 0.5) alpha = 0.0; // (before a picture of its own, and how opaque it is)
     if ((has & VERTEX_ALPHA) != 0u) alpha *= v_color.a;
     const vec3 lightless = (has & SHADED) != 0u ? mix(shade.rgb, vec3(1.0), v_color.b) : vec3(1.0);
     albedo *= lightless;
@@ -131,9 +137,17 @@ void main() {
     const vec3 s = texture(t_specular, v_uv * shine.y, eye[0].w).rgb;
     const float reflectance = clamp(s.r * shine.x, 0.0, 1.0) * kept.x, gloss = min(s.g * shine.z, 0.996) * kept.y;
     const float metal = (has & METAL_MASK) != 0u ? s.b : (has & DIELECTRIC) != 0u ? 0.0 : 1.0;
-    const float grazing = squared(squared(1.0 - clamp(dot(n, to_eye), 0.0, 1.0))) * (1.0 - clamp(dot(n, to_eye), 0.0, 1.0));
-    const float mirror = clamp(reflectance + (max(gloss, reflectance) - reflectance) * grazing * shine.w, 0.0, 1.0) * lightless.g;
+    // How much is mirrored, by the game's table (its fresnel_lut, met to about 0.02): a plastic only a tenth of its
+    // reflectance or less but for its edges, a metal all of it.
+    const float aslant = 1.0 - clamp(dot(n, to_eye), 0.0, 1.0), aslant4 = squared(squared(aslant));
+    const float of_plastic = reflectance * (0.04 + 0.064 * gloss) + (0.2 + 0.4 * gloss * gloss * gloss) * aslant4 * shine.w;
+    const float of_metal = reflectance + 0.49 * (1.0 - reflectance) * aslant4 * aslant * shine.w;
+    const float mirror = clamp(mix(of_plastic, of_metal, metal), 0.0, 1.0) * lightless.g;
     const vec3 hue = albedo / max(max(albedo.r, albedo.g), max(albedo.b, 1e-4));
+    if ((has & COATED) != 0u) { // a gloss over the color: seen aslant, light has come further through it
+        const float c = dot(n, to_eye);
+        albedo = pow(max(albedo, vec3(1e-6)), vec3(0.5 + 0.5 * inversesqrt(1.0 - 0.444444 * clamp(1.0 - c * c, 0.0, 1.0))));
+    }
     vec3 diffuse = mix(albedo * (1.0 - mirror), hue * 0.03125, squared(squared(metal)));
     const vec3 reflected = mix(vec3(1.0), hue, metal) * mirror;
 
@@ -147,9 +161,11 @@ void main() {
             const vec4 place = lights[id].place; // (alone first: most of a cell's lights end before here)
             const vec3 way = place.xyz - v_pos;
             if (dot(way, way) >= place.w * place.w) continue;
-            const Light l = lights[id];
-            const float gloss_here = gloss * l.shape.w;
-            if (l.direction.w < 1.5) { // a strip
+            // (Each number is read when it is wanted, what turns a light away first: most lights here miss the pixel.)
+            const vec4 direction = lights[id].direction, shape = lights[id].shape;
+            const float gloss_here = gloss * shape.w;
+            if (direction.w < 1.5) { // a strip
+                const Light l = lights[id];
                 const vec3 a = l.direction.xyz;
                 const float along = dot(way, a), half_length = l.shape.x;
                 const vec3 out_way = way - a * along;
@@ -163,7 +179,7 @@ void main() {
                 if (from >= to) continue;
                 const float s1 = along + from, s2 = along + to;
                 const float facing = max(n_q * (angle_to(s2, away) - angle_to(s1, away)) + n_a * 0.5 * log2((s2 * s2 + away * away) / max(s1 * s1 + away * away, 0.001)), 0.0);
-                const vec3 light = l.color.rgb * (fall_off(d, l) * facing);
+                const vec3 light = l.color.rgb * (fall_off(d, l.color.w, l.more.xy) * facing);
                 lit += light;
                 if (l.shape.w > 0.0) {
                     const vec3 r = reflect(-to_eye, n);
@@ -175,19 +191,41 @@ void main() {
                 continue;
             }
             const float d = length(way);
-            if (d >= l.more.y) continue;
             const vec3 w = way / max(d, 1e-4);
-            float fall = fall_off(d, l);
-            if (l.direction.w > 2.5) fall *= smoothstep(0.0, 1.0, (clamp(-dot(w, l.direction.xyz), 0.0, 1.0) - l.shape.x) / max(l.shape.y - l.shape.x, 1e-4));
-            if (fall <= 0.0) continue;
             const float n_l = dot(n, w);
-            float facing = clamp(n_l, 0.0, 1.0);
-            if (l.shape.z > 0.0) { // light through a little
-                const float k = clamp((n_l + 0.25 * l.shape.z) / (1.0 + 0.25 * l.shape.z), 1e-3, 1.0);
-                facing = k * exp(l.shape.z * (1.0 - 1.0 / k));
+            if (n_l <= 0.0 && shape.z <= 0.0) continue; // (turned away, and lets no light through)
+            const vec4 more = lights[id].more;
+            if (d >= more.y) continue;
+            vec4 color = lights[id].color;
+            float cone = 1.0;
+            if (direction.w > 2.5) {
+                const vec4 up = lights[id].up;
+                const float ahead = -dot(way, direction.xyz);
+                if (ahead <= up.w) continue;
+                if (direction.w < 3.5) {
+                    cone = smoothstep(0.0, 1.0, (ahead / max(d, 1e-4) - shape.x) / max(shape.y - shape.x, 1e-4));
+                    if (cone <= 0.0) continue;
+                }
+                const vec4 across = lights[id].across;
+                if (direction.w > 3.5 || across.w > 0.5) {
+                    const vec2 at = vec2(-dot(way, across.xyz), dot(way, up.xyz)) / ahead;
+                    if (max(abs(at.x), abs(at.y)) >= 1.0) continue;
+                    if (across.w > 0.5) {
+                        const float number = across.w - 1.0;
+                        const vec3 g = textureLod(t_gobos, (vec2(mod(number, 8.0), floor(number / 8.0)) + clamp(at * 0.5 + 0.5, 0.5 / 128.0, 1.0 - 0.5 / 128.0)) / 8.0, 0.0).rgb;
+                        color.rgb *= g * g;
+                    }
+                }
             }
-            lit += l.color.rgb * (fall * facing);
-            if (l.shape.w > 0.0 && n_l > 0.0) gleam += l.color.rgb * (fall * n_l * lobe(dot(n, normalize(w + to_eye)), gloss_here));
+            const float fall = fall_off(d, color.w, more.xy) * cone;
+            if (fall <= 0.0) continue;
+            float facing = clamp(n_l, 0.0, 1.0);
+            if (shape.z > 0.0) { // light through a little
+                const float k = clamp((n_l + 0.25 * shape.z) / (1.0 + 0.25 * shape.z), 1e-3, 1.0);
+                facing = k * exp(shape.z * (1.0 - 1.0 / k));
+            }
+            lit += color.rgb * (fall * facing);
+            if (shape.w > 0.0 && n_l > 0.0) gleam += color.rgb * (fall * n_l * lobe(dot(n, normalize(w + to_eye)), gloss_here));
         }
     }
     float cover = 1.0;

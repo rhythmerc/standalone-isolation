@@ -41,6 +41,8 @@ public:
 
     // `live`: nothing is shown until the running game says what is, frame after frame (scene/live.h).
     void follow(const LiveFrame& frame, const LiveLists& lists);
+    // What a film shows, in place of a texture (TextureRef's source and index); without pixels: the texture's own picture again.
+    void film(int source, int index, int width, int height, const uint8_t* rgba);
     const LiveStats& live_stats() const { return live_stats_; }
 
     // Before the pass: what the views see, its instances uploaded.
@@ -75,12 +77,14 @@ private:
     void put(Part& part) const; // its bounds, from where its instance is
     void make_mover_pipelines(int views);
     void make_pipelines(SDL_GPUTextureFormat color, SDL_GPUTextureFormat depth, SDL_GPUSampleCount samples, int views, bool foveated);
-    struct LightRecord { float place[4], color[4], direction[4], shape[4], more[4]; };
+    struct LightRecord { float place[4], color[4], direction[4], shape[4], more[4], across[4], up[4]; };
     struct Grid { std::vector<LightRecord> records; std::vector<Uint32> table, lists; std::vector<std::array<Uint32, 3>> entries; size_t fullest = 0, cut = 0; }; // entries: cell, weight, light
     void make_grid(const std::vector<Light>& lights, gr::Vec3 low, gr::Vec3 high);
+    void shape_beam(LightRecord& to, const Light& light) const;
     void fill_grid(Grid& grid, const std::vector<Light>& lights) const; // over grid_ and grid_size_
     void light_around(SDL_GPUCommandBuffer* cmd, gr::Vec3 eye); // the running game's lights, about the eye
     SDL_GPUTexture* texture(gr::Uploader& up, const TexturePack& pack, const Texture& t);
+    void load_gobos(gr::Uploader& up);
     int surface(gr::Uploader& up, int material); // made the first time it is asked for
     void swap_parts(const LivePart* parts, uint32_t count);
 
@@ -93,6 +97,8 @@ private:
     SDL_GPUBuffer *lights_ = nullptr, *cells_ = nullptr, *lists_ = nullptr;
     SDL_GPUTransferBuffer* staging_ = nullptr;
     SDL_GPUTexture* flat_ = nullptr;
+    SDL_GPUTexture* gobos_ = nullptr;   // the pictures in the spotlights' beams, 8 x 8 of them
+    std::map<std::pair<int, int>, int> gobo_at_; // where from and which -> its place there
     std::vector<SDL_GPUTexture*> textures_;
     std::vector<Geometry> geometry_;
     std::vector<Surface> surfaces_;
@@ -100,6 +106,8 @@ private:
     TexturePack own_, shared_;          // the level's textures, and those all levels share
     std::map<int, int> surface_of_;     // by material
     std::map<std::pair<int, int>, SDL_GPUTexture*> held_; // by where from and which
+    struct Film { SDL_GPUTexture *own, *shown; int width, height; };
+    std::map<std::pair<int, int>, Film> films_; // likewise: those of held_ that are a film now
     std::map<std::array<uint32_t, 4>, int> material_at_;  // by shader and constants: as the running game's are known
     std::unordered_multimap<int, int> parts_of_; // renderable -> of parts_ (live)
     std::vector<int> others_;           // of parts_: those with another surface

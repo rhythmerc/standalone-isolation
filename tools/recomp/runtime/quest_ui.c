@@ -9,10 +9,12 @@
 // own shaders (it makes GLSL 4.6 at run time) are turned into ES 3.2 when they are first drawn with. ISO_UI=1 says what is done,
 // ISO_UI_AT keeps pictures of it.
 #include "quest_ui.h"
+#include "../../../src/scene/live.h"
 
 #include <EGL/egl.h>
 #include <GLES3/gl32.h>
 #include <android/native_window.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -394,6 +396,83 @@ static void framebuffer_texture(uint32_t target, uint32_t at, uint32_t texture, 
     if (at == GL_COLOR_ATTACHMENT0) drawn_to[slot(draw_buffer)].colour = texture;
     else if (at == GL_DEPTH_STENCIL_ATTACHMENT || at == GL_STENCIL_ATTACHMENT) drawn_to[slot(draw_buffer)].depth = texture;
 }
+// ---- Films on the world's monitors ----
+
+// A film that a monitor shows is drawn as the interface is, but into a texture of the world's kind: scene.c says which those are.
+// Each new picture goes to the app, which shows it on that monitor.
+enum { FILMS = 16 };
+typedef struct { LiveFilm is; Texture* on; GLuint read; GLsync done; uint8_t* last; int32_t width, height; uint8_t drawn; } Film;
+static Film films[FILMS];
+static LiveFilm films_in[FILMS];
+static int films_wanted, films_changed;
+static pthread_mutex_t films_lock = PTHREAD_MUTEX_INITIALIZER;
+static void (*film_shown)(const LiveFilm*, int, int, const uint8_t*);
+
+__attribute__((visibility("default"))) void player_films_in(const LiveFilm* in, int n) {
+    pthread_mutex_lock(&films_lock);
+    if (n > FILMS) n = FILMS;
+    if (n != films_wanted || memcmp(films_in, in, (size_t)n * sizeof *in)) memcpy(films_in, in, (size_t)n * sizeof *in), films_wanted = n, films_changed = 1;
+    pthread_mutex_unlock(&films_lock);
+}
+// `to`: called with each new picture, four bytes a pixel from the top (none: the film is over), on the thread that draws.
+__attribute__((visibility("default"))) void player_films(void (*to)(const LiveFilm*, int, int, const uint8_t*)) { film_shown = to; }
+
+static Texture* whole_texture(uint32_t name) { Texture* const t = texture_of(name); return t->of ? texture_of(t->of) : t; }
+static Film* film_on(const Texture* t) { for (int i = 0; i < FILMS; i++) if (films[i].on == t) return &films[i]; return NULL; }
+static void follow_films(void) {
+    pthread_mutex_lock(&films_lock);
+    if (films_changed) {
+        films_changed = 0;
+        for (int i = 0; i < FILMS; i++) if (films[i].on) {
+            int k = 0;
+            while (k < films_wanted && memcmp(&films_in[k], &films[i].is, sizeof(LiveFilm))) k++;
+            if (k < films_wanted) continue;
+            if (film_shown) film_shown(&films[i].is, 0, 0, NULL);
+            if (says) SAY("the film on texture %u of %u is over\n", films[i].is.index, films[i].is.source);
+            if (films[i].done) glDeleteSync(films[i].done);
+            if (films[i].read) glDeleteBuffers(1, &films[i].read);
+            free(films[i].last), memset(&films[i], 0, sizeof films[i]);
+        }
+        for (int k = 0; k < films_wanted; k++) {
+            int i = 0, free_one = -1;
+            for (; i < FILMS; i++) { if (films[i].on && !memcmp(&films_in[k], &films[i].is, sizeof(LiveFilm))) break; if (!films[i].on && free_one < 0) free_one = i; }
+            if (i < FILMS || free_one < 0) continue;
+            films[free_one].is = films_in[k], films[free_one].on = whole_texture(films_in[k].texture);
+            if (says) SAY("a film on texture %u of %u, drawn into %u\n", films_in[k].index, films_in[k].source, films_in[k].texture);
+        }
+    }
+    pthread_mutex_unlock(&films_lock);
+    for (int i = 0; i < FILMS; i++) {
+        Film* const f = &films[i];
+        if (!f->on) continue;
+        if (f->done) { // (what was asked for a frame ago or more)
+            const GLenum is = glClientWaitSync(f->done, GL_SYNC_FLUSH_COMMANDS_BIT, 0);
+            if (is != GL_ALREADY_SIGNALED && is != GL_CONDITION_SATISFIED) continue;
+            glDeleteSync(f->done), f->done = NULL;
+            const size_t bytes = (size_t)f->width * (size_t)f->height * 4;
+            glBindBuffer(GL_PIXEL_PACK_BUFFER, f->read);
+            const uint8_t* const p = glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, (GLsizeiptr)bytes, GL_MAP_READ_BIT);
+            if (p && f->last && memcmp(f->last, p, bytes)) { memcpy(f->last, p, bytes); if (film_shown) film_shown(&f->is, f->width, f->height, p); }
+            if (p) glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
+            glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+        }
+        if (!f->drawn || !f->on->target) continue;
+        f->drawn = 0;
+        if (!f->read || f->width != f->on->width || f->height != f->on->height) {
+            f->width = f->on->width, f->height = f->on->height;
+            free(f->last), f->last = calloc((size_t)f->width * (size_t)f->height, 4);
+            if (!f->read) glGenBuffers(1, &f->read);
+            glBindBuffer(GL_PIXEL_PACK_BUFFER, f->read);
+            glBufferData(GL_PIXEL_PACK_BUFFER, (GLsizeiptr)f->width * f->height * 4, NULL, GL_STREAM_READ);
+        }
+        glBindFramebuffer(GL_FRAMEBUFFER, onto = f->on->target);
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, f->read);
+        glReadPixels(0, 0, f->width, f->height, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+        f->done = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+    }
+}
+
 // ---- Drawing ----
 
 static int telling; // this frame's draws are said and its pictures kept (keep_picture)
@@ -413,10 +492,12 @@ static int aim(void) {
     if (!final_picture || !draw_buffer || !name) return -1;
     GLuint to = 0;
     Texture* t = NULL;
+    Film* film = NULL;
     if (name != final_picture) {
         t = texture_of(name);
         if (t->of) t = texture_of(t->of);
-        if (t->format != GL_RGBA8 || t->levels != 1) {
+        film = film_on(t);
+        if ((t->format != GL_RGBA8 && (!film || t->format != 0x8C43)) || t->levels != 1) {
             if (says) { // (each kind once)
                 static uint32_t told[64][4];
                 int i = 0;
@@ -441,6 +522,7 @@ static int aim(void) {
         glClearColor(0, 0, 0, 0), glClearStencil(0), glClear(GL_COLOR_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
     }
     if (t) to = t->target;
+    if (film) film->drawn = 1;
     if (to != onto) glBindFramebuffer(GL_FRAMEBUFFER, onto = to);
     if (!to) begin();
     return to != 0;
@@ -598,6 +680,7 @@ static void keep_picture(void) {
 static void present(void) {
     if (!ready()) return;
     keep_picture();
+    follow_films();
     if (onto) glBindFramebuffer(GL_FRAMEBUFFER, onto = 0);
     if (draws || last_draws) { // (one empty frame, so that nothing of the last stays)
         begin();

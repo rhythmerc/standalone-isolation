@@ -6,7 +6,7 @@
 #include <string.h>
 #include <time.h>
 
-enum { WORLD = 0x4468320, VIEWS = WORLD + 0xF2B0, PARTS = WORLD + 0x1A50, MATERIALS = WORLD + 0x1900, CONSTANTS = WORLD + 0x1888, BUCKETS = 0x455E2C0, BUCKET_COUNT = 0x45602C0, LEVEL = 0x402CCE0, CHARACTERS = 0x4024F60, MOST_BONES = 7200, MOST_PARTS = 1 << 20 };
+enum { WORLD = 0x4468320, VIEWS = WORLD + 0xF2B0, PARTS = WORLD + 0x1A50, MATERIALS = WORLD + 0x1900, CONSTANTS = WORLD + 0x1888, TEXTURES = WORLD + 0x1948, DRAWN = 0x4786DE8, MOST_FILMS = 16, BUCKETS = 0x455E2C0, BUCKET_COUNT = 0x45602C0, LEVEL = 0x402CCE0, CHARACTERS = 0x4024F60, MOST_BONES = 7200, MOST_PARTS = 1 << 20 };
 #define AT(type, address) (*(const type*)(uintptr_t)(address))
 
 typedef struct { LiveObject last; uint32_t seen; } Known;
@@ -82,6 +82,39 @@ static uint32_t read_parts(uint64_t parts) {
     return n;
 }
 
+// A texture's record (128 bytes) has the number of what is shown for it, and of what is shown in its place: while a film plays on a
+// monitor, what that is drawn into. The level's own come first, then those all levels share. A quarter looked at each frame.
+void (*scene_films)(const LiveFilm*, int);
+static uint32_t film_in(uint64_t record) {
+    const uint32_t shown = AT(uint16_t, record + 0x5E);
+    const uint64_t all = AT(uint64_t, DRAWN);
+    if (!shown || shown >= 0x1000 || AT(uint32_t, record + 0x58) != ~0u || !all) return 0;
+    const uint64_t view = AT(uint64_t, all + 0x267278 + 32 * (uint64_t)shown + 8);
+    return view ? AT(uint32_t, view + 0xD0) : 0;
+}
+static void read_films(void) {
+    static uint64_t of;
+    static uint32_t many, from, at[MOST_FILMS], count;
+    const uint64_t first = AT(uint64_t, TEXTURES);
+    const uint32_t all = AT(uint32_t, TEXTURES + 8), shared = AT(uint32_t, TEXTURES + 0x14);
+    if (first != of || all != many) of = first, many = all, from = count = 0;
+    if (!first || all > 1 << 16) return;
+    const uint32_t to = from + (all + 3) / 4 < all ? from + (all + 3) / 4 : all;
+    for (uint32_t i = from; i < to; i++) if (count < MOST_FILMS && film_in(first + 128 * (uint64_t)i)) {
+        uint32_t k = 0;
+        while (k < count && at[k] != i) k++;
+        if (k == count) at[count++] = i;
+    }
+    from = to < all ? to : 0;
+    LiveFilm films[MOST_FILMS];
+    uint32_t n = 0;
+    for (uint32_t k = 0; k < count; k++) {
+        const uint32_t i = at[k], texture = film_in(first + 128 * (uint64_t)i);
+        if (texture) films[n] = (LiveFilm){i < shared ? 0 : 2, i < shared ? i : i - shared, texture}, at[n++] = i;
+    }
+    scene_films(films, (int)(count = n));
+}
+
 int scene_read(LiveFrame* f, LiveLists* lists) {
     const uint64_t views = AT(uint64_t, VIEWS), parts = AT(uint64_t, PARTS);
     if (!views || !parts) return 0;
@@ -154,6 +187,7 @@ int scene_read(LiveFrame* f, LiveLists* lists) {
         if (known[i].last.id && known[i].seen == number - 1 && number > 1) removed[f->removed++] = known[i].last.id;
     f->bones = read_bones();
     f->parts = read_parts(parts);
+    if (scene_films) read_films();
     *lists = (LiveLists){changed, removed, bones[0], swapped};
     return 1;
 }

@@ -27,6 +27,7 @@ GameHost& GameHost::start(const std::string& libraries, const std::string& playe
     say_head = reinterpret_cast<decltype(say_head)>(dlsym(library, "game_head"));
     if (void* const player_parts = dlopen((libraries + "/libplayer.so").c_str(), RTLD_NOW)) {
         say_pad = reinterpret_cast<decltype(say_pad)>(dlsym(player_parts, "player_pad"));
+        if (const auto films = reinterpret_cast<void (*)(void (*)(const LiveFilm*, int, int, const uint8_t*))>(dlsym(player_parts, "player_films"))) films(film);
         const auto give = reinterpret_cast<void (*)(void*)>(dlsym(player_parts, "player_screen"));
         if (give && screen) give(screen), screen_shown = reinterpret_cast<decltype(screen_shown)>(dlsym(player_parts, "player_screen_shown"));
     }
@@ -48,6 +49,21 @@ void GameHost::scene(const LiveFrame* frame, const LiveLists* l) {
     Scene s{*frame, {l->changed, l->changed + frame->changed}, {l->removed, l->removed + frame->removed}, {l->bones, l->bones + size_t(frame->bones) * 12}, {l->parts, l->parts + frame->parts}};
     const std::lock_guard held(host.lock_);
     host.waiting_.push_back(std::move(s));
+}
+
+void GameHost::film(const LiveFilm* is, int width, int height, const uint8_t* rgba) {
+    Film f{*is, width, height, {}};
+    if (rgba) f.rgba.assign(rgba, rgba + size_t(width) * size_t(height) * 4);
+    const std::lock_guard held(host.lock_);
+    std::erase_if(host.films_, [&](const Film& x) { return x.is.source == is->source && x.is.index == is->index; }); // (only the newest counts)
+    host.films_.push_back(std::move(f));
+}
+
+std::vector<GameHost::Film> GameHost::films() {
+    std::vector<Film> now;
+    const std::lock_guard held(lock_);
+    now.swap(films_);
+    return now;
 }
 
 void GameHost::pad(const Pad& pad) { if (say_pad) say_pad(pad.axes, pad.buttons); }

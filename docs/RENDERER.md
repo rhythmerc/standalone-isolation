@@ -14,11 +14,14 @@ None of that code is here: the shaders in `src/render/shaders` are ours, written
   or light (34).
 - **Dirt** (feature 52; texture 14, UV scale parameter 48): the weight is `w = red + green` of the vertex color, 1 clean. With a
   noise (feature 48; texture 12, scale 39) `n = clamp((2 noise - 1) (1 - 2 |w - 0.5|) strength + w)`, the strength vertex
-  parameter 40; without, `n = w`.
+  parameter 40; without, `n = w`. `clamp(w)` and `1 - 2 |w - 0.5|` are made **per vertex** and carried across the triangle; made
+  per pixel, whole edges fill with scrapes.
   - Feature 53, dimming: `d = mix(dirt^2, 1, n w)`; the diffuse times `d`, the reflectance times `d.g ^ (parameter 47)`.
   - Else lying on it: `m = (1 - n)(1 - w) dirt.a clamp(parameter 47)`; the diffuse goes to `dirt^2` by `m`, the reflectance
     times `(1 - m)^3`, the gloss times `1 - 0.3 m`; a pane's alpha goes to 1 by `m`. Parameter 49: how much the occlusion below darkens it.
-  - A decal (43) with a noise: its alpha times `n`.
+  - The noise multiplies the alpha too with feature 43, or with 7 and not 52 (scrapes).
+  - Decals with 43 and 7: cut at 0.5 by tint alpha x placement alpha x noise (x the diffuse's own alpha, if there is no
+    separate one), before the separate alpha and the opacity (38) come in.
 - **Occlusion** (feature 34): the vertex color's blue. Diffuse and reflection times `mix(vertex parameter 28, 1, blue)`.
 - **Normal map**: x and y in red and green, z from them. The bitangent is `cross(tangent, normal) * position.w`.
 - **Specular map**: red is the reflectance (times parameter 14, one number), green the gloss (times parameter 16, at most
@@ -26,7 +29,11 @@ None of that code is here: the shaders in `src/render/shaders` are ours, written
 - **Metal or not**: with feature 2 (reflective plastic) a dielectric, reflecting white, the diffuse times `1 - F`; with
   feature 47 the mask says; with neither, metal: it reflects the diffuse's hue (`albedo / max component`) and keeps
   1/32 of that hue as its diffuse. No specular map: treated as a dielectric (assumed).
-- **Fresnel**: the game reads a table of (angle, gloss, reflectance), scaled by parameter 3. Ours is Schlick's (approximate).
+- **How much is mirrored**: the game reads a table, `fresnel_lut` (64 angles x 4 glosses x 32 reflectances `r`): blue squared a
+  plastic head-on, green squared one at that angle, red squared a metal; parameter 3 is how much the angle counts. Ours is fitted
+  to it, with `t = 1 - cos`: a plastic `r (0.04 + 0.064 gloss) + (0.2 + 0.4 gloss^3) t^4` (0.02 off on average, 0.18 at most, at the
+  very edge), a metal `r + 0.49 (1 - r) t^5` (0.01). So a plastic mirrors a tenth of its number at most, seen head-on.
+- **Coated plastic** (feature 2): the diffuse to the power `0.5 + 0.5 / sqrt(1 - 0.444 (1 - cos^2))`: deeper, seen aslant.
 - **Emissive** (feature 35): diffuse x alpha x tint (30) x strength (29). The tint's fourth component multiplies the
   strength, or replaces it when negative. A negative tint color: the diffuse is its own brightness times that color.
 - **Separate alpha** (feature 12): from texture slot 0, its alpha, or its **red** with feature 13. CathodeLib names that
@@ -60,6 +67,11 @@ A light is a placement drawn with family 27; `formats/lights.h` has its constant
 
 - With `p = max(d - begin, 0)` and `x = p / (end - begin)`: `color * (1 - smoothstep(x)) / (p^2 + defocus)`.
 - **Spot**: along the placement's third axis; a smoothstep between the outer and inner half angles' cosines.
+- **Gobo** (light feature 8): a picture in the beam, the light material's first texture; the light times its square. With a gobo the
+  round cone stays. `u = x / (z tan aspect) / 2 + 0.5`, `v = 0.5 - y / (z tan) / 2`; feature 32768 flips it.
+- **Square** (512): no cone, a four-sided beam, with its gobo if it has one. 250 of 421 spots in the first level.
+  Both read from the game's shaders; which way a gobo faces and the aspect's side are not checked against the game's picture.
+  Gobos are kept at 128 x 128 in one picture of 64 (a level has 10 to 32).
 - **Strip**: along its first axis, `outer` is half its length; lit by the angle it covers, cut at the surface's horizon.
 - **Specular**: GGX with `a = 0.75 - 0.75 * gloss * the light's gloss scale` and no 1/pi.
 - **Soft diffuse**: `k = (n.l + s/4) / (1 + s/4)`, then `k * exp(s * (1 - 1/k))`.
@@ -180,8 +192,8 @@ with what is behind it.
 
 ## Not done yet
 
-The game's indirect light (`radiosity_runtime.bin`; a flat ambient stands in), light shadows and gobos, diffuse bias and
-area lights, environment maps, occlusion maps (feature 32), second layers (features 16, 20, 24), parallax, fog, terrain and its blends (family 52), particles, the characters' shaders' own rules,
+The game's indirect light (`radiosity_runtime.bin`; a flat ambient stands in), light shadows, diffuse bias and
+area lights, environment maps (a fixed cube a surface, one read a pixel; bare metal is dark without; the first room's floor also has a mirrored picture), occlusion maps (feature 32), second layers (features 16, 20, 24), parallax, fog, terrain and its blends (family 52), particles, the characters' shaders' own rules,
 the game's exposure and tone curve.
 
 ## Handedness
