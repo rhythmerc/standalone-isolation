@@ -18,5 +18,5 @@ Slot 1 is the diffuse texture. For family 17 (solid surfaces) parameter 6 is the
 Every picture is exactly as long as its size, mips and format come to; every texture reference and shader index is in
 range; every drawn part of family 17 has a diffuse texture. Most textures are BC7, then BC5, BC1 and BC3.
 
-Not read yet: BC6H, CTX1, 16-bit and float formats' texels; blended surfaces, decals, normal and specular maps, lights.
+Not read yet: BC6H, CTX1, 16-bit and float formats' texels.
 Whether the picture is mirrored (the game's handedness) is not settled.

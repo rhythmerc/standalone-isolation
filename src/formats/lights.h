@@ -1,0 +1,22 @@
+#pragma once
+
+// A level's lights: the placements drawn with the deferred lights' shader family. Layout facts from CathodeLib (MIT).
+
+#include "formats/materials.h"
+
+namespace iso {
+
+struct Light {
+    enum Type : uint8_t { Ambient, Strip, Point, Spot, Directional };
+    enum Feature : uint16_t { SoftDiffuse = 1, Specular = 2, Shadow = 4, Gobo = 8, DiffuseBias = 128, Area = 256, Square = 512, Physical = 2048 };
+    std::array<float, 3> position, axis[3]; // the placement's rows
+    std::array<float, 3> color;
+    float defocus, begin, end, near, softness, bias, outer, inner, radius, gloss; // (outer: half a strip's length; outer and inner: a spot's half angles' cosines)
+    float visibility;
+    uint8_t type;
+    uint16_t features;
+};
+
+std::vector<Light> level_lights(const Level& level, const Materials& materials);
+
+} // namespace iso

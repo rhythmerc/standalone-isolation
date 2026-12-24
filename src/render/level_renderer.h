@@ -1,0 +1,68 @@
+#pragma once
+
+// Draws a level: its solid, cut-out and blended surfaces, instanced, lit by its lights through a grid of cells over the
+// world that is made once (the lights stand still) and serves both eyes. docs/RENDERER.md.
+
+#include "formats/lights.h"
+#include "render/gpu_context.h"
+#include "render/math3d.h"
+
+namespace iso {
+
+namespace gr = gt3r::render;
+
+struct Views {
+    gr::Mat4 view_proj[2]; // the game's world -> clip
+    gr::Vec3 eye[2];
+    int count = 1;
+};
+
+struct Look { float exposure = 3, ambient = 0.02f; bool srgb_target = false, albedo = false; };
+
+struct DrawStats { size_t batches = 0, instances = 0, triangles = 0; };
+
+class LevelRenderer {
+public:
+    // Reads and uploads the level; throws what it cannot read. `samples`, `views`: the passes it will draw in.
+    LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& level_folder, SDL_GPUTextureFormat color, SDL_GPUTextureFormat depth, SDL_GPUSampleCount samples, int views);
+    ~LevelRenderer();
+    LevelRenderer(const LevelRenderer&) = delete;
+    LevelRenderer& operator=(const LevelRenderer&) = delete;
+
+    // Before the pass: what the views see, its instances uploaded.
+    void prepare(SDL_GPUCommandBuffer* cmd, const Views& views);
+    // In a pass of `views` with reversed depth cleared to 0.
+    DrawStats draw(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Views& views, const Look& look);
+    std::string summary() const { return summary_; }
+
+private:
+    enum Kind { Solid, Cutout, Blended, Kinds };
+    struct Instance { float rows[12], vertex_scale[4], diffuse_scale[4], atlas[4]; };
+    struct Part { Instance instance; gr::Vec3 center; float radius; };
+    struct Geometry { Uint32 first_index = 0, index_count = 0; Sint32 vertex = 0; gr::Vec3 center; float radius = 0; bool ready = false; };
+    struct Surface { float tint[4], shine[4], numbers[4], emission[4], glass[4]; Uint32 flags[4]; SDL_GPUTexture* textures[4]; Kind kind; }; // (the shader's Material first)
+    struct Batch { int geometry, surface; size_t first, count; };              // of parts_
+    struct Drawn { int geometry, surface; Uint32 first, count; float nearest; }; // of the instances uploaded
+
+    void make_pipelines(SDL_GPUTextureFormat color, SDL_GPUTextureFormat depth, SDL_GPUSampleCount samples, int views);
+    void make_grid(const std::vector<Light>& lights, gr::Vec3 low, gr::Vec3 high);
+    SDL_GPUTexture* texture(gr::Uploader& up, const TexturePack& pack, const Texture& t);
+
+    gr::GpuContext& gpu_;
+    SDL_GPUGraphicsPipeline* pipelines_[Kinds] = {};
+    SDL_GPUBuffer *vertices_ = nullptr, *indices_ = nullptr, *instances_ = nullptr;
+    SDL_GPUBuffer *lights_ = nullptr, *cells_ = nullptr, *lists_ = nullptr;
+    SDL_GPUTransferBuffer* staging_ = nullptr;
+    SDL_GPUTexture* flat_ = nullptr;
+    std::vector<SDL_GPUTexture*> textures_;
+    std::vector<Geometry> geometry_;
+    std::vector<Surface> surfaces_;
+    std::vector<Part> parts_;
+    std::vector<Batch> batches_;
+    std::vector<Drawn> drawn_;
+    float grid_[4] = {};
+    Sint32 grid_size_[4] = {};
+    std::string summary_;
+};
+
+} // namespace iso

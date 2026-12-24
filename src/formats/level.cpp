@@ -149,6 +149,7 @@ Level load_level(const std::filesystem::path& folder) {
         Placement& x = level.placements[i];
         m.at = 32 + i * 320;
         x.transform = m.get<std::array<float, 16>>();
+        x.constants = m.get<std::array<uint8_t, 180>>();
         m.at = 32 + i * 320 + 244;
         x.first = m.get<int32_t>();
         x.count = m.get<int32_t>();
@@ -169,8 +170,10 @@ Mesh decode(const Submesh& s, const VertexFormat& format) {
             for (const Attribute& a : format) {
                 if (a.stream != stream) continue;
                 const auto c = component(in, a.type);
-                if (a.usage == 1 && a.index == 0) mesh.positions.push_back({c[0] * s.scale, c[1] * s.scale, c[2] * s.scale});
+                if (a.usage == 1 && a.index == 0) mesh.positions.push_back({c[0] * s.scale, c[1] * s.scale, c[2] * s.scale}), mesh.sides.push_back(c[3]);
                 if (a.usage == 4 && a.index == 0) mesh.normals.push_back({c[0], c[1], c[2]});
+                if (a.usage == 7 && a.index == 0) mesh.tangents.push_back({c[0], c[1], c[2]});
+                if (a.usage == 10 && a.index == 0) mesh.colors.push_back({c[0], c[1], c[2], c[3]});
                 if (a.usage == 6 && a.index == 0) mesh.uvs.push_back({c[0] * 16, c[1] * 16});
             }
         in.at = (in.at + 15) & ~size_t(15);

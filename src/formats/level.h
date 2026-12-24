@@ -25,13 +25,20 @@ struct Submesh {
 };
 
 struct Mesh {
-    std::vector<std::array<float, 3>> positions, normals;
+    std::vector<std::array<float, 3>> positions, normals, tangents;
+    std::vector<float> sides; // the bitangent is cross(tangent, normal) times this
+    std::vector<std::array<float, 4>> colors;
     std::vector<std::array<float, 2>> uvs;
     std::vector<uint16_t> indices;
 };
 
 struct Renderable { int model_source, model, material_source, material, lod_first; uint8_t lod_count; };
-struct Placement { std::array<float, 16> transform; int first, count; uint32_t cull; };
+struct Placement {
+    std::array<float, 16> transform;
+    std::array<uint8_t, 180> constants; // by what it draws: a light's (formats/lights.h), a surface's tints
+    int first, count;
+    uint32_t cull;
+};
 
 struct Level {
     std::vector<VertexFormat> formats;

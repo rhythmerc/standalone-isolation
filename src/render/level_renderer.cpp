@@ -1,0 +1,469 @@
+#include "render/level_renderer.h"
+
+#include "render/shaders/generated/level_frag.h"
+#include "render/shaders/generated/level_frag_cutout.h"
+#include "render/shaders/generated/level_frag_cutout_multiview.h"
+#include "render/shaders/generated/level_frag_multiview.h"
+#include "render/shaders/generated/level_vert.h"
+#include "render/shaders/generated/level_vert_multiview.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <fstream>
+#include <map>
+#include <thread>
+
+namespace iso {
+namespace {
+
+struct Vertex { float position[3]; int8_t normal[4], tangent[4]; float uv[2]; uint8_t color[4]; };
+static_assert(sizeof(Vertex) == 32);
+struct LightRecord { float place[4], color[4], direction[4], shape[4], more[4]; };
+enum Flag : Uint32 { Normal = 1, Dielectric = 2, MetalMask = 4, Emissive = 8, AlphaMap = 16, AlphaRed = 32, Glass = 64, VertexColor = 128, Gray = 256, IsBlended = 512 }; // level.frag's
+
+int8_t packed(float x) { return int8_t(std::lround(std::clamp(x, -1.0f, 1.0f) * 127)); }
+
+// (Not sRGB ones: the game's shaders take a picture's texels as they are and square them.)
+SDL_GPUTextureFormat block_format(const Texture& t) {
+    switch (t.format) {
+    case TextureFormat::Bc1: return SDL_GPU_TEXTUREFORMAT_BC1_RGBA_UNORM;
+    case TextureFormat::Bc2: return SDL_GPU_TEXTUREFORMAT_BC2_RGBA_UNORM;
+    case TextureFormat::Bc3: return SDL_GPU_TEXTUREFORMAT_BC3_RGBA_UNORM;
+    case TextureFormat::Bc5: return SDL_GPU_TEXTUREFORMAT_BC5_RG_UNORM;
+    case TextureFormat::Bc7: return SDL_GPU_TEXTUREFORMAT_BC7_RGBA_UNORM;
+    default: return SDL_GPU_TEXTUREFORMAT_INVALID;
+    }
+}
+
+[[noreturn]] void fail(const char* what) { throw std::runtime_error(std::string(what) + ": " + SDL_GetError()); }
+
+} // namespace
+
+SDL_GPUTexture* LevelRenderer::texture(gr::Uploader& up, const TexturePack& pack, const Texture& t) {
+    if (t.state & (2 | 16)) return nullptr; // cubes and volumes: not surfaces' own pictures
+    SDL_GPUTexture* made = nullptr;
+    if (const SDL_GPUTextureFormat format = block_format(t); format != SDL_GPU_TEXTUREFORMAT_INVALID) {
+        const Image& top = t.best();
+        // The streamed picture's smaller mips are the small picture's.
+        const bool both = t.large.length && t.small.length && t.small.width == std::max(1, t.large.width >> t.large.mips) &&
+                          t.small.height == std::max(1, t.large.height >> t.large.mips);
+        Bytes data(top.length + (both ? t.small.length : 0));
+        std::ifstream file(pack.pak, std::ios::binary);
+        file.seekg(std::streamoff(top.offset));
+        file.read(reinterpret_cast<char*>(data.data()), std::streamsize(top.length));
+        if (both) {
+            file.seekg(std::streamoff(t.small.offset));
+            file.read(reinterpret_cast<char*>(data.data() + top.length), std::streamsize(t.small.length));
+        }
+        if (!file) throw std::runtime_error("cannot read " + pack.pak.string());
+        made = up.texture_blocks(format, top.width, top.height, Uint32(top.mips + (both ? t.small.mips : 0)), data.data(), data.size());
+    } else if (const Pixels px = decode_top(pack, t); !px.rgba.empty()) {
+        std::vector<Uint32> texels(px.rgba.size() / 4);
+        std::memcpy(texels.data(), px.rgba.data(), px.rgba.size());
+        made = up.texture_rgba(px.width, px.height, texels.data(), true);
+    }
+    if (made) textures_.push_back(made);
+    return made;
+}
+
+LevelRenderer::LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& folder, SDL_GPUTextureFormat color, SDL_GPUTextureFormat depth, SDL_GPUSampleCount samples, int views)
+    : gpu_(gpu) {
+    // The textures all levels share: env/global, beside env/production (the add-ons' levels are a folder deeper).
+    std::filesystem::path global;
+    for (std::filesystem::path up = std::filesystem::absolute(folder); up.has_relative_path() && global.empty(); up = up.parent_path())
+        if (std::filesystem::exists(up / "global/world/global_textures_headers.all.bin")) global = up / "global/world";
+    if (global.empty()) throw std::runtime_error("no global/world above " + folder.string());
+    const Level level = load_level(folder);
+    const Materials mats = load_materials(folder);
+    const TexturePack own = load_textures(folder / "renderable/level_texture_headers.all.bin", folder / "renderable/level_textures.all.pak");
+    const TexturePack shared = load_textures(global / "global_textures_headers.all.bin", global / "global_textures.all.pak");
+
+    // What is drawn, by material and mesh.
+    struct Placed { int material, model; const Placement* place; };
+    std::vector<Placed> placed;
+    std::vector<char> needed(level.submeshes.size());
+    for (const Placement& p : level.placements) {
+        if (p.cull & 4) continue; // not rendered
+        for (int k = 0; k < p.count; k++) {
+            const Renderable& r = level.renderables[size_t(p.first + k)];
+            if (r.model_source != 0 || r.model < 0 || r.material < 0 || level.submeshes[size_t(r.model)].data.empty()) continue;
+            if (mats.shaders[size_t(mats.materials[size_t(r.material)].shader)].family != 17) continue; // environment surfaces
+            placed.push_back({r.material, r.model, &p});
+            needed[size_t(r.model)] = 1;
+        }
+    }
+    std::stable_sort(placed.begin(), placed.end(), [](const Placed& a, const Placed& b) { return std::pair(a.material, a.model) < std::pair(b.material, b.model); });
+
+    std::vector<Mesh> meshes(level.submeshes.size());
+    std::vector<std::thread> threads;
+    for (size_t w = 0; w < 4; w++)
+        threads.emplace_back([&, w] {
+            for (size_t i = w; i < meshes.size(); i += 4)
+                if (needed[i]) meshes[i] = decode(level.submeshes[i], level.formats[level.submeshes[i].format]);
+        });
+    for (auto& t : threads) t.join();
+
+    std::vector<Vertex> vertices;
+    std::vector<Uint32> indices;
+    geometry_.resize(meshes.size());
+    for (size_t i = 0; i < meshes.size(); i++) {
+        const Mesh& m = meshes[i];
+        if (m.positions.empty() || m.uvs.size() != m.positions.size() || m.normals.size() != m.positions.size()) continue;
+        if (!m.indices.empty() && *std::max_element(m.indices.begin(), m.indices.end()) >= m.positions.size()) continue;
+        Geometry& g = geometry_[i];
+        g.first_index = Uint32(indices.size());
+        g.index_count = Uint32(m.indices.size());
+        g.vertex = Sint32(vertices.size());
+        gr::Vec3 low{1e9f, 1e9f, 1e9f}, high{-1e9f, -1e9f, -1e9f};
+        for (size_t v = 0; v < m.positions.size(); v++) {
+            const auto& p = m.positions[v];
+            const gr::Vec3 n{m.normals[v][0], m.normals[v][1], m.normals[v][2]};
+            gr::Vec3 t{1, 0, 0};
+            const float side = m.sides[v] < 0 ? -1.0f : 1.0f;
+            std::array<float, 4> c{1, 1, 1, 1};
+            if (m.colors.size() == m.positions.size()) c = m.colors[v];
+            auto byte = [](float x) { return uint8_t(std::lround(std::clamp(x, 0.0f, 1.0f) * 255)); };
+            if (m.tangents.size() == m.positions.size()) t = gr::normalize({m.tangents[v][0], m.tangents[v][1], m.tangents[v][2]});
+            vertices.push_back({{p[0], p[1], p[2]}, {packed(n.x), packed(n.y), packed(n.z), 0}, {packed(t.x), packed(t.y), packed(t.z), packed(side)}, {m.uvs[v][0], m.uvs[v][1]}, {byte(c[0]), byte(c[1]), byte(c[2]), byte(c[3])}});
+            low = {std::min(low.x, p[0]), std::min(low.y, p[1]), std::min(low.z, p[2])};
+            high = {std::max(high.x, p[0]), std::max(high.y, p[1]), std::max(high.z, p[2])};
+        }
+        indices.insert(indices.end(), m.indices.begin(), m.indices.end());
+        g.center = (low + high) * 0.5f;
+        g.radius = gr::length(high - low) * 0.5f;
+        g.ready = true;
+    }
+
+    gr::Uploader up(gpu.device());
+    vertices_ = up.buffer(SDL_GPU_BUFFERUSAGE_VERTEX, vertices.data(), Uint32(vertices.size() * sizeof(Vertex)));
+    indices_ = up.buffer(SDL_GPU_BUFFERUSAGE_INDEX, indices.data(), Uint32(indices.size() * 4));
+    const Uint32 flat = 0xFFFF8080u;
+    flat_ = up.texture_rgba(1, 1, &flat, false);
+
+    std::map<int, int> surface_of;
+    std::map<std::pair<int, int>, SDL_GPUTexture*> held;
+    auto surface = [&](int material) {
+        const auto [found, fresh] = surface_of.try_emplace(material, int(surfaces_.size()));
+        if (!fresh) return found->second;
+        const size_t m = size_t(material);
+        const uint64_t features = mats.shaders[size_t(mats.materials[m].shader)].features;
+        auto number = [&](size_t parameter, float otherwise) { const float* p = mats.parameter(m, parameter, 1); return p ? *p : otherwise; };
+        auto rgb = [&](size_t parameter, float* out, float otherwise) { const float* p = mats.parameter(m, parameter, 3); for (int k = 0; k < 3; k++) out[k] = p ? p[k] : otherwise; };
+        auto picture = [&](size_t slot) -> SDL_GPUTexture* {
+            const TextureRef* r = mats.texture(m, slot);
+            if (!r) return nullptr;
+            const auto [it, first] = held.try_emplace({r->source, r->index}, nullptr);
+            if (first) {
+                const TexturePack& pack = r->source ? shared : own;
+                it->second = texture(up, pack, pack.textures[size_t(r->index)]);
+                if (up.staged() > (size_t(64) << 20)) up.submit();
+            }
+            return it->second;
+        };
+        Surface s{};
+        // docs/RENDERER.md has what each parameter and feature does.
+        auto feature = [&](int bit) { return (features >> bit & 1) != 0; };
+        SDL_GPUTexture *diffuse = picture(1), *normal = feature(18) ? picture(3) : nullptr, *specular = feature(22) ? picture(5) : nullptr;
+        SDL_GPUTexture* alpha = feature(12) ? picture(0) : nullptr;
+        rgb(7, s.tint, 1); s.tint[3] = number(6, 1);
+        s.shine[0] = number(14, 0.17f); s.shine[1] = number(15, 1); s.shine[2] = number(16, 0.5f); s.shine[3] = number(3, 1);
+        s.numbers[0] = number(10, 1); s.numbers[1] = number(5, 1); s.numbers[2] = number(38, 1);
+        if (const float* t = mats.parameter(m, 7, 4)) s.numbers[2] *= t[3]; s.numbers[3] = number(21, 1);
+        rgb(22, s.glass, 1); s.glass[3] = number(20, 1);
+        s.kind = feature(4) || feature(6) || feature(43) ? Blended : feature(7) ? Cutout : Solid;
+        Uint32 flags = 0;
+        if (normal) flags |= Normal;
+        if (feature(2) || !feature(22)) flags |= Dielectric;
+        if (feature(47)) flags |= MetalMask;
+        if (alpha) flags |= AlphaMap;
+        if (feature(13)) flags |= AlphaRed; // (CathodeLib calls it the green channel; the shaders read red)
+        if (feature(27)) flags |= Glass;
+        if (feature(0) && !feature(48) && s.kind != Blended) flags |= VertexColor; // (elsewhere it weighs layers)
+        if (s.kind == Blended) flags |= IsBlended;
+        if (feature(35)) {
+            flags |= Emissive;
+            rgb(30, s.emission, 1);
+            if (s.emission[0] < 0 || s.emission[1] < 0 || s.emission[2] < 0) { // colors the picture's brightness
+                flags |= Gray;
+                for (int k = 0; k < 3; k++) s.tint[k] = std::abs(s.emission[k]), s.emission[k] = 1;
+            }
+            // The tint's fourth: a share of the strength, or (negative) in its place.
+            const float* t = mats.parameter(m, 30, 4);
+            const float strength = !t ? number(29, 1) : t[3] < 0 ? -t[3] : number(29, 1) * t[3];
+            for (int k = 0; k < 3; k++) s.emission[k] *= strength;
+        }
+        s.flags[0] = flags;
+        s.textures[0] = diffuse ? diffuse : gpu.white_texture();
+        s.textures[1] = normal ? normal : flat_;
+        s.textures[2] = specular ? specular : gpu.white_texture();
+        s.textures[3] = alpha ? alpha : gpu.white_texture();
+        surfaces_.push_back(s);
+        return found->second;
+    };
+
+    std::vector<float> spread[3];
+    for (const Placed& p : placed) {
+        const Geometry& g = geometry_[size_t(p.model)];
+        if (!g.ready) continue;
+        const auto& t = p.place->transform;
+        Part part;
+        for (size_t a = 0; a < 3; a++) for (size_t k = 0; k < 4; k++) part.instance.rows[a * 4 + k] = t[k * 4 + a];
+        auto constants = [&](size_t at, float* out, size_t n) { std::memcpy(out, &p.place->constants[at], n * 4); };
+        constants(0, part.instance.vertex_scale, 4);
+        constants(16, part.instance.diffuse_scale, 4);
+        float more[2]; // an offset before the scale
+        constants(48, part.instance.atlas, 4);
+        constants(72, more, 2);
+        for (size_t k = 0; k < 2; k++) part.instance.atlas[k] += more[k] * part.instance.atlas[2 + k];
+        const float* r = part.instance.rows;
+        part.center = {r[0] * g.center.x + r[1] * g.center.y + r[2] * g.center.z + r[3], r[4] * g.center.x + r[5] * g.center.y + r[6] * g.center.z + r[7],
+                       r[8] * g.center.x + r[9] * g.center.y + r[10] * g.center.z + r[11]};
+        float most = 0;
+        for (size_t k = 0; k < 3; k++) most = std::max(most, std::sqrt(r[k] * r[k] + r[4 + k] * r[4 + k] + r[8 + k] * r[8 + k]));
+        part.radius = g.radius * most;
+        const int s = surface(p.material);
+        if (batches_.empty() || batches_.back().geometry != p.model || batches_.back().surface != s) batches_.push_back({p.model, s, parts_.size(), 0});
+        batches_.back().count++;
+        parts_.push_back(part);
+        spread[0].push_back(part.center.x); spread[1].push_back(part.center.y); spread[2].push_back(part.center.z);
+    }
+    if (parts_.empty()) throw std::runtime_error("a level with nothing to draw");
+    if (!up.submit()) fail("upload");
+
+    // The grid covers where the level is, a few far things left out.
+    float low[3], high[3];
+    for (size_t a = 0; a < 3; a++) {
+        std::sort(spread[a].begin(), spread[a].end());
+        low[a] = spread[a][spread[a].size() / 200] - 6;
+        high[a] = spread[a][spread[a].size() - 1 - spread[a].size() / 200] + 6;
+    }
+    const std::vector<Light> lights = level_lights(level, mats);
+    make_grid(lights, {low[0], low[1], low[2]}, {high[0], high[1], high[2]});
+
+    const Uint32 bytes = Uint32(parts_.size() * sizeof(Instance));
+    const SDL_GPUBufferCreateInfo bi{SDL_GPU_BUFFERUSAGE_VERTEX, bytes, 0};
+    const SDL_GPUTransferBufferCreateInfo ti{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, bytes, 0};
+    instances_ = SDL_CreateGPUBuffer(gpu.device(), &bi);
+    staging_ = SDL_CreateGPUTransferBuffer(gpu.device(), &ti);
+    if (!vertices_ || !indices_ || !instances_ || !staging_) fail("buffers");
+    make_pipelines(color, depth, samples, views);
+    char text[300];
+    std::snprintf(text, sizeof text, "%zu parts in %zu batches, %zu surfaces, %zu textures, %.1fM vertices, %.1fM triangles", parts_.size(), batches_.size(), surfaces_.size(),
+                  textures_.size(), double(vertices.size()) / 1e6, double(indices.size()) / 3e6);
+    summary_ = text + summary_;
+}
+
+void LevelRenderer::make_grid(const std::vector<Light>& lights, gr::Vec3 low, gr::Vec3 high) {
+    constexpr float kCell = 2;
+    constexpr size_t kMost = 48; // lights in a cell: the brightest there
+    grid_[0] = low.x; grid_[1] = low.y; grid_[2] = low.z; grid_[3] = kCell;
+    const float size[3] = {high.x - low.x, high.y - low.y, high.z - low.z};
+    for (int a = 0; a < 3; a++) grid_size_[a] = std::clamp(int(std::ceil(size[a] / kCell)), 1, 256);
+    std::vector<LightRecord> records;
+    std::vector<std::vector<std::pair<float, Uint32>>> cells(size_t(grid_size_[0]) * size_t(grid_size_[1]) * size_t(grid_size_[2]));
+    for (const Light& l : lights) {
+        const float most = std::max({l.color[0], l.color[1], l.color[2]}) * l.visibility;
+        if (most <= 0 || l.end <= 0 || l.type < Light::Strip || l.type > Light::Spot) continue; // (off until a script lights it)
+        const auto& line = l.axis[l.type == Light::Strip ? 0 : 2];
+        const Uint32 id = Uint32(records.size());
+        records.push_back({{l.position[0], l.position[1], l.position[2], l.end},
+                           {l.color[0] * l.visibility, l.color[1] * l.visibility, l.color[2] * l.visibility, std::min(l.begin, l.end)},
+                           {line[0], line[1], line[2], float(l.type)},
+                           {l.outer, l.inner, l.features & Light::SoftDiffuse ? l.softness : 0.0f, l.features & Light::Specular ? l.gloss : 0.0f},
+                           {l.defocus, 0, 0, 0}});
+        const float reach = l.end + (l.type == Light::Strip ? l.outer : 0);
+        int from[3], to[3];
+        for (size_t a = 0; a < 3; a++) {
+            from[a] = std::max(0, int(std::floor((l.position[a] - reach - grid_[a]) / kCell)));
+            to[a] = std::min(grid_size_[a] - 1, int(std::floor((l.position[a] + reach - grid_[a]) / kCell)));
+        }
+        for (int z = from[2]; z <= to[2]; z++)
+            for (int y = from[1]; y <= to[1]; y++)
+                for (int x = from[0]; x <= to[0]; x++) {
+                    const int at[3] = {x, y, z};
+                    float away = 0;
+                    for (size_t a = 0; a < 3; a++) {
+                        const float lo = grid_[a] + float(at[a]) * kCell, d = std::max({lo - l.position[a], l.position[a] - lo - kCell, 0.0f});
+                        away += d * d;
+                    }
+                    away = std::sqrt(away);
+                    if (away >= reach) continue;
+                    const float past = std::max(away - l.begin, 0.0f), part = std::min(past / std::max(reach - l.begin, 1e-4f), 1.0f);
+                    const float fall = (1 - part * part * (3 - 2 * part)) / (past * past + std::max(l.defocus, 1e-4f));
+                    cells[size_t(x) + size_t(grid_size_[0]) * (size_t(y) + size_t(grid_size_[1]) * size_t(z))].push_back({most * fall, id});
+                }
+    }
+    std::vector<Uint32> table, lists;
+    size_t fullest = 0, cut = 0;
+    for (auto& c : cells) {
+        fullest = std::max(fullest, c.size());
+        cut += c.size() > kMost;
+        std::sort(c.rbegin(), c.rend());
+        if (c.size() > kMost) c.resize(kMost);
+        table.push_back(Uint32(lists.size()));
+        table.push_back(Uint32(c.size()));
+        for (const auto& [weight, id] : c) lists.push_back(id);
+    }
+    char text[200];
+    std::snprintf(text, sizeof text, "; %zu of %zu lights lit, grid %d x %d x %d, at most %zu in a cell, %zu cells cut to %zu", records.size(), lights.size(), grid_size_[0], grid_size_[1],
+                  grid_size_[2], fullest, cut, kMost);
+    summary_ = text;
+    if (records.empty()) records.push_back({});
+    if (lists.empty()) lists.push_back(0);
+    gr::Uploader up(gpu_.device());
+    lights_ = up.buffer(SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, records.data(), Uint32(records.size() * sizeof(LightRecord)));
+    cells_ = up.buffer(SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, table.data(), Uint32(table.size() * 4));
+    lists_ = up.buffer(SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, lists.data(), Uint32(lists.size() * 4));
+    if (!up.submit() || !lights_ || !cells_ || !lists_) fail("the lights' grid");
+}
+
+void LevelRenderer::make_pipelines(SDL_GPUTextureFormat color, SDL_GPUTextureFormat depth, SDL_GPUSampleCount samples, int views) {
+    auto shader = [&](const unsigned char* code, size_t size, bool vertex) {
+        SDL_GPUShader* s = gpu_.create_shader({code, size, "", "", "", ""}, vertex, vertex ? 0 : 4, vertex ? 1 : 2, vertex ? 0 : 3);
+        if (!s) fail("a shader");
+        return s;
+    };
+#define ISO_SHADER(name, vertex) (views > 1 ? shader(shaders::name##_multiview_spv, sizeof shaders::name##_multiview_spv, vertex) : shader(shaders::name##_spv, sizeof shaders::name##_spv, vertex))
+    SDL_GPUShader *vs = ISO_SHADER(level_vert, true), *fs = ISO_SHADER(level_frag, false), *cut = ISO_SHADER(level_frag_cutout, false);
+#undef ISO_SHADER
+    const SDL_GPUVertexBufferDescription buffers[2] = {{0, sizeof(Vertex), SDL_GPU_VERTEXINPUTRATE_VERTEX, 0}, {1, sizeof(Instance), SDL_GPU_VERTEXINPUTRATE_INSTANCE, 0}};
+    const SDL_GPUVertexAttribute attributes[11] = {{0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 0},      {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_BYTE4_NORM, 12},
+                                                  {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_BYTE4_NORM, 16}, {3, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, 20},
+                                                  {4, 0, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM, 28}, {5, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 0},
+                                                  {6, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 16},     {7, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 32},
+                                                  {8, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 48},     {9, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 64},
+                                                  {10, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 80}};
+    for (int k = 0; k < Kinds; k++) {
+        SDL_GPUColorTargetDescription target{};
+        target.format = color;
+        if (k == Blended) {
+            target.blend_state.enable_blend = true;
+            target.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE; // (the shader has weighed it)
+            target.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+            target.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
+            target.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
+            target.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+            target.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+        }
+        SDL_GPUGraphicsPipelineCreateInfo info{};
+        info.vertex_shader = vs;
+        info.fragment_shader = k == Cutout ? cut : fs;
+        info.vertex_input_state = {buffers, 2, attributes, 11};
+        info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+        info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE; // (until the winding of mirrored placements is settled)
+        info.rasterizer_state.enable_depth_clip = true;
+        info.multisample_state.sample_count = samples;
+        info.depth_stencil_state.enable_depth_test = true;
+        info.depth_stencil_state.enable_depth_write = k != Blended;
+        info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_GREATER_OR_EQUAL;
+        info.target_info = {&target, 1, depth, true, 0, 0, 0};
+#ifdef SDL_PROP_GPU_GRAPHICSPIPELINE_CREATE_VIEW_COUNT_NUMBER
+        if (views > 1) {
+            info.props = SDL_CreateProperties();
+            SDL_SetNumberProperty(info.props, SDL_PROP_GPU_GRAPHICSPIPELINE_CREATE_VIEW_COUNT_NUMBER, views);
+        }
+#endif
+        pipelines_[k] = SDL_CreateGPUGraphicsPipeline(gpu_.device(), &info);
+        if (info.props) SDL_DestroyProperties(info.props);
+        if (!pipelines_[k]) fail("a pipeline");
+    }
+    for (SDL_GPUShader* s : {vs, fs, cut}) SDL_ReleaseGPUShader(gpu_.device(), s);
+}
+
+LevelRenderer::~LevelRenderer() {
+    SDL_GPUDevice* d = gpu_.device();
+    for (auto* p : pipelines_) SDL_ReleaseGPUGraphicsPipeline(d, p);
+    for (auto* b : {vertices_, indices_, instances_, lights_, cells_, lists_}) SDL_ReleaseGPUBuffer(d, b);
+    SDL_ReleaseGPUTransferBuffer(d, staging_);
+    for (auto* t : textures_) SDL_ReleaseGPUTexture(d, t);
+    SDL_ReleaseGPUTexture(d, flat_);
+}
+
+void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
+    // The four side planes of each view, from its matrix's rows; a part is drawn when a view may see it.
+    float planes[2][4][4];
+    for (int v = 0; v < views.count; v++)
+        for (int side = 0; side < 4; side++) {
+            float* p = planes[v][side];
+            for (int c = 0; c < 4; c++) p[c] = views.view_proj[v].at(3, c) + (side & 1 ? -1.0f : 1.0f) * views.view_proj[v].at(side / 2, c);
+            const float len = std::sqrt(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]);
+            for (int c = 0; c < 4; c++) p[c] /= len;
+        }
+    drawn_.clear();
+    auto* out = static_cast<Instance*>(SDL_MapGPUTransferBuffer(gpu_.device(), staging_, true));
+    if (!out) return;
+    Uint32 at = 0;
+    for (const Batch& b : batches_) {
+        const Uint32 first = at;
+        float nearest = 1e9f;
+        for (size_t i = b.first; i < b.first + b.count; i++) {
+            const Part& p = parts_[i];
+            const float away = gr::length(p.center - views.eye[0]) - p.radius;
+            if (p.radius < 0.002f * away) continue; // under about a pixel or two
+            bool seen = false;
+            for (int v = 0; v < views.count && !seen; v++) {
+                seen = true;
+                for (const auto& plane : planes[v])
+                    if (plane[0] * p.center.x + plane[1] * p.center.y + plane[2] * p.center.z + plane[3] < -p.radius) { seen = false; break; }
+            }
+            if (!seen) continue;
+            out[at++] = p.instance;
+            nearest = std::min(nearest, away);
+        }
+        if (at > first) drawn_.push_back({b.geometry, b.surface, first, at - first, nearest});
+    }
+    SDL_UnmapGPUTransferBuffer(gpu_.device(), staging_);
+    // Solid ones first, the nearest first; blended ones last, the farthest first.
+    std::sort(drawn_.begin(), drawn_.end(), [&](const Drawn& a, const Drawn& b) {
+        const Kind ka = surfaces_[size_t(a.surface)].kind, kb = surfaces_[size_t(b.surface)].kind;
+        return ka != kb ? ka < kb : ka == Blended ? a.nearest > b.nearest : a.nearest < b.nearest;
+    });
+    if (!at) return;
+    SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
+    const SDL_GPUTransferBufferLocation from{staging_, 0};
+    const SDL_GPUBufferRegion to{instances_, 0, Uint32(at * sizeof(Instance))};
+    SDL_UploadToGPUBuffer(copy, &from, &to, true);
+    SDL_EndGPUCopyPass(copy);
+}
+
+DrawStats LevelRenderer::draw(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Views& views, const Look& look) {
+    DrawStats stats;
+    if (drawn_.empty()) return stats;
+    struct { float eye[2][4]; float grid[4]; Sint32 size[4]; float look[4]; } frame{};
+    for (int v = 0; v < 2; v++) { const gr::Vec3 e = views.eye[v < views.count ? v : 0]; frame.eye[v][0] = e.x; frame.eye[v][1] = e.y; frame.eye[v][2] = e.z; }
+    std::copy_n(grid_, 4, frame.grid);
+    std::copy_n(grid_size_, 4, frame.size);
+    frame.look[0] = look.exposure; frame.look[1] = look.ambient; frame.look[2] = look.srgb_target; frame.look[3] = look.albedo;
+    const gr::Mat4 matrices[2] = {views.view_proj[0], views.view_proj[views.count > 1 ? 1 : 0]};
+    SDL_PushGPUVertexUniformData(cmd, 0, matrices, sizeof matrices);
+    SDL_PushGPUFragmentUniformData(cmd, 0, &frame, sizeof frame);
+    int kind = -1, surface = -1;
+    for (const Drawn& d : drawn_) {
+        const Surface& s = surfaces_[size_t(d.surface)];
+        if (s.kind != kind) {
+            kind = s.kind;
+            SDL_BindGPUGraphicsPipeline(pass, pipelines_[kind]);
+            const SDL_GPUBufferBinding vb[2] = {{vertices_, 0}, {instances_, 0}}, ib{indices_, 0};
+            SDL_BindGPUVertexBuffers(pass, 0, vb, 2);
+            SDL_BindGPUIndexBuffer(pass, &ib, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+            SDL_GPUBuffer* const storage[3] = {lights_, cells_, lists_};
+            SDL_BindGPUFragmentStorageBuffers(pass, 0, storage, 3);
+        }
+        if (d.surface != surface) {
+            surface = d.surface;
+            SDL_GPUTextureSamplerBinding t[4];
+            for (int k = 0; k < 4; k++) t[k] = {s.textures[k], gpu_.sampler(false, false)};
+            SDL_BindGPUFragmentSamplers(pass, 0, t, 4);
+            SDL_PushGPUFragmentUniformData(cmd, 1, s.tint, offsetof(Surface, textures));
+        }
+        const Geometry& g = geometry_[size_t(d.geometry)];
+        SDL_DrawGPUIndexedPrimitives(pass, g.index_count, d.count, g.first_index, g.vertex, d.first);
+        stats.batches++;
+        stats.instances += d.count;
+        stats.triangles += size_t(g.index_count) / 3 * d.count;
+    }
+    return stats;
+}
+
+} // namespace iso
