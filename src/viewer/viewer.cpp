@@ -483,6 +483,8 @@ int run_headset(Options& o) {
             return std::abs(most) < 0.15f ? 0.0f : most;
         };
         float turning = 0, walk[2] = {};
+        static double heard_age = 0, heard_most = 0; // since the last report: how old what the game knew was, as its frame came
+        static int heard_scenes = 0;
         if (game) {
             Pad all;
             auto add = [&](const Pad& p) { // (of two that push a stick, the one pushed farthest)
@@ -534,6 +536,7 @@ int run_headset(Options& o) {
             if (own && !person.on()) person.begin(s.frame.body[3] + scripted.left, at_head), own_since = double(SDL_GetTicksNS()) / 1e9;
             if (!own && (person.on() || !scenes || SDL_GetTicksNS() - last_scene > 500'000'000)) person.end(), scripted = at_head;
             if (own) person.scene(s.frame.body, s.frame.eye[1] - s.frame.body[1], s.frame.went);
+            if (s.frame.heard > 0) { const double age = double(SDL_GetTicksNS()) / 1e9 - s.frame.heard; heard_age += age, heard_most = std::max(heard_most, age), heard_scenes++; }
             live = s.frame, scenes++, last_scene = SDL_GetTicksNS();
             if (live_level != live.level) { // (another level: what it holds is all told again, each object with its new parts)
                 live_level = live.level;
@@ -552,8 +555,8 @@ int run_headset(Options& o) {
             const float ahead = person.heading(at_head), s = std::sin(ahead), c = std::cos(ahead);
             person.wish((c * walk[0] + s * walk[1]) * live.pace, (-s * walk[0] + c * walk[1]) * live.pace);
             if (person.frame(turning, display.comfort, at_head, dt)) temporal->restart();
-            game->head({1, person.heading(at_head), look_up < 5 ? look_up : head_up, {person.went()[0], person.went()[1]}});
-        } else if (game) game->head({0, 0, 0, {person.went()[0], person.went()[1]}});
+            game->head({1, person.heading(at_head), look_up < 5 ? look_up : head_up, {person.went()[0], person.went()[1]}, double(SDL_GetTicksNS()) / 1e9});
+        } else if (game) game->head({0, 0, 0, {person.went()[0], person.went()[1]}, double(SDL_GetTicksNS()) / 1e9});
         if (level) level->own_body = display.comfort.body;
         // A film or a wait: the game draws no world, and neither do we.
         const bool interface = game && game->interface_shown(), dark = game && interface && SDL_GetTicksNS() - last_scene > 500'000'000;
@@ -675,6 +678,8 @@ int run_headset(Options& o) {
                         (record_ms - before.record) / n, (cull_ms - before.cull) / n, (draws - before.draws) / size_t(n), (triangles - before.triangles) / size_t(n) / 1000, double(o.at.x), double(o.at.y), double(o.at.z), double(o.heading));
             if (game) {
                 const LiveStats now_live = level ? level->live_stats() : LiveStats{};
+                if (heard_scenes) std::printf("input: %.1f ms from the headset to the game's frame in hand, %.1f at most\n", heard_age / heard_scenes * 1e3, heard_most * 1e3);
+                heard_age = heard_most = 0, heard_scenes = 0;
                 if (const auto s = person.steadiness(); s.walked > 0 || s.led > 0.001f)
                     std::printf("walk: %.2f m meant; the eyes went %.3f m by themselves, %.3f of it as nothing was meant, %.4f at most in a frame\n", s.walked, s.led, s.idle, s.most);
                 std::printf("game: %d scenes, the last %u of %s, %u objects (%zu followed, %zu of characters; %zu parts of other materials), %zu lights, eye %.2f %.2f %.2f, %s facing %.1f; following %.2f ms and lights %.2f a frame\n", scenes - before.scenes, live.number, live.level, live.objects,

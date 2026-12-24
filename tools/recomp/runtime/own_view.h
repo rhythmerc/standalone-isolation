@@ -9,3 +9,5 @@ void own_view_look(void);    // before the game's camera steps: where she looks
 void own_view_step(void);    // before its characters are moved: that, and her step
 __attribute__((visibility("default"))) void game_head(const LiveHead* head); // from the headset, whenever it has something new
 void own_went(double out[2]); // LiveHead::went as she was last moved by it
+void own_wait(void);         // before a frame of the game: until the headset has said something new
+double own_heard(void);      // LiveHead::at of what this frame was made with

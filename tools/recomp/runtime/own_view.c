@@ -5,17 +5,40 @@
 #include <math.h>
 #include <pthread.h>
 #include <string.h>
+#include <time.h>
 
 enum { GAME = 0x4024F60, STATE = 0x4024F40, FOLLOW = 0x2412070, STANDING = 0x10, WALKING = 0x2E };
 #define AT(type, address) (*(type*)(uintptr_t)(address))
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t came = PTHREAD_COND_INITIALIZER;
 static LiveHead given;
+static int news;
 void game_head(const LiveHead* head) {
     pthread_mutex_lock(&lock);
-    given = *head;
+    given = *head, news = 1;
+    pthread_cond_signal(&came);
     pthread_mutex_unlock(&lock);
 }
+// The game begins a frame as the headset has something new to say, so that it is acted on at once and shown in the headset's
+// next frame. Without a headset that speaks (it is off, or a level loads) the game goes on by itself, slower.
+void own_wait(void) {
+    static int ready;
+    if (!ready) {
+        pthread_condattr_t a;
+        pthread_condattr_init(&a), pthread_condattr_setclock(&a, CLOCK_MONOTONIC);
+        pthread_cond_init(&came, &a), ready = 1;
+    }
+    struct timespec until;
+    clock_gettime(CLOCK_MONOTONIC, &until);
+    if ((until.tv_nsec += 42000000) >= 1000000000) until.tv_nsec -= 1000000000, until.tv_sec++;
+    pthread_mutex_lock(&lock);
+    while (!news && !pthread_cond_timedwait(&came, &lock, &until)) {}
+    news = 0;
+    pthread_mutex_unlock(&lock);
+}
+static double heard;
+double own_heard(void) { return heard; }
 static LiveHead now_given(void) {
     pthread_mutex_lock(&lock);
     const LiveHead h = given;
@@ -66,6 +89,7 @@ void own_went(double out[2]) { out[0] = before[0], out[1] = before[1]; } // (the
 // for when they stop. Walls, doors and floors are the game's as ever.
 void own_view_step(void) {
     const LiveHead h = now_given();
+    heard = h.at;
     const float by[2] = {(float)(h.went[0] - moved[0]), (float)(h.went[1] - moved[1])};
     before[0] = moved[0], before[1] = moved[1];
     moved[0] = h.went[0], moved[1] = h.went[1]; // (what she is not moved by is not kept for later)

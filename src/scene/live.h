@@ -2,7 +2,7 @@
 #pragma once
 #include <stdint.h>
 
-enum { LIVE_MAGIC = 0x344F5349, LIVE_CONSTANTS = 180 };
+enum { LIVE_MAGIC = 0x354F5349, LIVE_CONSTANTS = 180 };
 enum { LIVE_OWN = 0x80 };         // in LiveObject::hidden: a part of the player's own body (the rest: the game does not show it)
 enum { LIVE_FIRST_PERSON = 1, LIVE_PAUSED = 2 }; // in LiveFrame::flags: the player looks out of her own eyes (no film, no scripted camera); time stands still
 
@@ -27,6 +27,7 @@ typedef struct LiveFrame {
     float pace;     // m/s: how fast she goes now, as she walks, runs or crouches
     float body[4];  // where the player stands, and the way she faces (radians, to the right from z)
     double went[2]; // LiveHead::went as she had been moved by it
+    double heard;   // LiveHead::at of the newest that this frame knew
 } LiveFrame;
 
 // A part of the level whose material is told: all of them at first, then those a script gave another (a screen that comes on).
@@ -47,4 +48,5 @@ typedef struct LiveHead {
     uint32_t on;
     float yaw, pitch; // radians: to the right from z, and up
     double went[2];   // how far the eyes have walked so far, over the world's x and z: she is moved by what is new of it
+    double at;        // seconds: when this was said
 } LiveHead;

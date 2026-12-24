@@ -113,6 +113,7 @@ int scene_read(LiveFrame* f, LiveLists* lists) {
         f->body[3] = AT(float, player + 0x174);
         f->pace = own_pace();
         own_went(f->went);
+        f->heard = own_heard();
         f->flags = (own_first_person() ? LIVE_FIRST_PERSON : 0) | (own_paused() ? LIVE_PAUSED : 0);
     }
     for (uint32_t b = 0; b < AT(uint32_t, BUCKET_COUNT); b++) {
