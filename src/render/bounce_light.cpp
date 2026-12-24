@@ -197,7 +197,7 @@ BounceLight::BounceLight(gr::GpuContext& gpu, const Bounce& bounce) : gpu_(gpu) 
         if (!p) fail("a step");
         return p;
     };
-    steps_[0] = step(shaders::bounce_patches_comp_spv, sizeof shaders::bounce_patches_comp_spv, 2, 5, 0, 1);
+    steps_[0] = step(shaders::bounce_patches_comp_spv, sizeof shaders::bounce_patches_comp_spv, 3, 5, 0, 1);
     steps_[1] = step(shaders::bounce_clusters_comp_spv, sizeof shaders::bounce_clusters_comp_spv, 0, 3, 0, 1);
     steps_[2] = step(shaders::bounce_texels_comp_spv, sizeof shaders::bounce_texels_comp_spv, 0, 5, 2, 1);
     steps_[3] = step(shaders::bounce_things_comp_spv, sizeof shaders::bounce_things_comp_spv, 0, 2, 2, 0);
@@ -232,8 +232,8 @@ void BounceLight::run(SDL_GPUCommandBuffer* cmd, const Lights& lights, int part,
         SDL_GPUComputePass* const pass = SDL_BeginGPUComputePass(cmd, pictures, k >= 2 ? 2 : 0, &out, k > 2 ? 0 : 1);
         SDL_BindGPUComputePipeline(pass, steps_[std::min<size_t>(k, 3)]);
         if (k == 0) {
-            const SDL_GPUTextureSamplerBinding seen[2] = {{lights.gobos, gpu_.sampler(false, false)}, {light_, gpu_.sampler(true, true, true)}};
-            SDL_BindGPUComputeSamplers(pass, 0, seen, 2);
+            const SDL_GPUTextureSamplerBinding seen[3] = {{lights.gobos, gpu_.sampler(false, false)}, {light_, gpu_.sampler(true, true, true)}, {lights.shadows, lights.compare}};
+            SDL_BindGPUComputeSamplers(pass, 0, seen, 3);
             SDL_GPUBuffer* const read[5] = {lights.records, lights.cells, lights.lists, patches_, glows_};
             SDL_BindGPUComputeStorageBuffers(pass, 0, read, 5);
         } else if (k == 1) {

@@ -11,6 +11,7 @@
 #include "render/gpu_context.h"
 #include "render/math3d.h"
 #include "render/occlusion.h"
+#include "render/shadow_maps.h"
 #include "scene/live.h"
 
 #include <unordered_map>
@@ -30,14 +31,14 @@ struct Look { float exposure = 3, ambient = 0.02f; bool srgb_target = false, alb
 
 struct Culling { bool occlusion = true, lods = true, faces = true; float lod_scale = 1; };
 
-struct LiveStats { size_t followed = 0, lights = 0, figures = 0, swapped = 0, strangers[16] = {}; double light_ms = 0; }; // the game's objects that are placements of the level; `figures`: characters' parts; by type, those that are neither
+struct LiveStats { size_t followed = 0, lights = 0, figures = 0, swapped = 0, strangers[16] = {}; double light_ms = 0; size_t shadowed = 0, maps = 0, casters = 0; double shadow_ms = 0; }; // the game's objects that are placements of the level; `figures`: characters' parts; by type, those that are neither
 
 struct DrawStats { size_t batches = 0, instances = 0, triangles = 0; double cull_ms = 0; };
 
 class LevelRenderer {
 public:
     // Reads and uploads the level; throws what it cannot read. `samples`, `views`: the passes it will draw in.
-    LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& level_folder, SDL_GPUTextureFormat color, SDL_GPUTextureFormat depth, SDL_GPUSampleCount samples, int views, bool foveated = false, bool live = false);
+    LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& level_folder, SDL_GPUTextureFormat color, SDL_GPUTextureFormat depth, SDL_GPUSampleCount samples, int views, bool foveated = false, bool live = false, const ShadowOptions& shadows = {});
     ~LevelRenderer();
     LevelRenderer(const LevelRenderer&) = delete;
     LevelRenderer& operator=(const LevelRenderer&) = delete;
@@ -61,6 +62,9 @@ public:
     void set_samples(SDL_GPUSampleCount samples);
     std::string summary() const { return summary_; }
     Culling culling;
+    ShadowOptions shadows;
+    bool try_torch = false; // the player's torch lit, for a look at it (of a running game's level): as it is held, or else at the eye
+    struct Held { bool is = false; gr::Vec3 at, axes[3]; } torch_held; // in the game's world; the way it lights is the third
     int bounce_parts = 8; // the light that goes round is worked out in so many frames; 0: left as it is
     bool own_body = true; // the running game's player: her own body drawn, too
 
@@ -75,17 +79,25 @@ private:
 
     struct Mover { float now[12], was[12], through; };                          // through: 1 if seen through; rows (a character's: first bones)
     struct Moved { int geometry; bool skinned; };                               // of movers_, one each
-    struct Place { int first, count; float rows[12]; uint64_t owner = 0; bool shown = true; std::vector<int> parts, groups; bool loose = false; }; // a placement of the level; loose: some of it is in no lightmap
+    struct Place { int first, count; float rows[12]; uint64_t owner = 0; bool shown = true; std::vector<int> parts, groups; bool loose = false; uint8_t cull = 0; }; // a placement of the level; loose: some of it is in no lightmap
     struct FigurePart { int geometry, renderable; float from, to, reach; }; // reach: how far from the character's own place it may be
-    struct Figure { LiveObject object; std::vector<FigurePart> parts; };  // one of the running game's characters' parts
+    struct Figure { LiveObject object; std::vector<FigurePart> parts; float reach = 0; };  // one of the running game's characters' parts
     void put(Part& part) const; // its bounds, from where its instance is
     void make_mover_pipelines(int views);
     void make_pipelines(SDL_GPUTextureFormat color, SDL_GPUTextureFormat depth, SDL_GPUSampleCount samples, int views, bool foveated);
     struct LightRecord { float place[4], color[4], direction[4], shape[4], more[4], across[4], up[4]; };
     struct Grid { std::vector<LightRecord> records; std::vector<std::array<float, 4>> balls; std::vector<Uint32> table; std::vector<std::array<Uint32, 4>> lists; std::vector<std::array<Uint32, 3>> entries; size_t fullest = 0, cut = 0; }; // entries: cell, weight, light
-    void make_grid(const std::vector<Light>& lights, gr::Vec3 low, gr::Vec3 high);
+    void make_grid(gr::Vec3 low, gr::Vec3 high); // of lit_
     void shape_beam(LightRecord& to, const Light& light) const;
-    void fill_grid(Grid& grid, const std::vector<Light>& lights) const; // over grid_ and grid_size_
+    void fill_grid(Grid& grid) const; // over grid_ and grid_size_
+    struct Lit { uint64_t id; Light light; bool torch = false; }; // a light there is; the torch: the player's
+    Beam beam_of(const Light& light) const;
+    void plan_shadows(gr::Vec3 eye, const float (&planes)[2][4][4], int views); // which lamps have maps, and which are drawn now
+    void gather_casters();                 // what is in those' beams
+    void draw_shadows(SDL_GPUCommandBuffer* cmd);
+    void make_shadow_pipelines();
+    static void set_part(Instance& instance, const uint8_t* constants); // its tints, from a placement's constants
+    static constexpr Uint32 kVertexBytes = 36, kAlphaMap = 16, kAlphaRed = 32; // (level_renderer.cpp's)
     void light_around(SDL_GPUCommandBuffer* cmd, gr::Vec3 eye); // the running game's lights, about the eye
     SDL_GPUTexture* texture(gr::Uploader& up, const TexturePack& pack, const Texture& t);
     void load_gobos(gr::Uploader& up);
@@ -128,7 +140,7 @@ private:
     std::vector<Place> places_;
     std::unordered_multimap<int, int> places_by_first_;
     std::unordered_map<uint64_t, int> owned_; // the game's object -> its place, or below 0: none, -1 - its type
-    std::unordered_map<uint64_t, Light> live_lights_; // those that are lit
+    std::unordered_map<uint64_t, Lit> live_lights_; // those that are lit
     Level level_;                       // (live alone, without the meshes' own bytes)
     std::vector<int> figure_surfaces_;  // by renderable: a character's surface, or -1
     std::unordered_map<uint64_t, Figure> figures_;
@@ -139,7 +151,21 @@ private:
     SDL_GPUBuffer* movers_ = nullptr;
     SDL_GPUTransferBuffer* mover_staging_ = nullptr;
     SDL_GPUGraphicsPipeline* mover_pipelines_[2] = {}; // placed, skinned
-    std::vector<Light> lit_;
+    std::vector<Lit> lit_;
+    std::unordered_map<uint64_t, int> map_of_; // a light's map, as in level.frag
+    std::unique_ptr<ShadowMaps> maps_;
+    std::vector<ShadowMaps::Lamp> lamps_;
+    std::vector<ShadowMaps::Map> to_draw_;
+    std::vector<std::array<float, 4>> stirred_; // balls in which something has moved since the last frame
+    struct Cast { size_t map; int geometry, surface; Uint32 first, count; bool skinned; };
+    std::vector<Cast> casts_;
+    std::vector<Instance> casters_;
+    Uint32 casters_room_ = 0;                  // for so many
+    SDL_GPUBuffer* caster_buffer_ = nullptr;
+    SDL_GPUTransferBuffer* caster_staging_ = nullptr;
+    SDL_GPUGraphicsPipeline* shadow_pipelines_[2][2][3] = {}; // placed, skinned; solid, cut out; both faces, the front, the front of what a beam turns over
+    Light torch_light_{};
+    int torch_first_ = -1;                     // the part the torch's light is, of the level's
     Grid now_;
     SDL_GPUTransferBuffer* light_staging_ = nullptr;
     LiveStats live_stats_;

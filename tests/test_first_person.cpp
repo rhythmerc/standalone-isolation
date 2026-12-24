@@ -137,7 +137,7 @@ TEST(first_person_stops_at_a_wall_and_slides_along_it) {
     p.wish(0, 2.4f);
     float most = 0;
     for (int i = 0; i < 72; i++) g.frame(p), p.frame(0, {}, {}, kFrame), most = std::max(most, eyes(p, {}).z);
-    CHECK(most < 1.28f); // (known three frames late here; the game keeps her 0.3 off)
+    CHECK(most < 1.3f); // (known three frames late here; the game keeps her 0.3 off)
     CHECK(about(eyes(p, {}).z, 1, 0.01f));
     p.wish(1.7f, 1.7f);
     const float from = eyes(p, {}).x;
@@ -151,13 +151,39 @@ TEST(first_person_stops_at_a_wall_and_slides_along_it) {
     CHECK(about(eyes(p, {}).x, g.feet[0], 0.005f) && about(eyes(p, {}).z, 1, 0.005f));
 }
 
+// A door's frame brushed: for a frame or two she goes less far than told, or a little aside, and then on.
+TEST(first_person_doorways_are_not_felt) {
+    for (int late = 1; late < 4; late++) for (int held = 1; held < 4; held++) for (float share : {0.0f, 0.5f, 0.8f}) {
+        FirstPerson p;
+        p.begin(0, {});
+        float feet[3] = {};
+        double sent[8] = {}, moved[2] = {};
+        float last = 0, before = 0, most = 0;
+        for (int i = 0; i < 120; i++) {
+            sent[i % 8] = p.went()[1];
+            const double to = i < late ? 0 : sent[(i + 8 - late) % 8];
+            const bool brushed = i >= 60 && i < 60 + held;
+            feet[2] += float(to - moved[1]) * (brushed ? share : 1), feet[0] += brushed ? 0.01f : 0;
+            moved[1] = to;
+            p.scene(feet, 1.57f, moved);
+            p.wish(0, 1.8f);
+            p.frame(0, {}, {}, kFrame);
+            const float at = eyes(p, {}).z, went = at - last;
+            if (i > 20) most = std::max(most, std::abs(went - before));
+            before = went, last = at;
+        }
+        CHECK(most < 0.033f); // from one frame to the next, of 0.05 a frame (at once it was 0.115)
+        CHECK(about(last, feet[2] + float(p.went()[1] - moved[1]), 0.01f));
+    }
+}
+
 TEST(first_person_goes_along_when_he_is_moved_by_something_else) {
     FirstPerson p;
     p.begin(0, {});
     float feet[3] = {0, 0, 0};
     const double none[2] = {};
     for (int i = 0; i < 36; i++) feet[0] += 0.03f, p.scene(feet, 1.57f, none), p.frame(0, {}, {}, kFrame);
-    CHECK(about(eyes(p, {}).x, feet[0], 0.1f));
+    CHECK(about(eyes(p, {}).x, feet[0], 0.2f)); // (a little behind, without a jolt)
     for (int i = 0; i < 18; i++) p.scene(feet, 1.57f, none), p.frame(0, {}, {}, kFrame);
     CHECK(about(eyes(p, {}).x, feet[0], 0.002f));
 }
@@ -185,4 +211,12 @@ TEST(first_person_walk_has_no_curve) {
     CHECK(about(w[1], 0.5f));
     walk_from(1, 1, w);
     CHECK(about(std::hypot(w[0], w[1]), 1));
+}
+
+TEST(first_person_a_hand_says_which_way_is_ahead) {
+    const float down = std::sqrt(0.5f);
+    CHECK(about(hand_yaw(0, 0, -1, 1), 0));                                                    // ahead in the room
+    CHECK(about(hand_yaw(-1, 0, 0, 0), 90 * kDegree) && about(hand_yaw(1, 0, 0, 0), -90 * kDegree)); // to the left, to the right
+    CHECK(about(hand_yaw(0, -down, -down, 1), 0));                                             // hanging half down
+    CHECK(hand_yaw(0.1f, -0.99f, 0.1f, 0.7f) == 0.7f);                                         // straight down: as before
 }

@@ -12,7 +12,8 @@ std::vector<std::string> Display::options() const {
     return {"--msaa", std::to_string(msaa), taa ? "--taa" : "--no-taa", upscale ? "--upscale" : "--no-upscale", "--taa-fall", std::to_string(fall), "--taa-blend", std::to_string(blend), "--eye-scale", std::to_string(scale), dynamic ? "--dynamic" : "--no-dynamic", "--dynamic-least", std::to_string(least),
             "--sharpen", sharpening == Sharpening::Rcas ? "rcas" : sharpening == Sharpening::Qsr ? "qsr" : "off", "--rcas", std::to_string(rcas), qsr_quality ? "--qsr-quality" : "--qsr-fast",
             space_warp ? "--space-warp" : "--no-space-warp", "--foveation", std::to_string(foveation), "--reflections", reflections == 0 ? "off" : reflections == 1 ? "game" : "room",
-            "--bounce", bounce ? "1" : "0", "--turn", comfort.snap ? "snap" : "smooth", "--turn-step", std::to_string(comfort.step), "--turn-speed", std::to_string(comfort.turn_speed), comfort.body ? "--body" : "--no-body"};
+            "--bounce", bounce ? "1" : "0", "--turn", comfort.snap ? "snap" : "smooth", "--turn-step", std::to_string(comfort.step), "--turn-speed", std::to_string(comfort.turn_speed), comfort.body ? "--body" : "--no-body",
+            "--refresh", std::to_string(refresh), torch ? "--torch" : "--no-torch", "--walk-by", comfort.walk_by == 0 ? "head" : comfort.walk_by == 1 ? "off" : "primary", "--shadows", shadows.lamps ? "1" : "0", "--torch-shadows", shadows.torch ? "1" : "0", "--torch-map", std::to_string(shadows.torch_side), "--shadow-filter", shadows.filter ? "soft" : "sharp"};
 }
 
 DebugPanel::DebugPanel(SDL_Renderer* renderer) : renderer_(renderer) {
@@ -63,93 +64,133 @@ bool DebugPanel::draw(Display& d, const Facts& facts, const Pointer& pointer, in
     };
     ImGui::PushItemWidth(wide);
 
-    row("MSAA");
-    ImGui::PushID("msaa");
-    for (int n : {1, 2, 4}) if (choice(n == 1 ? "Off" : n == 2 ? "2x" : "4x", d.msaa == n, std::find(facts.msaa.begin(), facts.msaa.end(), n) != facts.msaa.end())) d.msaa = n;
-    ImGui::PopID();
-    ImGui::NewLine();
-
-    row("TAA");
-    ImGui::Checkbox("##taa", &d.taa);
-    ImGui::BeginDisabled(!d.taa);
-    ImGui::SameLine(0, 36), ImGui::Checkbox("Upscale to the resolution below", &d.upscale);
-    row("  Sharpness");
-    ImGui::SliderFloat("##fall", &d.fall, 0.5f, 20, "%.1f", ImGuiSliderFlags_AlwaysClamp);
-    row("  New frame");
-    float share = d.blend * 100;
-    if (ImGui::SliderFloat("##blend", &share, 3, 30, "%.0f%%", ImGuiSliderFlags_AlwaysClamp)) d.blend = share / 100;
-    ImGui::SameLine(), ImGui::TextDisabled("less: steadier");
-    ImGui::EndDisabled();
-
-    // (Set when it is let go: the frame's pictures are made again.)
-    row("Resolution");
-    float percent = (scale_ > 0 ? scale_ : d.scale) * 100;
-    if (ImGui::SliderFloat("##scale", &percent, 50, 150, "%.0f%%", ImGuiSliderFlags_AlwaysClamp)) scale_ = std::clamp(float(int(percent / 5 + 0.5f)) * 0.05f, 0.5f, 1.5f);
-    if (scale_ > 0 && !ImGui::IsItemActive()) d.scale = scale_, scale_ = 0;
-    const float scale = scale_ > 0 ? scale_ : d.scale;
-    ImGui::SameLine(), ImGui::TextDisabled("%.0f x %.0f", double(float(facts.width) * scale), double(float(facts.height) * scale));
-
-    row("  Dynamic");
-    ImGui::Checkbox("##dynamic", &d.dynamic);
-    ImGui::SameLine(), ImGui::SetNextItemWidth(wide - 60);
-    ImGui::BeginDisabled(!d.dynamic);
-    float least = d.least * 100;
-    if (ImGui::SliderFloat("##least", &least, 50, 130, "at least %.0f%%", ImGuiSliderFlags_AlwaysClamp)) d.least = float(int(least / 5 + 0.5f)) * 0.05f;
-    ImGui::EndDisabled();
-    ImGui::SameLine(), ImGui::Text("now %.0f%%", double(facts.now * 100));
-
-    row("Sharpening");
-    ImGui::PushID("sharpening");
-    if (choice("Off", d.sharpening == Sharpening::Off)) d.sharpening = Sharpening::Off;
-    if (choice("RCAS", d.sharpening == Sharpening::Rcas)) d.sharpening = Sharpening::Rcas;
-    if (choice("QSR", d.sharpening == Sharpening::Qsr, facts.qsr)) d.sharpening = Sharpening::Qsr;
-    ImGui::PopID();
-    ImGui::NewLine();
-    row("  Strength");
-    if (d.sharpening == Sharpening::Qsr) {
-        if (choice("Fast", !d.qsr_quality)) d.qsr_quality = false;
-        if (choice("Quality", d.qsr_quality)) d.qsr_quality = true;
-        ImGui::NewLine();
-    } else {
-        ImGui::BeginDisabled(d.sharpening == Sharpening::Off);
-        float strength = d.rcas * 100;
-        if (ImGui::SliderFloat("##rcas", &strength, 0, 100, "%.0f%%", ImGuiSliderFlags_AlwaysClamp)) d.rcas = strength / 100;
-        ImGui::EndDisabled();
+    for (int n = 0; n < 3; n++) {
+        ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(n == tab_ ? ImGuiCol_ButtonActive : ImGuiCol_FrameBg));
+        if (ImGui::Button(n == 0 ? "Picture" : n == 1 ? "Light" : "Moving", {240, 0})) tab_ = n, scale_ = 0;
+        ImGui::PopStyleColor();
+        ImGui::SameLine();
     }
+    ImGui::NewLine();
+    ImGui::Spacing();
 
-    row("Space warp");
-    ImGui::Checkbox("##warp", &d.space_warp);
-    ImGui::SameLine(at + 90), ImGui::TextUnformatted("Bounce light"), ImGui::SameLine(0, 30), ImGui::Checkbox("##bounce", &d.bounce);
-    row("Foveation");
-    ImGui::PushID("foveation");
-    for (int n = 0; n < 4; n++) if (choice(n == 0 ? "Off" : n == 1 ? "Low" : n == 2 ? "Medium" : "High", d.foveation == n)) d.foveation = n;
-    ImGui::PopID();
-    ImGui::NewLine();
-    ImGui::Separator();
-    row("Turning");
-    ImGui::PushID("turning");
-    if (choice("Snap", d.comfort.snap)) d.comfort.snap = true;
-    if (choice("Smooth", !d.comfort.snap)) d.comfort.snap = false;
-    ImGui::PopID();
-    ImGui::NewLine();
-    if (d.comfort.snap) {
-        row("  Step");
-        ImGui::PushID("step");
-        for (int n : {15, 30, 45, 60, 90}) if (choice(std::to_string(n).c_str(), int(d.comfort.step + 0.5f) == n)) d.comfort.step = float(n);
+    if (tab_ == 0) {
+        row("MSAA");
+        ImGui::PushID("msaa");
+        for (int n : {1, 2, 4}) if (choice(n == 1 ? "Off" : n == 2 ? "2x" : "4x", d.msaa == n, std::find(facts.msaa.begin(), facts.msaa.end(), n) != facts.msaa.end())) d.msaa = n;
+        ImGui::PopID();
+        ImGui::NewLine();
+
+        row("TAA");
+        ImGui::Checkbox("##taa", &d.taa);
+        ImGui::BeginDisabled(!d.taa);
+        ImGui::SameLine(0, 36), ImGui::Checkbox("Upscale to the resolution below", &d.upscale);
+        row("  Sharpness");
+        ImGui::SliderFloat("##fall", &d.fall, 0.5f, 20, "%.1f", ImGuiSliderFlags_AlwaysClamp);
+        row("  New frame");
+        float share = d.blend * 100;
+        if (ImGui::SliderFloat("##blend", &share, 3, 30, "%.0f%%", ImGuiSliderFlags_AlwaysClamp)) d.blend = share / 100;
+        ImGui::SameLine(), ImGui::TextDisabled("less: steadier");
+        ImGui::EndDisabled();
+
+        // (Set when it is let go: the frame's pictures are made again.)
+        row("Resolution");
+        float percent = (scale_ > 0 ? scale_ : d.scale) * 100;
+        if (ImGui::SliderFloat("##scale", &percent, 50, 150, "%.0f%%", ImGuiSliderFlags_AlwaysClamp)) scale_ = std::clamp(float(int(percent / 5 + 0.5f)) * 0.05f, 0.5f, 1.5f);
+        if (scale_ > 0 && !ImGui::IsItemActive()) d.scale = scale_, scale_ = 0;
+        const float scale = scale_ > 0 ? scale_ : d.scale;
+        ImGui::SameLine(), ImGui::TextDisabled("%.0f x %.0f", double(float(facts.width) * scale), double(float(facts.height) * scale));
+
+        row("  Dynamic");
+        ImGui::Checkbox("##dynamic", &d.dynamic);
+        ImGui::SameLine(), ImGui::SetNextItemWidth(wide - 60);
+        ImGui::BeginDisabled(!d.dynamic);
+        float least = d.least * 100;
+        if (ImGui::SliderFloat("##least", &least, 50, 130, "at least %.0f%%", ImGuiSliderFlags_AlwaysClamp)) d.least = float(int(least / 5 + 0.5f)) * 0.05f;
+        ImGui::EndDisabled();
+        ImGui::SameLine(), ImGui::Text("now %.0f%%", double(facts.now * 100));
+
+        row("Sharpening");
+        ImGui::PushID("sharpening");
+        if (choice("Off", d.sharpening == Sharpening::Off)) d.sharpening = Sharpening::Off;
+        if (choice("RCAS", d.sharpening == Sharpening::Rcas)) d.sharpening = Sharpening::Rcas;
+        if (choice("QSR", d.sharpening == Sharpening::Qsr, facts.qsr)) d.sharpening = Sharpening::Qsr;
+        ImGui::PopID();
+        ImGui::NewLine();
+        row("  Strength");
+        if (d.sharpening == Sharpening::Qsr) {
+            if (choice("Fast", !d.qsr_quality)) d.qsr_quality = false;
+            if (choice("Quality", d.qsr_quality)) d.qsr_quality = true;
+            ImGui::NewLine();
+        } else {
+            ImGui::BeginDisabled(d.sharpening == Sharpening::Off);
+            float strength = d.rcas * 100;
+            if (ImGui::SliderFloat("##rcas", &strength, 0, 100, "%.0f%%", ImGuiSliderFlags_AlwaysClamp)) d.rcas = strength / 100;
+            ImGui::EndDisabled();
+        }
+
+        row("Space warp");
+        ImGui::Checkbox("##warp", &d.space_warp);
+        row("Refresh rate");
+        ImGui::PushID("refresh");
+        for (int n : facts.rates) if (choice(std::to_string(n).c_str(), d.refresh == n)) d.refresh = n;
+        ImGui::PopID();
+        ImGui::TextDisabled("%d drawn", d.space_warp || facts.half_rate ? d.refresh / 2 : d.refresh);
+        row("Foveation");
+        ImGui::PushID("foveation");
+        for (int n = 0; n < 4; n++) if (choice(n == 0 ? "Off" : n == 1 ? "Low" : n == 2 ? "Medium" : "High", d.foveation == n)) d.foveation = n;
+        ImGui::PopID();
+        ImGui::NewLine();
+    } else if (tab_ == 1) {
+        row("Reflections");
+        ImGui::PushID("reflections");
+        for (int n = 0; n < 3; n++) if (choice(n == 0 ? "Off" : n == 1 ? "Game's" : "In the room", d.reflections == n)) d.reflections = n;
+        ImGui::PopID();
+        ImGui::NewLine();
+        row("Bounce light");
+        ImGui::Checkbox("##bounce", &d.bounce);
+        row("Shadows");
+        ImGui::Checkbox("##shadows", &d.shadows.lamps);
+        row("Torch");
+        ImGui::Checkbox("##lit", &d.torch);
+        row("  Shadows");
+        ImGui::Checkbox("##torch", &d.shadows.torch);
+        row("  Map");
+        ImGui::PushID("map");
+        for (int n : {512, 1024, 2048}) if (choice(std::to_string(n).c_str(), d.shadows.torch_side == n, d.shadows.torch)) d.shadows.torch_side = n;
+        ImGui::PopID();
+        ImGui::NewLine();
+        row("Shadow edges");
+        ImGui::PushID("edges");
+        if (choice("Sharp", d.shadows.filter == 0)) d.shadows.filter = 0;
+        if (choice("Soft", d.shadows.filter != 0)) d.shadows.filter = 1;
         ImGui::PopID();
         ImGui::NewLine();
     } else {
-        row("  Speed");
-        ImGui::SliderFloat("##turn", &d.comfort.turn_speed, 30, 300, "%.0f degrees a second", ImGuiSliderFlags_AlwaysClamp);
+        row("Walk towards");
+        ImGui::PushID("walk");
+        for (int n = 0; n < 3; n++) if (choice(n == 0 ? "Head" : n == 1 ? "Off hand" : "Primary hand", d.comfort.walk_by == n)) d.comfort.walk_by = n;
+        ImGui::PopID();
+        ImGui::NewLine();
+        row("Turning");
+        ImGui::PushID("turning");
+        if (choice("Snap", d.comfort.snap)) d.comfort.snap = true;
+        if (choice("Smooth", !d.comfort.snap)) d.comfort.snap = false;
+        ImGui::PopID();
+        ImGui::NewLine();
+        if (d.comfort.snap) {
+            row("  Step");
+            ImGui::PushID("step");
+            for (int n : {15, 30, 45, 60, 90}) if (choice(std::to_string(n).c_str(), int(d.comfort.step + 0.5f) == n)) d.comfort.step = float(n);
+            ImGui::PopID();
+            ImGui::NewLine();
+        } else {
+            row("  Speed");
+            ImGui::SliderFloat("##turn", &d.comfort.turn_speed, 30, 300, "%.0f degrees a second", ImGuiSliderFlags_AlwaysClamp);
+        }
+        row("Own body");
+        ImGui::Checkbox("##body", &d.comfort.body);
     }
-    row("Own body");
-    ImGui::Checkbox("##body", &d.comfort.body);
-    ImGui::SameLine(at + 90), ImGui::TextUnformatted("Reflections"), ImGui::SameLine(0, 30);
-    ImGui::PushID("reflections");
-    for (int n = 0; n < 3; n++) if (choice(n == 0 ? "Off" : n == 1 ? "Game's" : "In the room", d.reflections == n)) d.reflections = n;
-    ImGui::PopID();
-    ImGui::NewLine();
-    ImGui::Spacing();
+    ImGui::SetCursorPosY(io.DisplaySize.y - 64); // (in one place, whatever is above)
     if (ImGui::Button("Defaults")) d = {}, scale_ = 0;
     ImGui::SameLine(at), ImGui::AlignTextToFramePadding(), ImGui::TextDisabled("Kept for the next start. Closed as it was opened.");
     ImGui::PopItemWidth();

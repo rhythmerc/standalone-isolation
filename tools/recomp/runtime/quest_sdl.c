@@ -671,12 +671,15 @@ static void report(int frames, double seconds) {
     dprintf(2, "%s; all %.2f\n", line, all);
     memcpy(before, is, sizeof is), count = n;
 }
+static _Atomic double pace = -1; // seconds between two of the game's frames at the least; below 0: as ISO_FPS says
+__attribute__((visibility("default"))) void player_pace(double frames) { pace = frames > 0 ? 1 / frames : 0; }
 void SDL_GL_SwapWindow(void* w) {
     (void)w;
     trace_frame();
-    static double began, last, least = -1;
+    static double began, last;
     static int frames;
-    if (least < 0) least = getenv("ISO_FPS") ? 1 / atof(getenv("ISO_FPS")) : 0;
+    if (pace < 0) { const char* const is = getenv("ISO_FPS"); player_pace(is ? atof(is) : 0); }
+    const double least = pace;
     if (least > 0) wait_for(last + least - now());
     last = now();
     if (began == 0) began = last;

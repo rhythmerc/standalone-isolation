@@ -1,16 +1,19 @@
 #version 450
 // Light that goes round, 1 of 3 (docs/RENDERER.md): what each patch of a level passes on, lit by the lights there are now and by
 // what the patches passed on last time. The lights' rules are level.frag's, without highlights.
+#extension GL_EXT_texture_shadow_lod : require
+#extension GL_GOOGLE_include_directive : require
 layout(local_size_x = 64) in;
 layout(set = 0, binding = 0) uniform sampler2D t_gobos;
 layout(set = 0, binding = 1) uniform sampler2D t_bounce;
+layout(set = 0, binding = 2) uniform sampler2DArrayShadow t_shadows;
 struct Light { vec4 place, color, direction, shape, more, across, up; }; // level.frag's
-layout(std430, set = 0, binding = 2) readonly buffer Lights { Light lights[]; };
-layout(std430, set = 0, binding = 3) readonly buffer Cells { uvec2 cells[]; };
-layout(std430, set = 0, binding = 4) readonly buffer Lists { uvec4 lists[]; };
+layout(std430, set = 0, binding = 3) readonly buffer Lights { Light lights[]; };
+layout(std430, set = 0, binding = 4) readonly buffer Cells { uvec2 cells[]; };
+layout(std430, set = 0, binding = 5) readonly buffer Lists { uvec4 lists[]; };
 struct Patch { vec3 at; uint texel, normal, color, glow, spare; }; // texel: x, y above it, ~0: none; glow: of glows, ~0: none
-layout(std430, set = 0, binding = 5) readonly buffer Patches { Patch patches[]; };
-layout(std430, set = 0, binding = 6) readonly buffer Glows { vec4 glows[]; }; // what a patch gives by itself
+layout(std430, set = 0, binding = 6) readonly buffer Patches { Patch patches[]; };
+layout(std430, set = 0, binding = 7) readonly buffer Glows { vec4 glows[]; }; // what a patch gives by itself
 layout(std430, set = 1, binding = 0) writeonly buffer Given { uvec2 given[]; }; // halves
 layout(set = 2, binding = 0) uniform Part { vec4 grid_origin; ivec4 grid_size; uint first, count, fresh, spare; };
 
@@ -18,6 +21,7 @@ float fall_off(float d, float begin, vec2 more) {
     const float past = max(d - begin, 0.0);
     return (1.0 - smoothstep(0.0, 1.0, past / max(more.y - begin, 1e-4))) / (past * past + max(more.x, 1e-4));
 }
+#include "shadow.glsl"
 float angle_to(float along, float away) { return sign(along) * (1.0 - (away - abs(along)) / (away + abs(along))) * 0.785398; }
 
 vec3 from_light(Light l, vec3 at, vec3 n) {
@@ -51,6 +55,8 @@ vec3 from_light(Light l, vec3 at, vec3 n) {
                 beam *= g * g;
             }
         }
+        if (l.more.z > 0.5) // (a patch is large, and its middle may lie on an edge: farther off it than a pixel)
+            beam *= textureLod(t_shadows, vec4(0.0, 0.0, l.more.z - 1.0, 0.0) + shadow_at(way, n * max(l.more.w * ahead, 0.04), l.across.xyz, l.up.xyz, l.direction.xyz, l.up.w, l.place.w).xyzz * vec4(1.0, 1.0, 0.0, 1.0), 0.0);
     }
     return l.color.rgb * beam * (fall_off(d, l.color.w, l.more.xy) * min(n_l, 1.0));
 }

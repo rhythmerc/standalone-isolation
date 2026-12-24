@@ -34,6 +34,7 @@ public:
     void pad(const Pad& pad);
     // Where she looks and walks, when that is ours to say.
     void head(const LiveHead& head);
+    void pace(double frames); // so many of the game's frames a second, at most
 
 private:
     static void scene(const LiveFrame* frame, const LiveLists* lists);

@@ -57,6 +57,7 @@ files. They must be there, not on shared storage.
   main thread went from 27 to 15 ms of CPU a frame at 36 a second, with nothing slower.
 - `ISO_PAD=1`: a controller is there: the headset's, below. `ISO_KEYS` can push the left stick too (`60:Stick*5`).
 - `ISO_FPS` holds the game to a rate (40 for play: a little over what is drawn, so that it is the headset that sets the pace).
+  With it set, the debug panel's refresh rate moves it along: 50 at 90 Hz with space warp, where 45 are drawn.
 - The game starts its frame when the headset's word on head and hands arrives, and waits for it; `ISO_OWN_PACE=1` turns that off.
   What is shown is 28 ms behind the controller's reading on average, 31 at most (32 and 57 before).
 - The game's own drawing is left out (`tools/recomp/runtime/steps.c`): `ISO_STEPS=1` measures its steps, `ISO_LEAVE_OUT=none` does all.

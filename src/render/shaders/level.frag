@@ -8,6 +8,8 @@
 #ifdef MULTIVIEW
 #extension GL_EXT_multiview : require
 #endif
+#extension GL_EXT_texture_shadow_lod : require
+#extension GL_GOOGLE_include_directive : require
 precision highp float;
 #define half mediump float
 #define half2 mediump vec2
@@ -34,28 +36,30 @@ layout(set = 2, binding = 6) uniform mediump sampler2D t_gobos; // the pictures 
 layout(set = 2, binding = 7) uniform mediump samplerCubeArray t_cubes; // the rooms', then the materials' own
 layout(set = 2, binding = 8) uniform mediump sampler2D t_bounce; // what light the other surfaces pass on to here (bounce_texels.comp)
 layout(set = 2, binding = 9) uniform mediump sampler2D t_way;    // where from; w: how much of it from everywhere
+layout(set = 2, binding = 10) uniform mediump sampler2DArrayShadow t_shadows; // the lamps' maps (render/shadow_maps.h)
+layout(set = 2, binding = 11) uniform mediump sampler2DArrayShadow t_torch;   // the torch's
 
 struct Light {
     vec4 place;             // position, how far it reaches
     vec4 color;             // color (some lamps' is over half precision's most: times the fall first), where the fall begins
     mediump vec4 direction; // a spot's way or a strip's line; the type (4: a spot with four sides)
     mediump vec4 shape;     // cosines of the outer and inner half angles (a strip: half its length), softness, gloss scale (0: no specular)
-    vec4 more;              // defocus, where it ends
+    vec4 more;              // defocus, where it ends; its map: 1 and up, -1 the torch's, 0 none; how far off a surface that is asked, a metre ahead
     vec4 across;            // a spot's: with `up`, -1 to 1 over its beam a metre ahead; its picture's number from 1, or none
-    mediump vec4 up;        // and how near it begins
+    vec4 up;                // and how near it begins
 };
-layout(std430, set = 2, binding = 10) readonly buffer Lights { Light lights[]; };
-layout(std430, set = 2, binding = 11) readonly buffer Cells { uvec2 cells[]; }; // first, count
-layout(std430, set = 2, binding = 12) readonly buffer Lists { uvec4 lists[]; }; // a cell's lights: the ball that holds all it lights (its radius in half precision, the lower 16 bits of w), the light's number above
+layout(std430, set = 2, binding = 12) readonly buffer Lights { Light lights[]; };
+layout(std430, set = 2, binding = 13) readonly buffer Cells { uvec2 cells[]; }; // first, count
+layout(std430, set = 2, binding = 14) readonly buffer Lists { uvec4 lists[]; }; // a cell's lights: the ball that holds all it lights (its radius in half precision, the lower 16 bits of w), the light's number above
 struct Room { vec4 at, low, high; mediump vec4 color; }; // where its cube was taken (w: its walls are known), its walls, its color and glow
-layout(std430, set = 2, binding = 13) readonly buffer Rooms { Room rooms[]; }; // as in t_cubes
+layout(std430, set = 2, binding = 15) readonly buffer Rooms { Room rooms[]; }; // as in t_cubes
 
 layout(set = 3, binding = 0) uniform Frame {
     vec4 eye[2]; // w: the pictures' mip bias; 1: the depth goes into the alpha of what is not blended
     vec4 grid_origin; // and a cell's size
     ivec4 grid_size; // and reflections: 0 none, 1 as if far away, 2 as if on the room's walls
     mediump vec4 look; // exposure, ambient, 1: the target encodes sRGB itself, 1: albedo alone
-    mediump vec4 round; // the light that goes round: how strong (0: none, the ambient instead), the ambient beside it
+    mediump vec4 round; // the light that goes round: how strong (0: none, the ambient instead), the ambient beside it; how far apart a shadow's texels are asked (0: once)
 };
 layout(set = 3, binding = 1) uniform Material {
     vec4 tint;     // and the diffuse UV scale
@@ -83,6 +87,23 @@ float lobe(float n_h, half gloss) {
 // One light's highlight: worked out in full and held down before it is half precision. An infinite number is not to be made
 // at all: the Quest's GPU keeps no promise of what becomes of it (holding it down afterwards left red spots).
 half3 shine_of(vec3 light, float much) { return min(light * min(much, 5000.0), vec3(2000.0)); }
+
+#include "shadow.glsl"
+// Four places about it, each its four nearest texels mixed: some sixteen, as the game has it. (One after another
+// in a loop: a tenth fewer instructions than written out for both.)
+half shadow_of(vec3 at, float map) {
+    const bool torch = map < 0.0;
+    const float apart = round.z / (torch ? float(textureSize(t_torch, 0).x) : 512.0);
+    const int places = apart > 0.0 ? 4 : 1;
+    vec2 o = vec2(apart, apart * 0.5);
+    half open = 0.0;
+    for (int k = 0; k < places; k++) {
+        const vec2 p = at.xy + o;
+        open += torch ? textureLod(t_torch, vec4(p, 0.0, at.z), 0.0) : textureLod(t_shadows, vec4(p, map - 1.0, at.z), 0.0);
+        o = vec2(-o.y, o.x); // a quarter round
+    }
+    return places == 4 ? open * 0.25 : open;
+}
 
 float fall_off(float d, float begin, vec2 more) {
     const float past = max(d - begin, 0.0);
@@ -241,22 +262,29 @@ void main() {
             half3 beam = vec3(1.0);
             half cone = 1.0;
             if (direction.w > 2.5) {
-                const half4 up = lights[id].up;
+                const vec4 up4 = lights[id].up;
+                const vec3 up_ = up4.xyz;
+                const float begin = up4.w;
                 const float ahead = -dot(way, direction.xyz);
-                if (ahead <= up.w) continue;
+                if (ahead <= begin) continue;
                 if (direction.w < 3.5) {
                     cone = smoothstep(0.0, 1.0, (ahead / max(d, 1e-4) - shape.x) / max(shape.y - shape.x, 1e-4));
                     if (cone <= 0.0) continue;
                 }
                 const vec4 across = lights[id].across;
                 if (direction.w > 3.5 || across.w > 0.5) {
-                    const vec2 at = vec2(-dot(way, across.xyz), dot(way, up.xyz)) / ahead;
+                    const vec2 at = vec2(-dot(way, across.xyz), dot(way, up_)) / ahead;
                     if (max(abs(at.x), abs(at.y)) >= 1.0) continue;
                     if (across.w > 0.5) {
                         const float number = across.w - 1.0;
                         const half3 g = textureLod(t_gobos, (vec2(mod(number, 8.0), floor(number / 8.0)) + clamp(at * 0.5 + 0.5, 0.5 / 128.0, 1.0 - 0.5 / 128.0)) / 8.0, 0.0).rgb;
                         beam = g * g;
                     }
+                }
+                if (more.z != 0.0) {
+                    const half open = shadow_of(shadow_at(way, flat_n * (dot(flat_n, way) < 0.0 ? -more.w * ahead : more.w * ahead), across.xyz, up_, direction.xyz, begin, lights[id].place.w), more.z);
+                    if (open <= 0.0) continue;
+                    cone *= open;
                 }
             }
             const half3 color = min(from.rgb * (fall_off(d, from.w, more.xy) * cone), vec3(5000.0)) * beam;

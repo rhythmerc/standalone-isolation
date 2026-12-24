@@ -31,7 +31,7 @@ public:
     std::array<float, 4> follow(uint64_t name, gr::Vec3 at, bool passing);
     void forget();
 
-    struct Lights { SDL_GPUBuffer *records, *cells, *lists; SDL_GPUTexture* gobos; const float* grid; const Sint32* size; }; // level.frag's
+    struct Lights { SDL_GPUBuffer *records, *cells, *lists; SDL_GPUTexture *gobos, *shadows; SDL_GPUSampler* compare; const float* grid; const Sint32* size; }; // level.frag's
     // How much of its light each placement that glows gives now (its tint; 0: off). Only what changed costs something.
     template <class Tint> void glow(SDL_GPUCommandBuffer* cmd, Tint tint) {
         bool changed = false;

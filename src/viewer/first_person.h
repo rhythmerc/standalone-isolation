@@ -14,6 +14,7 @@ struct Comfort {
     bool snap = true;        // turns by steps; else smoothly, as fast as the stick is pushed, at once
     float step = 45;         // degrees
     float turn_speed = 120;  // degrees a second, pushed all the way
+    int walk_by = 0;         // ahead is where this points: the head, the off hand (the left), the primary one
     bool body = false;       // the player's own body shown
     bool operator==(const Comfort&) const = default;
 };
@@ -28,7 +29,8 @@ public:
     // Starts looking the way the room's front shall face.
     void begin(float facing, const Head& head) {
         facing_ = facing, from_[0] = head.x, from_[1] = head.y, from_[2] = head.z;
-        height_ = 0, wish_[0] = wish_[1] = 0, seen_ = false, ours_ = true, on_ = true;
+        height_ = 0, wish_[0] = wish_[1] = 0, seen_ = false, on_ = true;
+        for (int k = 0; k < 2; k++) wall_[k] = pull_[k] = 0;
     }
     void end() { on_ = false; }
     bool on() const { return on_; }
@@ -38,12 +40,18 @@ public:
         const float d[3] = {body[0] - last_[0], body[1] - last_[1], body[2] - last_[2]};
         const bool near = seen_ && std::hypot(d[0], d[1], d[2]) < 0.75f;
         const float told[2] = {float(moved[0] - moved_[0]), float(moved[1] - moved_[1])}, far = std::hypot(told[0], told[1]);
-        // Did she go as she was told? If not it is a wall, and she slides along it or stands; or she is moved by something else.
-        if (near && (far > 0 || std::hypot(d[0], d[2]) > 0.01f)) {
-            ours_ = std::hypot(d[0] - told[0], d[2] - told[1]) < 0.004f + 0.1f * far;
-            for (int k = 0; k < 2; k++) share_[k] = far > 0.001f ? std::clamp(d[k * 2] / far, -1.0f, 1.0f) : 0;
-        } else ours_ = true;
-        if (!near) for (int k = 0; k < 3; k++) at_[k] = body[k]; // (put somewhere else: at once)
+        // Did she go as she was told? If not it is a wall, and she slides along it or stands. Believed over a few of the game's
+        // frames: a door's frame brushed holds her for one, and is not to be felt.
+        if (near && far > 0.001f) {
+            const float miss[2] = {told[0] - d[0], told[1] - d[2]}, short_by = std::hypot(miss[0], miss[1]);
+            const float into = short_by > 0 ? (told[0] * miss[0] + told[1] * miss[1]) / short_by : 0; // how far she was told to go into it
+            const float holds = short_by < 0.004f + 0.1f * far || into <= 0 ? 0 : std::min(short_by / into, 1.0f);
+            for (int k = 0; k < 2; k++) wall_[k] += ((holds > 0 ? miss[k] / short_by * holds : 0) - wall_[k]) * 0.5f;
+        }
+        if (!near) { // (put somewhere else: at once)
+            for (int k = 0; k < 3; k++) at_[k] = body[k];
+            for (int k = 0; k < 2; k++) wall_[k] = pull_[k] = 0;
+        }
         for (int k = 0; k < 3; k++) last_[k] = body[k];
         for (int k = 0; k < 2; k++) moved_[k] = moved[k];
         crouched_ = crouched_ ? camera_height < 1.3f : camera_height < 1.15f;
@@ -79,14 +87,17 @@ public:
         }
         // The eyes go at once, and as far as is meant. The game hears how far, and moves her by just that a frame or two
         // later: where she is and what she has yet to be moved by is where they are. Only where she did not go as she was told
-        // is there anything to make up for, and that is led in.
+        // is there anything to make up for, and that is drawn in as by a spring, which starts and ends gently.
         for (int k = 0; k < 2; k++) went_[k] += double(wish_[k] * dt);
-        const float ahead[2] = {float(went_[0] - moved_[0]), float(went_[1] - moved_[1])}, far = std::hypot(ahead[0], ahead[1]), step = std::hypot(wish_[0], wish_[1]) * dt;
-        const float share = 1 - std::exp(-dt / 0.07f);
+        const float ahead[2] = {float(went_[0] - moved_[0]), float(went_[1] - moved_[1])}, step = std::hypot(wish_[0], wish_[1]) * dt;
+        constexpr float kSpring = 12; // a second: most of it made up for in a quarter of one
+        const float walks = into_wall(wish_), leads = into_wall(ahead);
         float led[2];
         for (int k = 0; k < 2; k++) {
-            at_[k * 2] += ours_ ? wish_[k] * dt : share_[k] * step;
-            led[k] = (last_[k * 2] + (ours_ ? ahead[k] : share_[k] * far) - at_[k * 2]) * share;
+            at_[k * 2] += wish_[k] * dt - wall_[k] * walks * dt;
+            const float off = at_[k * 2] - (last_[k * 2] + ahead[k] - wall_[k] * leads), push = (pull_[k] + kSpring * off) * dt, less = std::exp(-kSpring * dt);
+            led[k] = (off + push) * less - off; // (the spring's exact course over the frame, however long)
+            pull_[k] = (pull_[k] - kSpring * push) * less;
             at_[k * 2] += led[k];
         }
         const float one = std::hypot(led[0], led[1]);
@@ -113,9 +124,18 @@ private:
     float from_[3] = {}, at_[3] = {}, last_[3] = {}, wish_[2] = {};
     double went_[2] = {}, moved_[2] = {}; // metres: the eyes', and hers of them
     float walked_ = 0, led_ = 0, idle_ = 0, most_ = 0;
-    float share_[2] = {};                 // where she did not go as told: how far she went, of each metre told
-    bool on_ = false, ours_ = true, seen_ = false, held_ = false, crouched_ = false;
+    float into_wall(const float v[2]) const { const float w = std::hypot(wall_[0], wall_[1]); return w > 0.001f ? std::max((v[0] * wall_[0] + v[1] * wall_[1]) / w, 0.0f) : 0; }
+
+    float wall_[2] = {};                  // what she does not go through: the way into it, as long as the share of a step into it that it takes
+    float pull_[2] = {};                  // m/s: how fast what is off is being made up for
+    bool on_ = false, seen_ = false, held_ = false, crouched_ = false;
 };
+
+// The way a hand points over the floor, to the left as a head's yaw: `x`, `y`, `z` the room's, along its aim. Pointed nearly up or
+// down it says nothing of that, and what it said before stands.
+inline float hand_yaw(float x, float y, float z, float before) {
+    return std::hypot(x, z) > 0.35f * std::hypot(x, y, z) ? std::atan2(-x, -z) : before;
+}
 
 // A stick as a direction to walk in: nothing near its middle, then evenly up to 1.
 inline void walk_from(float x, float ahead, float out[2]) {

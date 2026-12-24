@@ -132,6 +132,27 @@ Patches farther than the lights' grid stay as they were. Not done: the game's bl
 Quest 3 at 1.5, all of the frame at 640 MHz, million cycles: the corridor 15.0 to 15.6, the hub 22.5 to 23.8 (0.5 and 0.7 of that the
 surfaces', the rest the steps). In the running game's first room: 36 frames/s at 1.3, 83% busy.
 
+## Shadows
+
+Only spots cast them, those the level says do (light feature 4): 25 of the first level's lamps, 28 of tech_hub's, and the player's
+torch, which is the one that waits at the level's origin. `render/shadow_maps.h` has the maps, `render/shadow_casting.cpp` what is
+drawn into them.
+
+- **Maps**: 512 a side, 16 bits, 64 of them in one picture; a lamp keeps its map while it is lit. The torch's is apart, 512, 1024
+  or 2048 a side. The beam's sides, not its cone, are the map's: a square lamp's too.
+- **Drawn again** only when something in the beam has moved, come, gone or bent since; at most 4 a frame, new ones first, then the
+  nearest in sight. A lamp not yet drawn lights as if nothing were in its way. The torch's is drawn every frame.
+- **What casts**: what is solid or cut out, at the detail the lamp's distance asks for, but not what the game marks as casting none
+  (placement flag 1; 64: none in the torch's light), nor what is seen through. Faces turned from the lamp cast nothing, as they are not
+  drawn either: a lamp set in a ceiling lights the room below. The player's body casts when it is shown, never in the torch's light.
+- **Asked** after a light's ball, cone and facing have let the pixel through: four places, each four texels mixed, with the surface
+  moved off itself by its map's texels at that distance. Light that goes round asks the same maps, once a patch.
+- The debug panel's Light tab: shadows on or off, the torch's on or off and its map's size, edges sharp or soft; and the torch itself, lit in
+  the right hand until the game's own is there. The viewer: `--shadows 0|1`, `--torch`, `--torch-shadows 0|1`, `--torch-map 512|1024|2048`,
+  `--shadow-filter sharp|soft`.
+
+Against the game's own picture (tools/harness, tech_hub): desks and a wall that ours lit through a ceiling are now dark, as there.
+
 ## Culling
 
 Done on the CPU in `LevelRenderer::prepare`, for all views at once; a part is drawn if any eye may see it.
@@ -262,7 +283,7 @@ with what is behind it.
 
 ## Not done yet
 
-Light shadows, diffuse bias and
+Diffuse bias and
 area lights, true mirrors (feature 11: the first room's floor), occlusion maps (feature 32), second layers (features 16, 20, 24), parallax, fog, terrain and its blends (family 52), particles, the characters' shaders' own rules,
 the game's exposure and tone curve.
 

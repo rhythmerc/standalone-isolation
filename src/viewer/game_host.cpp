@@ -14,6 +14,7 @@ int (*run)(int, char**, void (*)(const LiveFrame*, const LiveLists*));
 void (*say_pad)(const int16_t*, uint32_t);
 unsigned (*screen_shown)(int*);
 void (*say_head)(const LiveHead*);
+void (*say_pace)(double);
 } // namespace
 
 GameHost& GameHost::start(const std::string& libraries, const std::string& player, const std::vector<std::string>& settings, void* screen) {
@@ -27,6 +28,7 @@ GameHost& GameHost::start(const std::string& libraries, const std::string& playe
     say_head = reinterpret_cast<decltype(say_head)>(dlsym(library, "game_head"));
     if (void* const player_parts = dlopen((libraries + "/libplayer.so").c_str(), RTLD_NOW)) {
         say_pad = reinterpret_cast<decltype(say_pad)>(dlsym(player_parts, "player_pad"));
+        say_pace = reinterpret_cast<decltype(say_pace)>(dlsym(player_parts, "player_pace"));
         if (const auto films = reinterpret_cast<void (*)(void (*)(const LiveFilm*, int, int, const uint8_t*))>(dlsym(player_parts, "player_films"))) films(film);
         const auto give = reinterpret_cast<void (*)(void*)>(dlsym(player_parts, "player_screen"));
         if (give && screen) give(screen), screen_shown = reinterpret_cast<decltype(screen_shown)>(dlsym(player_parts, "player_screen_shown"));
@@ -50,6 +52,8 @@ void GameHost::scene(const LiveFrame* frame, const LiveLists* l) {
     const std::lock_guard held(host.lock_);
     host.waiting_.push_back(std::move(s));
 }
+
+void GameHost::pace(double frames) { if (say_pace) say_pace(frames); }
 
 void GameHost::film(const LiveFilm* is, int width, int height, const uint8_t* rgba) {
     Film f{*is, width, height, {}};
