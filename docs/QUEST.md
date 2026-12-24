@@ -40,6 +40,30 @@ Its messages are in `viewer.log` there: every two seconds the frames drawn a sec
 The GPU's time a drawn frame is the share of time it was busy over the frames drawn, the compositor's work in it. The
 runtime's own figure (`App=` in VrApi's log) averages in the frames shown twice and so reads about half.
 
+## The game in the app
+
+`tools/recomp/build_quest.sh` also makes `libgame.so`, the launcher of RECOMP.md as a library. The app loads it, runs the game on
+a thread of its own (`src/viewer/game_host.cpp`) and draws what the game's camera sees, the head's movement on top:
+
+    --game <folder of the libraries> <the install> [--game-set NAME=VALUE ...]
+
+An ordinary app may do this: the addresses the game wants are free in its process, and it may load libraries from its own
+files. They must be there, not on shared storage.
+
+- The game takes the thread numbered as the process for its main one. In the app that is another thread, so the lifted code is
+  told the process's number for the thread that runs its `main` (`guest_tid`). Without it the game asks itself for a window and
+  waits for ever.
+- The game waits for its own threads by turning on the spot (`pause`). A wait over 0.1 ms now sleeps between looks: the game's
+  main thread went from 27 to 15 ms of CPU a frame at 36 a second, with nothing slower.
+- `ISO_PAD=1`: a controller is there. The app passes on the headset's; both sticks pressed in open the debug panel, as the
+  game has every button. `ISO_KEYS` can push the left stick too (`60:Stick*5`).
+- `ISO_FPS` holds the game to a rate. The game's frames and ours are not in step yet.
+
+First level (`bsp_torrens`, the opening, headset lying still; 2026-12-24): the game and the view both at 36 a second; the GPU
+19 to 22 ms a drawn frame; the CPU, all threads together, 32 to 34 ms a frame, of them the game's main thread 15, its OpenGL
+thread 12 and ours 2.4. Following the scene takes 0.02 ms, the lights 0.17 ms. The level is reached 97 s after the start, most of
+it films and menus stepped through by a script.
+
 ## Measured (Quest 3, 2026-12-23)
 
 tech_hub at `--at 31.3,20.83,-0.9 --heading 90`, 1680 x 1760 an eye, 36 frames a second wanted (27.8 ms), about 900 draws

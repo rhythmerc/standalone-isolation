@@ -19,6 +19,7 @@
 #include <stdlib.h>
 #include <sys/mman.h>
 #include <sys/syscall.h>
+#include <time.h>
 #include <unistd.h>
 #include <unwind.h>
 
@@ -247,7 +248,23 @@ int guest_after(uint64_t to, void (*then)(void)) {
 }
 void call_import(CPU* c, uint64_t slot) { dispatch(c, *(uint64_t*)(uintptr_t)slot); }
 
+// The game takes the thread whose number is the process's for its main one: in an app that is another thread than what runs its main.
+static int main_thread;
+int guest_tid(void) { const int t = gettid(); return t == main_thread ? getpid() : t; }
+
 // ---- the system's instructions ----
+// The game waits for its other threads by turning on the spot. A short wait stays that; one over 0.1 ms sleeps between looks.
+void guest_pause(void) {
+    static __thread uint64_t from, last;
+    uint64_t t, second;
+    __asm__ volatile("yield; mrs %0, cntvct_el0; mrs %1, cntfrq_el0" : "=r"(t), "=r"(second));
+    if (t - last > second / 50000) from = t; // (20 us since the last: another wait)
+    last = t;
+    if (t - from < second / 10000) return;
+    const struct timespec nap = {0, 50000};
+    nanosleep(&nap, NULL);
+    __asm__ volatile("mrs %0, cntvct_el0" : "=r"(last));
+}
 void guest_cpuid(CPU* c) {
     const uint32_t leaf = (uint32_t)c->rax;
     c->rax = c->rbx = c->rcx = c->rdx = 0;
@@ -269,7 +286,7 @@ void guest_syscall(CPU* c) { // by x86-64's numbers; its crash reporter makes th
     long r = -ENOSYS;
     if (which == 13 || which == 14 || which == 131) r = 0; // rt_sigaction, rt_sigprocmask, sigaltstack: faults are ours
     else if (which == 39) r = getpid();
-    else if (which == 186) r = gettid();
+    else if (which == 186) r = guest_tid();
     else if (which == 202) { r = syscall(SYS_futex, c->rdi, c->rsi, c->rdx, c->r10, c->r8, c->r9); if (r < 0) r = -errno; }
     else SAY("system call %lu is not there\n", (unsigned long)which);
     c->rax = (uint64_t)r;
@@ -482,6 +499,7 @@ int guest_link(uint64_t (*resolve)(const char*, uint64_t, uint64_t), int keep_go
 }
 
 void guest_construct(int count, char** given, char** environment, int verbose) {
+    main_thread = gettid();
     for (int n = binary_count - 1; n >= 0; n--) { // the libraries' first, and first what the others need
         const Binary* const b = &binaries[n];
         const uint64_t* list = NULL;

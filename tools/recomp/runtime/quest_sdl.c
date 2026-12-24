@@ -87,6 +87,12 @@ static void press(int code, int key, int down) {
     Event e = {.key = {.type = down ? 0x300 : 0x301, .window = front, .down = (uint8_t)down, .code = code, .key = key}};
     SDL_PushEvent(&e);
 }
+static int16_t pad_axes[6];
+static uint32_t pad_buttons;
+__attribute__((visibility("default"))) void player_pad(const int16_t* axes, uint32_t buttons) {
+    for (int i = 0; i < 6; i++) __atomic_store_n(&pad_axes[i], axes[i], __ATOMIC_RELAXED);
+    __atomic_store_n(&pad_buttons, buttons, __ATOMIC_RELAXED);
+}
 static char opened[64][160];
 static unsigned opened_count;
 __attribute__((visibility("default"))) void player_opened(const char* path) { snprintf(opened[__atomic_fetch_add(&opened_count, 1, __ATOMIC_SEQ_CST) % 64], sizeof *opened, "%s", path); }
@@ -102,6 +108,12 @@ static void* typist(void* list) {
         char name[32];
         if (*one == '@') { wait_opened(one + 1); continue; }
         if (sscanf(one, "%lf:%31[^*]*%lf", &at, name, &held) < 2) continue;
+        if (!strcmp(name, "Stick")) { // (the left one, forwards)
+            wait_for(typing_from + at - now());
+            SAY("%.1f s: %s\n", now(), name);
+            __atomic_store_n(&pad_axes[1], -32767, __ATOMIC_RELAXED), wait_for(held), __atomic_store_n(&pad_axes[1], 0, __ATOMIC_RELAXED);
+            continue;
+        }
         int code = 0, key = 0;
         if (!name[1]) code = name[0] - 'a' + 4, key = name[0];
         for (unsigned i = 0; i < sizeof named / sizeof *named; i++) if (!strcmp(named[i].name, name)) code = named[i].code, key = named[i].key;
@@ -126,6 +138,7 @@ static void to_front(Window* w) {
     if (front || w->w < 64 || !(w->flags & SHOWN)) return;
     front = w->id, w->flags |= IN_FRONT;
     tell(w, 12, 0, 0), tell(w, 10, 0, 0); // in front, the mouse in it
+    if (getenv("ISO_PAD")) { Event e = {.window = {.type = 0x653}}; SDL_PushEvent(&e); } // (a controller has come: number 0)
     pthread_t t;
     if (getenv("ISO_KEYS")) pthread_create(&t, NULL, typist, getenv("ISO_KEYS"));
 }
@@ -299,14 +312,27 @@ int SDL_ConvertAudio(Convert* c) {
 ZERO(SDL_Init) ZERO(SDL_InitSubSystem) ZERO(SDL_Quit) ZERO(SDL_QuitSubSystem) ZERO(SDL_DisableScreenSaver) ZERO(SDL_CloseAudioDevice)
 ZERO(SDL_FreeCursor) ZERO(SDL_SetCursor) ZERO(SDL_ShowCursor) ZERO(SDL_SetRelativeMouseMode) ZERO(SDL_WarpMouseInWindow) ZERO(SDL_SetWindowIcon) ZERO(SDL_SetWindowGrab) ZERO(SDL_SetWindowPosition)
 ZERO(SDL_RestoreWindow) ZERO(SDL_MinimizeWindow) ZERO(SDL_MaximizeWindow) ZERO(SDL_StartTextInput) ZERO(SDL_StopTextInput)
-ZERO(SDL_NumJoysticks) ZERO(SDL_IsGameController) ZERO(SDL_JoystickOpen) ZERO(SDL_JoystickClose) ZERO(SDL_GameControllerOpen) ZERO(SDL_GameControllerClose) ZERO(SDL_GameControllerGetAttached)
-ZERO(SDL_GameControllerGetAxis) ZERO(SDL_GameControllerGetButton) ZERO(SDL_GameControllerGetJoystick) ZERO(SDL_GameControllerName) ZERO(SDL_JoystickGetGUIDString)
+ZERO(SDL_JoystickClose) ZERO(SDL_GameControllerClose) 
+
 ZERO(SDL_HapticOpenFromJoystick) ZERO(SDL_HapticClose) ZERO(SDL_HapticDestroyEffect) ZERO(SDL_HapticNewEffect) ZERO(SDL_HapticQuery) ZERO(SDL_HapticRunEffect) ZERO(SDL_HapticUpdateEffect)
 ONE(SDL_HasMMX) ONE(SDL_HasSSE) ONE(SDL_HasSSE2) ONE(SDL_HasSSE3) ONE(SDL_HasRDTSC) ZERO(SDL_Has3DNow)
 uint32_t SDL_WasInit(uint32_t what) { return what ? what : 0x7231; }
-int SDL_JoystickInstanceID(void* j) { (void)j; return -1; }
+// One controller, there from the start: what the app that hosts the game says of it (player_pad), or the key script's "Stick".
+// Axes and buttons are numbered as in SDL 2 and 3 alike.
 typedef struct { uint64_t a, b; } Guid;
-Guid SDL_JoystickGetGUID(void* j) { (void)j; return (Guid){0, 0}; }
+static int pad_there(void) { static int is = -1; if (is < 0) is = getenv("ISO_PAD") != NULL; return is; }
+int SDL_NumJoysticks(void) { return pad_there(); }
+int SDL_IsGameController(int i) { return i == 0 && pad_there(); }
+void* SDL_JoystickOpen(int i) { return i == 0 && pad_there() ? pad_axes : NULL; }
+void* SDL_GameControllerOpen(int i) { return SDL_JoystickOpen(i); }
+void* SDL_GameControllerGetJoystick(void* c) { return c; }
+int SDL_GameControllerGetAttached(void* c) { return c != NULL; }
+int SDL_JoystickInstanceID(void* j) { return j ? 0 : -1; }
+const char* SDL_GameControllerName(void* c) { return c ? "Xbox 360 Controller" : NULL; }
+int16_t SDL_GameControllerGetAxis(void* c, int axis) { return c && axis >= 0 && axis < 6 ? __atomic_load_n(&pad_axes[axis], __ATOMIC_RELAXED) : 0; }
+uint8_t SDL_GameControllerGetButton(void* c, int button) { return c && button >= 0 && button < 15 ? __atomic_load_n(&pad_buttons, __ATOMIC_RELAXED) >> button & 1 : 0; }
+Guid SDL_JoystickGetGUID(void* j) { return j ? (Guid){0x0000028e0000045eull, 1} : (Guid){0, 0}; }
+void SDL_JoystickGetGUIDString(Guid g, char* to, int size) { snprintf(to, (size_t)size, "%016lx%016lx", (unsigned long)g.a, (unsigned long)g.b); }
 int SDL_GameControllerAddMappingsFromRW(Rw* r, int close) { if (r && close) r->close(r); return 0; }
 void SDL_GetVersion(uint8_t* to) { to[0] = 2, to[1] = 0, to[2] = 3; }
 int SDL_GetPowerInfo(int* seconds, int* percent) { if (seconds) *seconds = -1; if (percent) *percent = -1; return 2; }

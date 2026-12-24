@@ -36,13 +36,12 @@ last frame and those that are gone (`src/scene/live.h`). In the first level: 1,1
 
 `LevelRenderer` made with `live` shows nothing of the level until it is told to. `follow` finds the placement each object is
 (the same parts, the nearest), and from then on moves, hides and tints that. Lights are the game's alone: a grid of
-96 x 32 x 96 m about the eye is made again each frame (75 lights lit: under 0.1 ms on the PC; not timed on the Quest).
+96 x 32 x 96 m about the eye is made again each frame (75 lights lit: under 0.1 ms on the PC, 0.17 ms on the Quest).
 
 To work on it without the headset: `ISO_SCENE=<file>` with `quest_run` records a run, and
 `viewer <level> --live <file> --live-at <frame> --shot <picture>` draws a moment of it from the game's own camera.
 
 ## Next
 
-1. Both in one app on the headset, drawing as the game runs.
-2. Characters: their poses, and skinning.
-3. Objects that are no placement of the level (5 in the first one, beside characters), particles, and the menus.
+1. Characters: their poses, and skinning.
+2. Objects that are no placement of the level (5 in the first one, beside characters), particles, and the menus.

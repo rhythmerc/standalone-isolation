@@ -37,3 +37,5 @@
     static inline __attribute__((always_inline)) void wr##n(uint64_t a, uint##n##_t v) { if (MEMORY_WRITE < 0) plain_wr##n(a, v); else __atomic_store_n((uint##n##_t*)(uintptr_t)a, v, MEMORY_WRITE); }
 MEMORY(8) MEMORY(16) MEMORY(32) MEMORY(64)
 #undef MEMORY
+
+void guest_pause(void); // x86's pause: a turn of a loop that waits for another thread

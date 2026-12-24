@@ -150,6 +150,7 @@ class GameLifter(Lifter):
             return ['{ XMM _s = %s; int32_t _a = sse_cvtt_i32(_s.f64[0]), _b = sse_cvtt_i32(_s.f64[1]);'
                     ' c->xmm[%d].i32[0] = _a; c->xmm[%d].i32[1] = _b; c->xmm[%d].u64[1] = 0; }' % (self._xm(insn, ops[1]), k, k, k)]
         if m == 'emms' or any(self.is_mm(insn, o) for o in ops): return self.mmx(insn)
+        if m == 'pause': return ['guest_pause();']
         if m in VECTORS and len(ops) == 2 and self._is_xmm(ops[0]):
             k = self._xi(ops[0])
             return ['c->xmm[%d] = v_%s(c->xmm[%d], %s);' % (k, m, k, self._xm(insn, ops[1]))]

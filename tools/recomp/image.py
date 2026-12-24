@@ -4,7 +4,7 @@ import os, struct
 
 BUILD_ID = '4ba52f69a9166dedb039c705b7300a9417a8a5f2'
 # In lib/x86_64: Core Foundation for Linux and the ICU it uses. The last is data only. Where each is put (runtime/quest.c).
-LIBRARIES = {'libCoreFoundation.so.476': 0x10000000, 'libicuuc.so.51': 0x11000000, 'libicui18n.so.51': 0x12000000, 'libicudata.so.51': 0x13000000}
+LIBRARIES = {'libCoreFoundation.so.476': 0x10000000, 'libicuuc.so.51': 0x11000000, 'libicui18n.so.51': 0x12000000, 'libicudata.so.51': 0x8000000}
 
 
 class Image:

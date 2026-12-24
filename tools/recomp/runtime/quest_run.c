@@ -2,10 +2,14 @@
 // What the binary imports is found here, then in the C++ library it was built with (GCC's, as the NDK had it until r17), then in
 // Android's own. Here is only what differs between glibc on x86-64 and Android's C library on ARM: layouts, numbers, checked forms.
 //
+//
+// Built with ISO_LIBRARY it is libgame.so instead, for an app that hosts the game (src/viewer/game_host.h).
+//
 //   ISO_GO_ON=1    an import that is missing gives 0, and is named once
 //   ISO_EXIT=1     where it ends itself, says from where
 //   ISO_FILES=1    names each file it opens
 //   ISO_CPUS=8     says there are so many processors
+//   ISO_SCENE=f    writes the scene of each frame to a file (docs/SCENE.md)
 //   ISO_INIT=1     only the constructors of the game's globals
 #define _GNU_SOURCE
 #include "quest.h"
@@ -37,6 +41,7 @@
 #include <wchar.h>
 #define SAY(...) dprintf(2, "lifted: " __VA_ARGS__)
 static __typeof__(guest_call)* call;
+static __typeof__(guest_tid)* tid;
 static void *cxx, *others[2];
 
 // ---- lists of arguments: x86-64's, as ARM's over the same memory ----
@@ -116,7 +121,7 @@ static long my_sysconf(int what) {
 static long my_syscall(long which, long a, long b, long c, long d, long e, long f) { // x86-64's numbers
     switch (which) {
     case 39: return getpid();
-    case 186: return gettid();
+    case 186: return tid();
     case 202: return syscall(SYS_futex, a, b, c, d, e, f);
     case 234: return syscall(SYS_tgkill, a, b, c);
     }
@@ -366,6 +371,7 @@ static uint64_t resolve(const char* name, uint64_t data, uint64_t bytes) {
 
 // ISO_SCENE=<file>: the scene of each frame, one after another, to draw elsewhere (viewer --live); 200 MB at most.
 static FILE* scene_file;
+static void (*scene_to)(const LiveFrame*, const LiveObject*, const uint64_t*);
 static void write_scene(void) {
     static double spent, most;
     static uint32_t frames;
@@ -381,12 +387,14 @@ static void write_scene(void) {
     const double ms = (double)(b.tv_sec - a.tv_sec) * 1e3 + (double)(b.tv_nsec - a.tv_nsec) / 1e6;
     spent += ms, most = ms > most ? ms : most;
     if (++frames % 300 == 0) { SAY("scene: %u objects, %u changed, %u gone; reading %.2f ms, at most %.2f; %s\n", f.objects, f.changed, f.removed, spent / 300, most, f.level); spent = most = 0; }
+    if (scene_to) scene_to(&f, changed, removed);
     if (!scene_file) return;
     written += fwrite(&f, 1, sizeof f, scene_file) + fwrite(changed, 1, f.changed * sizeof *changed, scene_file) + fwrite(removed, 1, f.removed * sizeof *removed, scene_file);
     if (written > 200000000) fclose(scene_file), scene_file = NULL;
 }
 
-int main(int count, char** given) {
+__attribute__((visibility("default"))) int game_run(int count, char** given, void (*to)(const LiveFrame*, const LiveObject*, const uint64_t*)) {
+    scene_to = to;
     if (count < 3) return dprintf(2, "quest_run <folder> <binary> [arguments]\n"), 2;
     setvbuf(stdout, NULL, _IOLBF, 0);
     mallopt(M_BIONIC_SET_HEAP_TAGGING_LEVEL, M_HEAP_TAGGING_LEVEL_NONE); // x86-64 code may use the top byte itself
@@ -403,15 +411,16 @@ int main(int count, char** given) {
     snprintf(path, sizeof path, "%s/lifted.so", given[1]);
     void* const lifted = dlopen(path, RTLD_NOW | RTLD_GLOBAL);
     if (!lifted) return SAY("%s\n", dlerror()), 1;
-    call = (__typeof__(call))dlsym(lifted, "guest_call"), thread_at = (uint64_t (*)(void))dlsym(lifted, "guest_thread_at");
+    call = (__typeof__(call))dlsym(lifted, "guest_call"), thread_at = (uint64_t (*)(void))dlsym(lifted, "guest_thread_at"), tid = (__typeof__(tid))dlsym(lifted, "guest_tid");
     letters();
     if (others[1]) player_opened = (void (*)(const char*))dlsym(others[1], "player_opened");
     files_named = getenv("ISO_FILES") != NULL;
     #define IN_LIFTED(name) ((__typeof__(name)*)dlsym(lifted, #name))
+    // (All of them under 0x12c00000, where Java's heap starts in an app.)
     // The game, and the libraries it comes with: at the addresses tools/recomp/image.py gives them. The one with a "-" is only data.
     static const struct { const char *code, *file; uint64_t base; } all[] = {
         {"lifted.so", "bin/AlienIsolation", 0}, {"libcf.so", "lib/x86_64/libCoreFoundation.so.476", 0x10000000}, {"libi18n.so", "lib/x86_64/libicui18n.so.51", 0x12000000},
-        {"libuc.so", "lib/x86_64/libicuuc.so.51", 0x11000000}, {"-", "lib/x86_64/libicudata.so.51", 0x13000000}};
+        {"libuc.so", "lib/x86_64/libicuuc.so.51", 0x11000000}, {"-", "lib/x86_64/libicudata.so.51", 0x8000000}};
     for (unsigned i = 0; i < sizeof all / sizeof *all; i++) {
         const GuestImage* code = NULL;
         if (*all[i].code != '-') {
@@ -424,8 +433,8 @@ int main(int count, char** given) {
     }
     if (!IN_LIFTED(guest_link)(resolve, getenv("ISO_GO_ON") != NULL)) return 1;
 
-    if (getenv("ISO_SCENE")) {
-        scene_file = fopen(getenv("ISO_SCENE"), "wb");
+    if (getenv("ISO_SCENE") || scene_to) {
+        if (getenv("ISO_SCENE")) scene_file = fopen(getenv("ISO_SCENE"), "wb");
         if (!IN_LIFTED(guest_after)(0xb99fa0, write_scene)) return SAY("no SORT_MAIN_RENDER_LIST\n"), 1; // (docs/SCENE.md)
     }
 
@@ -447,3 +456,7 @@ int main(int count, char** given) {
     SAY("main ended: %d\n", code);
     _exit(code);
 }
+
+#ifndef ISO_LIBRARY
+int main(int count, char** given) { return game_run(count, given, NULL); }
+#endif

@@ -129,6 +129,7 @@ __attribute__((used)) void iso_enter_c(CPU* c) {
 }
 
 // ---- the system's instructions ----
+void guest_pause(void) { __builtin_ia32_pause(); }
 void guest_cpuid(CPU* c) {
     unsigned a = 0, b = 0, cx = 0, d = 0;
     __cpuid_count((unsigned)c->rax, (unsigned)c->rcx, a, b, cx, d);

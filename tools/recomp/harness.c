@@ -22,6 +22,7 @@ extern const Segment segments[];
 extern const int segment_count;
 
 void dispatch(CPU* c, uint64_t to) { abort(); } // (a call through a pointer: none of these functions should get here)
+void guest_pause(void) {}
 int64_t g_image_delta = 0; // the image is mapped at its own address
 
 enum { ARENA = 1 << 17, STACK = ARENA - 8192 };

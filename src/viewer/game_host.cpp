@@ -1,0 +1,55 @@
+#include "viewer/game_host.h"
+
+#include <cstdio>
+#include <cstdlib>
+#include <dlfcn.h>
+#include <pthread.h>
+#include <stdexcept>
+
+namespace iso {
+namespace {
+GameHost host;
+std::string given[3];
+int (*run)(int, char**, void (*)(const LiveFrame*, const LiveObject*, const uint64_t*));
+void (*say_pad)(const int16_t*, uint32_t);
+} // namespace
+
+GameHost& GameHost::start(const std::string& libraries, const std::string& player, const std::vector<std::string>& settings) {
+    if (run) throw std::runtime_error("the game runs already");
+    for (const std::string& s : settings)
+        if (const size_t at = s.find('='); at != std::string::npos) setenv(s.substr(0, at).c_str(), s.substr(at + 1).c_str(), 1);
+    void* const library = dlopen((libraries + "/libgame.so").c_str(), RTLD_NOW);
+    if (!library) throw std::runtime_error(dlerror());
+    run = reinterpret_cast<decltype(run)>(dlsym(library, "game_run"));
+    if (!run) throw std::runtime_error("libgame.so without game_run");
+    if (void* const player_parts = dlopen((libraries + "/libplayer.so").c_str(), RTLD_NOW)) say_pad = reinterpret_cast<decltype(say_pad)>(dlsym(player_parts, "player_pad"));
+    given[0] = "game", given[1] = libraries, given[2] = player;
+    pthread_attr_t a;
+    pthread_attr_init(&a);
+    pthread_attr_setstacksize(&a, size_t(16) << 20);
+    pthread_t t;
+    if (pthread_create(&t, &a, [](void*) -> void* {
+            char* arguments[4] = {given[0].data(), given[1].data(), given[2].data(), nullptr};
+            std::fprintf(stderr, "game: ended, %d\n", run(3, arguments, scene));
+            return nullptr;
+        }, nullptr)) throw std::runtime_error("no thread for the game");
+    pthread_attr_destroy(&a);
+    return host;
+}
+
+void GameHost::scene(const LiveFrame* frame, const LiveObject* changed, const uint64_t* removed) {
+    Scene s{*frame, {changed, changed + frame->changed}, {removed, removed + frame->removed}};
+    const std::lock_guard held(host.lock_);
+    host.waiting_.push_back(std::move(s));
+}
+
+void GameHost::pad(const int16_t (&axes)[6], uint32_t buttons) { if (say_pad) say_pad(axes, buttons); }
+
+std::vector<GameHost::Scene> GameHost::take() {
+    std::vector<Scene> scenes;
+    const std::lock_guard held(lock_);
+    scenes.swap(waiting_);
+    return scenes;
+}
+
+} // namespace iso
