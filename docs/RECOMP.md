@@ -185,3 +185,9 @@ The first two were timed for longer than the last, whose first 20 s in the level
 3. C++ exceptions: throwing through lifted functions is not done yet.
 4. An app in place of the shell; libvpx's own ARM code for the films.
 5. On the PC, the same jumps in place of faults at the way in.
+
+## Seen once
+
+A crash as the first level loaded (2026-12-24, one start of many): `0xCEE8F0` stores what it found at +8 of its object, waits for a
+lock, and reads it back empty: another thread had let it go meanwhile. The gap is there in the game's own code; whether
+our threads make it wider is not known.

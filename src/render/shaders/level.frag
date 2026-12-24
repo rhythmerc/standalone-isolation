@@ -1,65 +1,78 @@
 #version 450
 // A level's surfaces lit by its lights, found through a grid of cells over the world. The materials' and lights' rules
-// are the game's (docs/RENDERER.md). CUTOUT: alpha tested.
+// are the game's (docs/RENDERER.md). CUTOUT: alpha tested. WHOLE: panes and eyes too.
+//
+// Registers are what this shader is held by on the Quest (docs/RENDERER.md "Registers"; tools/shader-stats.py counts them).
+// So colors and shares are in half precision; places, coordinates, distances, normals and the highlight's narrow curve in
+// full (normals in half made highlights grainy). In half nothing goes over 65504 (what may is held down first) and what is under 6e-5 is 0.
 #ifdef MULTIVIEW
 #extension GL_EXT_multiview : require
 #endif
+precision highp float;
+#define half mediump float
+#define half2 mediump vec2
+#define half3 mediump vec3
+#define half4 mediump vec4
 layout(location = 0) in vec3 v_pos;
-layout(location = 1) in vec3 v_normal;
-layout(location = 2) in vec4 v_tangent;
+layout(location = 1) in mediump vec3 v_normal;
+layout(location = 2) in mediump vec4 v_tangent;
 layout(location = 3) in vec2 v_uv;
-layout(location = 4) in vec4 v_color;
-layout(location = 5) in vec4 v_scale;
-layout(location = 6) in vec2 v_weight;
+layout(location = 4) in mediump vec4 v_color;
+layout(location = 5) in mediump vec4 v_scale;
+layout(location = 6) in mediump vec2 v_weight;
 layout(location = 0) out vec4 o_color;
 
-layout(set = 2, binding = 0) uniform sampler2D t_diffuse;
-layout(set = 2, binding = 1) uniform sampler2D t_normal;
-layout(set = 2, binding = 2) uniform sampler2D t_specular;
-layout(set = 2, binding = 3) uniform sampler2D t_alpha;
-layout(set = 2, binding = 4) uniform sampler2D t_dirt;
-layout(set = 2, binding = 5) uniform sampler2D t_noise; // breaks the dirt's edge up
-layout(set = 2, binding = 6) uniform sampler2D t_gobos; // the pictures in spotlights' beams, 8 x 8 of 128 texels
+layout(set = 2, binding = 0) uniform mediump sampler2D t_diffuse;
+layout(set = 2, binding = 1) uniform mediump sampler2D t_normal;
+layout(set = 2, binding = 2) uniform mediump sampler2D t_specular;
+layout(set = 2, binding = 3) uniform mediump sampler2D t_alpha;
+layout(set = 2, binding = 4) uniform mediump sampler2D t_dirt;
+layout(set = 2, binding = 5) uniform mediump sampler2D t_noise; // breaks the dirt's edge up
+layout(set = 2, binding = 6) uniform mediump sampler2D t_gobos; // the pictures in spotlights' beams, 8 x 8 of 128 texels
 
 struct Light {
-    vec4 place;     // position, how far it reaches
-    vec4 color;     // color, where the fall begins
-    vec4 direction; // a spot's way or a strip's line; the type (4: a spot with four sides)
-    vec4 shape;     // cosines of the outer and inner half angles (a strip: half its length), softness, gloss scale (0: no specular)
-    vec4 more;      // defocus, where it ends
-    vec4 across;    // a spot's: with `up`, -1 to 1 over its beam a metre ahead; its picture's number from 1, or none
-    vec4 up;        // and how near it begins
+    vec4 place;             // position, how far it reaches
+    vec4 color;             // color (some lamps' is over half precision's most: times the fall first), where the fall begins
+    mediump vec4 direction; // a spot's way or a strip's line; the type (4: a spot with four sides)
+    mediump vec4 shape;     // cosines of the outer and inner half angles (a strip: half its length), softness, gloss scale (0: no specular)
+    vec4 more;              // defocus, where it ends
+    vec4 across;            // a spot's: with `up`, -1 to 1 over its beam a metre ahead; its picture's number from 1, or none
+    mediump vec4 up;        // and how near it begins
 };
 layout(std430, set = 2, binding = 7) readonly buffer Lights { Light lights[]; };
 layout(std430, set = 2, binding = 8) readonly buffer Cells { uvec2 cells[]; }; // first, count
-layout(std430, set = 2, binding = 9) readonly buffer Lists { uint lists[]; };
+layout(std430, set = 2, binding = 9) readonly buffer Lists { uvec4 lists[]; }; // a cell's lights: the ball that holds all it lights (its radius in half precision, the lower 16 bits of w), the light's number above
 
 layout(set = 3, binding = 0) uniform Frame {
     vec4 eye[2]; // w: the pictures' mip bias; 1: the depth goes into the alpha of what is not blended
     vec4 grid_origin; // and a cell's size
     ivec4 grid_size;
-    vec4 look; // exposure, ambient, 1: the target encodes sRGB itself, 1: albedo alone
+    mediump vec4 look; // exposure, ambient, 1: the target encodes sRGB itself, 1: albedo alone
 };
 layout(set = 3, binding = 1) uniform Material {
     vec4 tint;     // and the diffuse UV scale
     vec4 shine;    // reflectance, UV scale, gloss, fresnel
     vec4 numbers;  // UV scales of the normal and the alpha map, opacity, a pane's lightness
-    vec4 emission; // color
-    vec4 glass;    // a pane's tint and density
+    mediump vec4 emission; // color
+    mediump vec4 glass;    // a pane's tint and density
     vec4 dirt;     // UV scale, its noise's, how much it is there or how much it dulls (DIRT_OVER, else), how dark it is where little light gets
-    vec4 shade;    // the color where little light gets; the noise's strength
+    mediump vec4 shade;    // the color where little light gets; the noise's strength
     uvec4 flags;
 };
 const uint NORMAL = 1u, DIELECTRIC = 2u, METAL_MASK = 4u, EMISSIVE = 8u, ALPHA_MAP = 16u, ALPHA_RED = 32u, GLASS = 64u, VERTEX_COLOR = 128u, GRAY = 256u, BLENDED = 512u, EYE = 1024u, DIRT = 2048u, DIRT_OVER = 4096u, NOISE = 8192u, SHADED = 16384u, NOISE_CUTS = 32768u, VERTEX_ALPHA = 65536u, DECAL_CUTS = 131072u, COATED = 262144u;
 
-float brightness(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
+half brightness(half3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
 float squared(float x) { return x * x; }
+half fourth(half x) { half two = x * x; return two * two; }
+vec3 unit(vec3 d) { return d * inversesqrt(max(dot(d, d), 1e-4)); } // (what is given in half precision may be all but 0)
 
 // GGX as the game has it: no 1 / pi, its lights are set for that.
-float lobe(float n_h, float gloss) {
+float lobe(float n_h, half gloss) {
     const float a = 0.75 - 0.75 * gloss, a2 = max(a * a, 1e-4);
     return a2 / squared(n_h * n_h * (a2 - 1.0) + 1.0);
 }
+
+half held(half x) { return x; } // (what is given is made half precision)
 
 float fall_off(float d, float begin, vec2 more) {
     const float past = max(d - begin, 0.0);
@@ -67,7 +80,7 @@ float fall_off(float d, float begin, vec2 more) {
 }
 
 // The angle to a strip's end, about.
-float angle_to(float along, float away) { return sign(along) * (1.0 - (away - abs(along)) / (away + abs(along))) * 0.785398; }
+half angle_to(half along, half away) { return sign(along) * (1.0 - (away - abs(along)) / (away + abs(along))) * 0.785398; }
 
 void main() {
 #ifdef MULTIVIEW
@@ -75,42 +88,46 @@ void main() {
 #else
     const vec3 eye_at = eye[0].xyz;
 #endif
+#ifdef WHOLE
     const uint has = flags.x;
-    const vec4 texel = texture(t_diffuse, v_uv * tint.w, eye[0].w);
-    vec3 albedo = texel.rgb * texel.rgb;
+#else
+    const uint has = flags.x & ~(GLASS | EYE); // (known as it is compiled, so that their code is left out)
+#endif
+    const half4 texel = texture(t_diffuse, v_uv * tint.w, eye[0].w);
+    half3 albedo = texel.rgb * texel.rgb;
     if ((has & GRAY) != 0u) albedo = vec3(brightness(albedo));
     if ((has & EYE) != 0u) { // the iris on the white: its picture's red, green and blue are each a tint's share
         const vec2 at = (v_uv - 0.5) / emission.w;
-        const vec3 share = texture(t_alpha, at + 0.5, eye[0].w).rgb;
-        const vec3 iris = numbers.rgb * share.r * share.r + emission.rgb * share.g * share.g + glass.rgb * share.b * share.b;
+        const half3 share = texture(t_alpha, at + 0.5, eye[0].w).rgb;
+        const half3 iris = numbers.rgb * share.r * share.r + emission.rgb * share.g * share.g + glass.rgb * share.b * share.b;
         albedo = mix(iris, albedo, smoothstep(0.5 * (1.0 - glass.w), 0.5, length(at)));
     }
     albedo *= tint.rgb * v_scale.rgb;
-    float alpha = texel.a;
+    half alpha = texel.a;
     if ((has & VERTEX_COLOR) != 0u) albedo *= v_color.rgb;
     if ((has & ALPHA_MAP) != 0u) {
-        const vec4 a = texture(t_alpha, v_uv * numbers.y, eye[0].w);
+        const half4 a = texture(t_alpha, v_uv * numbers.y, eye[0].w);
         alpha = (has & ALPHA_RED) != 0u ? a.r : a.a;
     }
-    const float whole = (has & ALPHA_MAP) != 0u ? 1.0 : alpha;
+    const half whole = (has & ALPHA_MAP) != 0u ? 1.0 : alpha;
     alpha *= numbers.z * v_scale.a;
     // Dirt, by the vertex color's red and green (1: clean) and a noise about its edge. It dims what it is on, or (DIRT_OVER) lies on it.
-    const float weight = v_weight.x;
-    float clean = weight, covered = 0.0;
-    vec2 kept = vec2(1.0); // of the reflectance and the gloss
+    const half weight = v_weight.x;
+    half clean = weight, covered = 0.0;
+    half2 kept = vec2(1.0); // of the reflectance and the gloss
     if ((has & NOISE) != 0u) clean = clamp((texture(t_noise, v_uv * dirt.y, eye[0].w).r * 2.0 - 1.0) * v_weight.y * shade.w + weight, 0.0, 1.0);
     if ((has & NOISE_CUTS) != 0u) alpha *= clean;
     if ((has & DECAL_CUTS) != 0u && whole * dirt.z * v_scale.a * ((has & NOISE_CUTS) != 0u ? clean : 1.0) < 0.5) alpha = 0.0; // (before a picture of its own, and how opaque it is)
     if ((has & VERTEX_ALPHA) != 0u) alpha *= v_color.a;
-    const vec3 lightless = (has & SHADED) != 0u ? mix(shade.rgb, vec3(1.0), v_color.b) : vec3(1.0);
+    const half3 lightless = (has & SHADED) != 0u ? mix(shade.rgb, vec3(1.0), v_color.b) : vec3(1.0);
     albedo *= lightless;
     if ((has & DIRT) != 0u) {
-        vec4 d = texture(t_dirt, v_uv * dirt.x, eye[0].w);
+        half4 d = texture(t_dirt, v_uv * dirt.x, eye[0].w);
         d.rgb *= d.rgb;
         if ((has & DIRT_OVER) != 0u) {
             covered = (1.0 - clean) * (1.0 - weight) * d.a * dirt.z;
             albedo = mix(albedo, d.rgb * (1.0 + dirt.w * (lightless - 1.0)), covered);
-            const float left = 1.0 - covered;
+            const half left = 1.0 - covered;
             kept = vec2(left * left * left, 1.0 - 0.3 * covered);
             if ((has & GLASS) != 0u) alpha = mix(alpha, 1.0, covered);
         } else {
@@ -123,83 +140,89 @@ void main() {
     if (alpha < 0.5) discard;
 #endif
     const vec3 to_eye = normalize(eye_at - v_pos);
-    const vec3 flat_n = normalize(v_normal);
+    const vec3 flat_n = unit(v_normal);
     vec3 n = flat_n;
     if ((has & NORMAL) != 0u) {
-        const vec3 t = normalize(v_tangent.xyz + vec3(1e-6));
+        const vec3 t = unit(v_tangent.xyz);
         const vec3 b = cross(t, n) * v_tangent.w;
-        const vec2 xy = texture(t_normal, v_uv * numbers.x, eye[0].w).rg * 2.0 - 1.0;
-        n = normalize(t * xy.x + b * xy.y + n * sqrt(max(1.0 - dot(xy, xy), 0.0)));
+        const half2 xy = texture(t_normal, v_uv * numbers.x, eye[0].w).rg * 2.0 - 1.0;
+        n = unit(t * xy.x + b * xy.y + n * sqrt(max(1.0 - dot(xy, xy), 0.0)));
     }
     if (dot(flat_n, to_eye) < 0.0) n = -n; // (a double sided surface's back)
 
     // Specular: red the reflectance, green the gloss, blue (METAL_MASK) how much it is metal.
-    const vec3 s = texture(t_specular, v_uv * shine.y, eye[0].w).rgb;
-    const float reflectance = clamp(s.r * shine.x, 0.0, 1.0) * kept.x, gloss = min(s.g * shine.z, 0.996) * kept.y;
-    const float metal = (has & METAL_MASK) != 0u ? s.b : (has & DIELECTRIC) != 0u ? 0.0 : 1.0;
+    const half3 s = texture(t_specular, v_uv * shine.y, eye[0].w).rgb;
+    const half reflectance = clamp(s.r * shine.x, 0.0, 1.0) * kept.x, gloss = min(s.g * shine.z, 0.996) * kept.y;
+    const half metal = (has & METAL_MASK) != 0u ? s.b : (has & DIELECTRIC) != 0u ? 0.0 : 1.0;
     // How much is mirrored, by the game's table (its fresnel_lut, met to about 0.02): a plastic only a tenth of its
     // reflectance or less but for its edges, a metal all of it.
-    const float aslant = 1.0 - clamp(dot(n, to_eye), 0.0, 1.0), aslant4 = squared(squared(aslant));
-    const float of_plastic = reflectance * (0.04 + 0.064 * gloss) + (0.2 + 0.4 * gloss * gloss * gloss) * aslant4 * shine.w;
-    const float of_metal = reflectance + 0.49 * (1.0 - reflectance) * aslant4 * aslant * shine.w;
-    const float mirror = clamp(mix(of_plastic, of_metal, metal), 0.0, 1.0) * lightless.g;
-    const vec3 hue = albedo / max(max(albedo.r, albedo.g), max(albedo.b, 1e-4));
+    const half aslant = 1.0 - clamp(dot(n, to_eye), 0.0, 1.0), aslant4 = fourth(aslant);
+    const half of_plastic = reflectance * (0.04 + 0.064 * gloss) + (0.2 + 0.4 * gloss * gloss * gloss) * aslant4 * shine.w;
+    const half of_metal = reflectance + 0.49 * (1.0 - reflectance) * aslant4 * aslant * shine.w;
+    const half mirror = clamp(mix(of_plastic, of_metal, metal), 0.0, 1.0) * lightless.g;
+    const half3 hue = albedo / max(max(albedo.r, albedo.g), max(albedo.b, 1e-4));
     if ((has & COATED) != 0u) { // a gloss over the color: seen aslant, light has come further through it
-        const float c = dot(n, to_eye);
-        albedo = pow(max(albedo, vec3(1e-6)), vec3(0.5 + 0.5 * inversesqrt(1.0 - 0.444444 * clamp(1.0 - c * c, 0.0, 1.0))));
+        const half c = dot(n, to_eye);
+        albedo = pow(max(albedo, vec3(1e-4)), vec3(0.5 + 0.5 * inversesqrt(1.0 - 0.444444 * clamp(1.0 - c * c, 0.0, 1.0))));
     }
-    vec3 diffuse = mix(albedo * (1.0 - mirror), hue * 0.03125, squared(squared(metal)));
-    const vec3 reflected = mix(vec3(1.0), hue, metal) * mirror;
+    half3 diffuse = mix(albedo * (1.0 - mirror), hue * 0.03125, fourth(metal));
+    const half3 reflected = mix(vec3(1.0), hue, metal) * mirror;
 
-    vec3 lit = vec3(look.y) * (0.75 + 0.25 * n.y);
-    vec3 gleam = vec3(0.0);
+    half3 lit = vec3(look.y) * (0.75 + 0.25 * n.y);
+    half3 gleam = vec3(0.0);
     const ivec3 cell = ivec3(floor((v_pos - grid_origin.xyz) / grid_origin.w));
     if (look.w < 0.5 && all(greaterThanEqual(cell, ivec3(0))) && all(lessThan(cell, grid_size.xyz))) {
         const uvec2 list = cells[cell.x + grid_size.x * (cell.y + grid_size.y * cell.z)];
         for (uint i = 0u; i < list.y; ++i) {
-            const uint id = lists[list.x + i];
-            const vec4 place = lights[id].place; // (alone first: most of a cell's lights end before here)
-            const vec3 way = place.xyz - v_pos;
-            if (dot(way, way) >= place.w * place.w) continue;
+            const uvec4 entry = lists[list.x + i]; // (one after another in memory: most of a cell's lights are turned away here)
+            const vec3 off = uintBitsToFloat(entry.xyz) - v_pos;
+            const float ball = unpackHalf2x16(entry.w).x;
+            if (dot(off, off) >= ball * ball) continue;
+            const uint id = entry.w >> 16;
+            const vec3 way = lights[id].place.xyz - v_pos;
             // (Each number is read when it is wanted, what turns a light away first: most lights here miss the pixel.)
-            const vec4 direction = lights[id].direction, shape = lights[id].shape;
-            const float gloss_here = gloss * shape.w;
+            const half4 direction = lights[id].direction, shape = lights[id].shape;
+            const half gloss_here = gloss * shape.w;
             if (direction.w < 1.5) { // a strip
-                const Light l = lights[id];
-                const vec3 a = l.direction.xyz;
-                const float along = dot(way, a), half_length = l.shape.x;
-                const vec3 out_way = way - a * along;
-                const float away = max(length(out_way), 1e-3), d = length(vec2(along - clamp(along, -half_length, half_length), away));
-                if (d >= l.more.y) continue;
-                const vec3 q = out_way / away;
-                const float n_q = dot(n, q), n_a = dot(n, a);
+                // (Nearly all in half precision: its registers were the most the whole shader needed.)
+                const half3 a = direction.xyz;
+                const half along = dot(way, vec3(a)), half_length = shape.x;
+                const half3 out_way = way - vec3(a) * along;
+                const half away = max(length(out_way), 1e-2);
+                const half2 more = lights[id].more.xy;
+                const half beside = along - clamp(along, -half_length, half_length), d = sqrt(beside * beside + away * away);
+                if (d >= more.y) continue;
+                const half3 q = out_way / away;
+                const half n_q = dot(n, q), n_a = dot(n, a);
                 // The part of it above the surface.
-                const float crossing = abs(n_a) > 1e-4 ? clamp(-(n_a * along + n_q * away) / n_a, -half_length, half_length) : 0.0;
-                const float from = n_a > 1e-4 ? crossing : -half_length, to = n_a < -1e-4 ? crossing : half_length;
+                const half crossing = abs(n_a) > 1e-3 ? clamp(-(n_a * along + n_q * away) / n_a, -half_length, half_length) : 0.0;
+                const half from = n_a > 1e-3 ? crossing : -half_length, to = n_a < -1e-3 ? crossing : half_length;
                 if (from >= to) continue;
-                const float s1 = along + from, s2 = along + to;
-                const float facing = max(n_q * (angle_to(s2, away) - angle_to(s1, away)) + n_a * 0.5 * log2((s2 * s2 + away * away) / max(s1 * s1 + away * away, 0.001)), 0.0);
-                const vec3 light = l.color.rgb * (fall_off(d, l.color.w, l.more.xy) * facing);
+                const half s1 = along + from, s2 = along + to;
+                const half facing = max(n_q * (angle_to(s2, away) - angle_to(s1, away)) + n_a * 0.5 * log2((s2 * s2 + away * away) / max(s1 * s1 + away * away, 0.001)), 0.0);
+                const vec4 color = lights[id].color;
+                const half3 light = min(color.rgb * (fall_off(d, color.w, more) * facing), vec3(5000.0));
                 lit += light;
-                if (l.shape.w > 0.0) {
-                    const vec3 r = reflect(-to_eye, n);
-                    const float a_r = dot(a, r);
-                    const float best = clamp((dot(way, r) * a_r - along) / max(1.0 - a_r * a_r, 1e-3), from, to);
-                    const vec3 w = normalize(way + a * best);
-                    gleam += light * (lobe(dot(n, normalize(w + to_eye)), gloss_here) * max(dot(n, w), 0.0));
+                if (shape.w > 0.0) {
+                    const half3 r = reflect(-to_eye, n);
+                    const half a_r = dot(a, r);
+                    const half best = clamp((dot(out_way + a * along, r) * a_r - along) / max(1.0 - a_r * a_r, 1e-3), from, to);
+                    const half3 w = unit(out_way + a * (along + best));
+                    gleam += light * held(min(lobe(dot(n, normalize(vec3(w) + to_eye)), gloss_here) * max(dot(n, w), 0.0), 5000.0));
                 }
                 continue;
             }
             const float d = length(way);
-            const vec3 w = way / max(d, 1e-4);
-            const float n_l = dot(n, w);
+            const half3 w = way / max(d, 1e-4);
+            const half n_l = dot(n, w);
             if (n_l <= 0.0 && shape.z <= 0.0) continue; // (turned away, and lets no light through)
             const vec4 more = lights[id].more;
             if (d >= more.y) continue;
-            vec4 color = lights[id].color;
-            float cone = 1.0;
+            const vec4 from = lights[id].color;
+            half3 beam = vec3(1.0);
+            half cone = 1.0;
             if (direction.w > 2.5) {
-                const vec4 up = lights[id].up;
+                const half4 up = lights[id].up;
                 const float ahead = -dot(way, direction.xyz);
                 if (ahead <= up.w) continue;
                 if (direction.w < 3.5) {
@@ -212,27 +235,26 @@ void main() {
                     if (max(abs(at.x), abs(at.y)) >= 1.0) continue;
                     if (across.w > 0.5) {
                         const float number = across.w - 1.0;
-                        const vec3 g = textureLod(t_gobos, (vec2(mod(number, 8.0), floor(number / 8.0)) + clamp(at * 0.5 + 0.5, 0.5 / 128.0, 1.0 - 0.5 / 128.0)) / 8.0, 0.0).rgb;
-                        color.rgb *= g * g;
+                        const half3 g = textureLod(t_gobos, (vec2(mod(number, 8.0), floor(number / 8.0)) + clamp(at * 0.5 + 0.5, 0.5 / 128.0, 1.0 - 0.5 / 128.0)) / 8.0, 0.0).rgb;
+                        beam = g * g;
                     }
                 }
             }
-            const float fall = fall_off(d, color.w, more.xy) * cone;
-            if (fall <= 0.0) continue;
-            float facing = clamp(n_l, 0.0, 1.0);
+            const half3 color = min(from.rgb * (fall_off(d, from.w, more.xy) * cone), vec3(5000.0)) * beam;
+            half facing = clamp(n_l, 0.0, 1.0);
             if (shape.z > 0.0) { // light through a little
                 const float k = clamp((n_l + 0.25 * shape.z) / (1.0 + 0.25 * shape.z), 1e-3, 1.0);
                 facing = k * exp(shape.z * (1.0 - 1.0 / k));
             }
-            lit += color.rgb * (fall * facing);
-            if (shape.w > 0.0 && n_l > 0.0) gleam += color.rgb * (fall * n_l * lobe(dot(n, normalize(w + to_eye)), gloss_here));
+            lit += color * facing;
+            if (shape.w > 0.0 && n_l > 0.0) gleam += color * held(min(n_l * lobe(dot(n, normalize(vec3(w) + to_eye)), gloss_here), 5000.0));
         }
     }
-    float cover = 1.0;
+    half cover = 1.0;
     if ((has & GLASS) != 0u && (has & BLENDED) != 0u) {
         // A pane: what comes through it is tinted and dimmed, dirt covers it. (Its color comes ready for its cover.)
-        const float n_v = clamp(dot(n, to_eye), 0.0, 1.0);
-        const vec3 straight = pow(max(glass.rgb, vec3(0.001)), vec3(glass.w)), through = pow(straight, vec3(1.0 / (n_v * n_v * 0.255 + 0.745)));
+        const half n_v = clamp(dot(n, to_eye), 0.0, 1.0);
+        const half3 straight = pow(max(glass.rgb, vec3(0.001)), vec3(glass.w)), through = pow(straight, vec3(1.0 / (n_v * n_v * 0.255 + 0.745)));
         diffuse += through * ((1.0 - alpha) * (1.0 - brightness(straight)) * (1.0 - mirror) * numbers.w);
         cover = mix(1.0 - brightness(through) * (1.0 - mirror), 1.0, alpha);
     } else if ((has & BLENDED) != 0u) {
@@ -240,8 +262,9 @@ void main() {
         diffuse *= cover;
         gleam *= cover;
     }
-    vec3 color = (diffuse * lit + reflected * gleam) * look.x;
+    half3 color = (diffuse * lit + reflected * gleam) * look.x;
     if ((has & EMISSIVE) != 0u) color += diffuse * emission.rgb * (alpha * look.x);
+    color = min(color, vec3(100.0)); // (its square has to fit)
     if (look.w > 0.5) color = albedo * cover;
     else color = color * (2.51 * color + 0.03) / (color * (2.43 * color + 0.59) + 0.14);
     if (look.z < 0.5) color = pow(clamp(color, 0.0, 1.0), vec3(1.0 / 2.2));

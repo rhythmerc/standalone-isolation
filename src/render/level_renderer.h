@@ -78,7 +78,7 @@ private:
     void make_mover_pipelines(int views);
     void make_pipelines(SDL_GPUTextureFormat color, SDL_GPUTextureFormat depth, SDL_GPUSampleCount samples, int views, bool foveated);
     struct LightRecord { float place[4], color[4], direction[4], shape[4], more[4], across[4], up[4]; };
-    struct Grid { std::vector<LightRecord> records; std::vector<Uint32> table, lists; std::vector<std::array<Uint32, 3>> entries; size_t fullest = 0, cut = 0; }; // entries: cell, weight, light
+    struct Grid { std::vector<LightRecord> records; std::vector<std::array<float, 4>> balls; std::vector<Uint32> table; std::vector<std::array<Uint32, 4>> lists; std::vector<std::array<Uint32, 3>> entries; size_t fullest = 0, cut = 0; }; // entries: cell, weight, light
     void make_grid(const std::vector<Light>& lights, gr::Vec3 low, gr::Vec3 high);
     void shape_beam(LightRecord& to, const Light& light) const;
     void fill_grid(Grid& grid, const std::vector<Light>& lights) const; // over grid_ and grid_size_
@@ -90,7 +90,7 @@ private:
 
     gr::GpuContext& gpu_;
     struct { SDL_GPUTextureFormat color, depth; int views; bool foveated; } made_{}; // what the pipelines are for
-    SDL_GPUGraphicsPipeline* pipelines_[2][Kinds][2] = {}; // placed, skinned; both faces, the front alone
+    SDL_GPUGraphicsPipeline* pipelines_[2][2][Kinds][2] = {}; // everyday surfaces, panes and eyes (WHOLE); placed, skinned; both faces, the front alone
     SDL_GPUBuffer *vertices_ = nullptr, *indices_ = nullptr, *instances_ = nullptr;
     SDL_GPUBuffer *skin_ = nullptr, *bones_ = nullptr; // the first vertices' bones and weights; the frame's bones
     SDL_GPUTransferBuffer* bone_staging_ = nullptr;

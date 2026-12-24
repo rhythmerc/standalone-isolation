@@ -77,7 +77,29 @@ A light is a placement drawn with family 27; `formats/lights.h` has its constant
 - **Soft diffuse**: `k = (n.l + s/4) / (1 + s/4)`, then `k * exp(s * (1 - 1/k))`.
 
 Lights are looked up through a grid of 2 m cells over the world, made once at load. A cell keeps at most 48, the
-brightest there. Lights with no color (a script turns them on) are left out.
+brightest there. Lights with no color (a script turns them on) are left out. A cell's list has, light after light, the ball that
+holds all it lights (a narrow spot's is about its beam, not its lamp): most are turned away by that alone, before the light itself
+is read from elsewhere in memory. With the lists as mere numbers the loop took 7.5 of a frame's 17.6 million cycles.
+
+### Registers
+
+The surfaces' shader (`level.frag`) is held by registers and memory on the Quest, not by arithmetic:
+
+- Colors and shares are in half precision; places, coordinates, distances, normals and the highlight's curve in full. Normals in half
+  made highlights grainy. Some lamps' color is over 65504, half's most: it is multiplied by its fall in full first.
+- Two forms: everyday surfaces, and `WHOLE` with the panes' and the eyes' code. 2% of the frame. A form for each set of
+  features would be 115 to 144 a level.
+- `tools/shader-stats.py` counts registers by Mesa's compiler on the PC. Qualcomm's own counts and times went other ways more than
+  once: only a time on the headset decides. The GPU's clock follows the load, so compare under full load (`--full-rate --eye-scale
+  1.5`), in cycles.
+
+| The corridor, 1.5, `--full-rate`, 2026-12-24 | GPU ms | Million cycles |
+|---|---|---|
+| Before beams and the plastics' law | 25.2 | 16.1 |
+| With them | 28.6 | 18.3 |
+| Half precision, two forms | 27.5 | 17.6 |
+| Balls in the lists | 22.6 | 13.5 |
+| Normals in full again | 23.7 | 14.3 |
 
 ## Culling
 
