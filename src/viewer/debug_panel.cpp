@@ -13,7 +13,7 @@ std::vector<std::string> Display::options() const {
             "--sharpen", sharpening == Sharpening::Rcas ? "rcas" : sharpening == Sharpening::Qsr ? "qsr" : "off", "--rcas", std::to_string(rcas), qsr_quality ? "--qsr-quality" : "--qsr-fast",
             space_warp ? "--space-warp" : "--no-space-warp", "--foveation", std::to_string(foveation), "--reflections", reflections == 0 ? "off" : reflections == 1 ? "game" : "room",
             "--bounce", bounce ? "1" : "0", "--turn", comfort.snap ? "snap" : "smooth", "--turn-step", std::to_string(comfort.step), "--turn-speed", std::to_string(comfort.turn_speed), comfort.body ? "--body" : "--no-body",
-            "--refresh", std::to_string(refresh), torch ? "--torch" : "--no-torch", "--walk-by", comfort.walk_by == 0 ? "head" : comfort.walk_by == 1 ? "off" : "primary", "--shadows", shadows.lamps ? "1" : "0", "--torch-shadows", shadows.torch ? "1" : "0", "--torch-map", std::to_string(shadows.torch_side), "--shadow-filter", shadows.filter ? "soft" : "sharp"};
+            "--refresh", std::to_string(refresh), torch ? "--torch" : "--no-torch", "--walk-straight", std::to_string(comfort.straight), "--walk-by", comfort.walk_by == 0 ? "head" : comfort.walk_by == 1 ? "off" : "primary", "--shadows", shadows.lamps ? "1" : "0", "--torch-shadows", shadows.torch ? "1" : "0", "--torch-map", std::to_string(shadows.torch_side), "--shadow-filter", shadows.filter ? "soft" : "sharp"};
 }
 
 DebugPanel::DebugPanel(SDL_Renderer* renderer) : renderer_(renderer) {
@@ -171,6 +171,8 @@ bool DebugPanel::draw(Display& d, const Facts& facts, const Pointer& pointer, in
         for (int n = 0; n < 3; n++) if (choice(n == 0 ? "Head" : n == 1 ? "Off hand" : "Primary hand", d.comfort.walk_by == n)) d.comfort.walk_by = n;
         ImGui::PopID();
         ImGui::NewLine();
+        row("  Dead zone");
+        ImGui::SliderFloat("##straight", &d.comfort.straight, 0, 30, "straight within %.0f degrees", ImGuiSliderFlags_AlwaysClamp);
         row("Turning");
         ImGui::PushID("turning");
         if (choice("Snap", d.comfort.snap)) d.comfort.snap = true;

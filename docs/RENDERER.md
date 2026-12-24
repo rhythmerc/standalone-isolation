@@ -151,6 +151,21 @@ drawn into them.
   the right hand until the game's own is there. The viewer: `--shadows 0|1`, `--torch`, `--torch-shadows 0|1`, `--torch-map 512|1024|2048`,
   `--shadow-filter sharp|soft`.
 
+On a Quest 3 (2026-12-24, the first level, full load, 640 MHz), a frame's millions of GPU cycles: the build before 15.7 and 21.3 at two places, this one
+16.3 and 22.1 with shadows off, 16.3 and 22.2 with them on. The maps cost next to nothing; that the surfaces' shader can ask them costs 4%.
+In the running game the torch takes 1.6 ms more at 1.3 a side, its shadows, their map's size and their edges nothing that shows.
+
+With space warp and dynamic resolution, the size a side each refresh rate settles at:
+
+| | 72 (36 drawn) | 80 (40) | 90 (45) |
+|---|---|---|---|
+| Cryo room, a pod's glass across the view | 0.98 | | 0.58 |
+| Corridor | 1.15 | 0.98 | 0.83 |
+| Corridor, torch lit | 1.08 | | 0.73 |
+| Its doorway | 0.98 | | 0.63 |
+
+At 120 the first of these does not keep up at 0.5 (48 of 60 drawn). The game's own frames keep pace at 90.
+
 Against the game's own picture (tools/harness, tech_hub): desks and a wall that ours lit through a ceiling are now dark, as there.
 
 ## Culling

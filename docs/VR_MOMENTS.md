@@ -11,6 +11,6 @@ together later.
 | Getting dressed | First level, the locker | The same: the camera is animated | **Decided**: a still camera as the locker opens, a blink, then it is closed and she is dressed. Opening it by hand would go well with it |
 | The card reader | First level | A button starts an animation | To be talked through: the first thing done with one's hands. Where the card is taken from (the hip, or shown by the slot and grabbed), and how it goes from free in the hand to held to the slot's line |
 | The shower | First level, a few rooms in | The water is not drawn; a button works it | To do: the water; the button pressed with a finger, held out as the hand comes near |
-| Doorways | Everywhere | The eyes jolted as one crossed them: brushing the frame held her for a frame, and the eyes took that for a wall | Made gentle (`viewer/first_person.h`; at worst 3 cm between two frames where it was 11). To be felt in a headset |
-| Walking | Everywhere | It went where the head looks | The debug panel's Moving tab: towards the head, the off hand or the primary one |
+| Doorways | Everywhere | The eyes jolted as one crossed them: brushing the frame held her for a frame, and the eyes took that for a wall | Made gentle (`viewer/first_person.h`; at worst 3 cm between two frames where it was 11). On the headset, eight times through the first door: never over 1.2 cm. To be felt by someone |
+| Walking | Everywhere | It went where the head looks | The debug panel's Moving tab: towards the head, the off hand or the primary one. A stick pushed within 15 degrees of straight goes straight (a bow-tie dead zone; the same tab) |
 | Into the second level | The end of the first | It freezes as it loads | Known, later |

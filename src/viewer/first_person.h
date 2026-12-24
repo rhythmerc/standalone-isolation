@@ -15,6 +15,7 @@ struct Comfort {
     float step = 45;         // degrees
     float turn_speed = 120;  // degrees a second, pushed all the way
     int walk_by = 0;         // ahead is where this points: the head, the off hand (the left), the primary one
+    float straight = 15;     // degrees: a stick pushed this near to straight ahead, back or aside goes just there (a bow-tie dead zone)
     bool body = false;       // the player's own body shown
     bool operator==(const Comfort&) const = default;
 };
@@ -137,10 +138,14 @@ inline float hand_yaw(float x, float y, float z, float before) {
     return std::hypot(x, z) > 0.35f * std::hypot(x, y, z) ? std::atan2(-x, -z) : before;
 }
 
-// A stick as a direction to walk in: nothing near its middle, then evenly up to 1.
-inline void walk_from(float x, float ahead, float out[2]) {
+// A stick as a direction to walk in: nothing near its middle, then evenly up to 1. `straight`: Comfort's; from there on the way turns
+// a little faster than the stick, so that it is whole again half way to the next axis, with no step anywhere.
+inline void walk_from(float x, float ahead, float straight, float out[2]) {
     const float pushed = std::hypot(x, ahead), share = pushed > FirstPerson::kDead ? std::min((pushed - FirstPerson::kDead) / (0.95f - FirstPerson::kDead), 1.0f) / pushed : 0;
-    out[0] = x * share, out[1] = ahead * share;
+    constexpr float kQuarter = 1.5707963f;
+    const float way = std::atan2(x, ahead), axis = std::round(way / kQuarter) * kQuarter, off = way - axis, still = std::clamp(straight * 0.0174533f, 0.0f, 0.7f);
+    const float to = axis + std::copysign(std::max(std::abs(off) - still, 0.0f) / (kQuarter / 2 - still) * (kQuarter / 2), off), go = pushed * share;
+    out[0] = std::sin(to) * go, out[1] = std::cos(to) * go;
 }
 
 } // namespace iso

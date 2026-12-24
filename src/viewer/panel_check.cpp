@@ -72,9 +72,10 @@ int main(int argc, char** argv) {
         expect("moving's tab", [](Display&) {}, [&] { click(642, 76); });
         expect("walk towards the off hand", [](Display& w) { w.comfort.walk_by = 1; }, [&] { click(421, 128); });
         expect("the primary hand", [](Display& w) { w.comfort.walk_by = 2; }, [&] { click(622, 128); });
-        expect("turning by 30", [](Display& w) { w.comfort.step = 30; }, [&] { click(391, 218); });
-        expect("turning smoothly", [](Display& w) { w.comfort.snap = false; }, [&] { click(421, 173); });
-        expect("own body", [](Display& w) { w.comfort.body = true; }, [&] { click(279, 263); });
+        expect("straight within 0", [](Display& w) { w.comfort.straight = 0; }, [&] { click(262, 173); });
+        expect("turning by 30", [](Display& w) { w.comfort.step = 30; }, [&] { click(391, 263); });
+        expect("turning smoothly", [](Display& w) { w.comfort.snap = false; }, [&] { click(421, 218); });
+        expect("own body", [](Display& w) { w.comfort.body = true; }, [&] { click(279, 308); });
         expect("defaults", [](Display& w) { w = {}; }, [&] { click(80, 676); });
     }
     SDL_DestroyRenderer(renderer);

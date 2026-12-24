@@ -203,13 +203,13 @@ TEST(first_person_crouches_and_is_put_elsewhere) {
 
 TEST(first_person_walk_has_no_curve) {
     float w[2];
-    walk_from(0.1f, 0.05f, w);
+    walk_from(0.1f, 0.05f, 0, w);
     CHECK(w[0] == 0 && w[1] == 0);
-    walk_from(0, 1, w);
+    walk_from(0, 1, 0, w);
     CHECK(about(w[1], 1));
-    walk_from(0, 0.55f, w);
+    walk_from(0, 0.55f, 0, w);
     CHECK(about(w[1], 0.5f));
-    walk_from(1, 1, w);
+    walk_from(1, 1, 0, w);
     CHECK(about(std::hypot(w[0], w[1]), 1));
 }
 
@@ -219,4 +219,22 @@ TEST(first_person_a_hand_says_which_way_is_ahead) {
     CHECK(about(hand_yaw(-1, 0, 0, 0), 90 * kDegree) && about(hand_yaw(1, 0, 0, 0), -90 * kDegree)); // to the left, to the right
     CHECK(about(hand_yaw(0, -down, -down, 1), 0));                                             // hanging half down
     CHECK(hand_yaw(0.1f, -0.99f, 0.1f, 0.7f) == 0.7f);                                         // straight down: as before
+}
+
+TEST(first_person_walks_straight_when_the_stick_nearly_is) {
+    float w[2];
+    for (int quarter = 0; quarter < 4; quarter++) for (float off : {-14.0f, -5.0f, 0.0f, 9.0f, 14.0f}) {
+        const float a = (90.0f * float(quarter) + off) * kDegree, straight = 90.0f * float(quarter) * kDegree;
+        walk_from(std::sin(a), std::cos(a), 15, w);
+        CHECK(about(w[0], std::sin(straight), 1e-4f) && about(w[1], std::cos(straight), 1e-4f)); // and as fast as pushed
+    }
+    walk_from(std::sqrt(0.5f), std::sqrt(0.5f), 15, w);
+    CHECK(about(w[0], w[1], 1e-4f)); // half way stays half way
+    float before[2];
+    walk_from(0, 1, 15, before);
+    for (int i = 1; i <= 720; i++) { // no step all the way round
+        walk_from(std::sin(float(i) * 0.5f * kDegree), std::cos(float(i) * 0.5f * kDegree), 15, w);
+        CHECK(std::hypot(w[0] - before[0], w[1] - before[1]) < 0.02f && about(std::hypot(w[0], w[1]), 1, 1e-3f));
+        before[0] = w[0], before[1] = w[1];
+    }
 }

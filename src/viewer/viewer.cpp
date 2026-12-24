@@ -103,6 +103,7 @@ Options read_options(int argc, char** argv) {
         else if (a == "--turn") o.comfort.snap = std::string(next()) != "smooth";
         else if (a == "--turn-step") o.comfort.step = std::strtof(next(), nullptr);
         else if (a == "--turn-speed") o.comfort.turn_speed = std::strtof(next(), nullptr);
+        else if (a == "--walk-straight") o.comfort.straight = std::strtof(next(), nullptr);
         else if (a == "--walk-by") { const std::string by = next(); o.comfort.walk_by = by == "off" ? 1 : by == "primary" ? 2 : 0; }
         else if (a == "--torch") o.torch = true;
         else if (a == "--no-torch") o.torch = false;
@@ -292,6 +293,14 @@ void write_picture(gr::GpuContext& gpu, const Target& t, const std::string& path
 }
 
 #if GT3R_XR
+// What the options ask of the picture, as the debug panel has it.
+Display display_of(const Options& o) {
+    Display d;
+    d.msaa = o.msaa, d.taa = o.taa, d.fall = o.temporal.fall, d.blend = o.temporal.blend, d.scale = o.eye_scale, d.upscale = o.upscale, d.dynamic = o.dynamic, d.least = o.dynamic_least;
+    d.sharpening = o.sharpening, d.rcas = o.rcas, d.qsr_quality = o.qsr_quality, d.space_warp = o.space_warp, d.foveation = o.foveation, d.reflections = int(o.look.reflections), d.bounce = o.look.bounce > 0, d.shadows = o.shadows, d.torch = o.torch, d.refresh = o.refresh, d.comfort = o.comfort;
+    return d;
+}
+
 int run_headset(Options& o) {
     gr::GpuOptions go;
     go.xr = go.xr_multiview = true;
@@ -314,8 +323,7 @@ int run_headset(Options& o) {
     o.look.srgb_target = o.look.depth_in_alpha = true;
     o.look.bias = o.temporal.bias;
     Display display, wanted;
-    wanted.msaa = o.msaa, wanted.taa = o.taa, wanted.fall = o.temporal.fall, wanted.blend = o.temporal.blend, wanted.scale = o.eye_scale, wanted.upscale = o.upscale, wanted.dynamic = o.dynamic, wanted.least = o.dynamic_least;
-    wanted.sharpening = o.sharpening, wanted.rcas = o.rcas, wanted.qsr_quality = o.qsr_quality, wanted.space_warp = o.space_warp, wanted.foveation = o.foveation, wanted.reflections = int(o.look.reflections), wanted.bounce = o.look.bounce > 0, wanted.shadows = o.shadows, wanted.torch = o.torch, wanted.refresh = o.refresh, wanted.comfort = o.comfort;
+    wanted = display_of(o);
     wanted.msaa = gpu->msaa();
     DebugPanel::Facts facts;
     facts.width = session->eye(0).width, facts.height = session->eye(0).height, facts.msaa = gpu->msaa_levels(), facts.qsr = session->can_sharpen(), facts.half_rate = o.half_rate;
@@ -455,6 +463,16 @@ int run_headset(Options& o) {
             if (line.starts_with("go ")) walk_to(line.substr(3));
             else if (line.starts_with("look ")) look_up = std::stof(line.substr(5)) * 0.0174533f;
             else if (line.starts_with("movers ")) o.movers = line.substr(7) == "1";
+            else if (line.starts_with("set ")) { // what the debug panel sets, by the options' names
+                std::vector<std::string> all = display.options();
+                std::istringstream more(line.substr(4));
+                for (std::string word; more >> word;) all.push_back(word);
+                all.insert(all.begin(), {"viewer", "--game", "-", "-"});
+                std::vector<char*> given;
+                for (std::string& word : all) given.push_back(word.data());
+                Options as = read_options(int(given.size()), given.data());
+                wanted = display_of(as);
+            }
             else if (line.starts_with("press ")) ordered = Presses(line.substr(6)), ordered_since = now;
             std::printf("--orders: %s\n", line.c_str());
         } catch (const std::exception& error) { std::printf("--orders: %s\n", error.what()); }
@@ -533,7 +551,7 @@ int run_headset(Options& o) {
             if (touch.frame(held, seconds)) panel_open = !panel_open;
             add(held);
             if (person.on() && !(live.flags & LIVE_PAUSED)) { // the right stick turns, and nothing else
-                if (!panel_open) turning = float(all.axes[2]) / 32767, walk_from(float(all.axes[0]) / 32767, float(all.axes[1]) / -32767, walk);
+                if (!panel_open) turning = float(all.axes[2]) / 32767, walk_from(float(all.axes[0]) / 32767, float(all.axes[1]) / -32767, display.comfort.straight, walk);
                 all.axes[2] = all.axes[3] = 0;
             }
             if (person.on() && way_at < way.size() && seconds > stay_until) all.axes[1] = -32767; // (--go: the game waits to see the stick pushed)
