@@ -41,11 +41,35 @@ A light is a placement drawn with family 27; `formats/lights.h` has its constant
 Lights are looked up through a grid of 2 m cells over the world, made once at load. A cell keeps at most 48, the
 brightest there. Lights with no color (a script turns them on) are left out.
 
+## Culling
+
+Done on the CPU in `LevelRenderer::prepare`, for all views at once; a part is drawn if any eye may see it.
+
+- **Walls** (`render/occlusion.*`): the level's occluder triangles are drawn into a 256 x 256 depth picture an eye, and
+  boxes tested against it: first those of 4 m cells of parts, then the parts'. Where it is unsure it draws. There is no
+  reading back from the GPU, so nothing appears a frame late.
+- **LODs**: each model shows the LOD whose range holds its distance from the point between the eyes
+  (`docs/formats/level.md`). `--lod-scale 2` changes them at half the distance. A switch is a hard one; the game's own
+  blend, if it has one, is not looked at yet.
+- **Back faces** are culled except on two-sided materials (feature 3). The front is clockwise in our pictures.
+- See-through parts are drawn one by one, farthest first, so that their order does not depend on what else is in view.
+
+`--no-occlusion`, `--no-lods` and `--no-face-culling` turn each off. `--check-culling 60` stands at 60 places of the
+navigation mesh, draws each with every kind on and off, and prints the draws, the triangles and the pixels that changed.
+
+What changes, looked at in pictures:
+
+- Walls: 0.1% of the pixels or less at every spot, but for four levels. In bsp_lv426_pt02 the occluders stand behind terrain
+  that we do not draw yet. In challengemap9 and tech_muthrcore the eye was inside a wall, centimetres from an occluder. In
+  hab_airport the game has an occluder across a door's window, with something visible behind it.
+- Faces: from inside a cabinet or a door its shell is gone, and panes and grilles lose their far side. The rest is right.
+- LODs: edges, mostly.
+
 ## Not done yet
 
 The game's indirect light (`radiosity_runtime.bin`; a flat ambient stands in), light shadows and gobos, diffuse bias and
-area lights, environment maps, dirt, second layers, parallax, fog, particles, characters' shaders, the game's exposure
-and tone curve, winding (nothing is culled by facing), LOD choice.
+area lights, environment maps, dirt, second layers, parallax, fog, terrain and its blends (family 52), particles, characters' shaders,
+the game's exposure and tone curve.
 
 ## Handedness
 
@@ -73,6 +97,14 @@ Shaders: `python3 src/render/shaders/compile_shaders.py` (glslangValidator, spir
 
 ## Measured
 
-tech_hub, RTX 3060 Ti, 1600 x 900, MSAA 4x: 1,350 to 3,800 draws, 1.4 to 4.7 million triangles, 2 to 5 ms a frame with
-the CPU and GPU in turn. In stereo (1680 x 1080 an eye, simulated headset): 3,374 draws, 1.9 ms to record. Not measured on
-a Quest: that many draws and triangles is likely too much for one, so occlusion and the levels' LODs come first there.
+RTX 3060 Ti, 30 places in each of 33 levels (all but the menu's), means a level, all culling off and on:
+
+| | Off | On | Most, on |
+|---|---|---|---|
+| Draws | 2,307 | 393 | 678 (eng_towplatform) |
+| Triangles | 2.03M | 0.22M | 0.49M (eng_towplatform) |
+| Culling on the CPU | | 0.55 ms | 1.4 ms (sci_androidlab) |
+
+In stereo (tech_hub, a wide view, 1680 x 1080 an eye, simulated headset): 5,060 draws and 4.5M triangles become 781 and
+0.36M; recording a frame 2.7 ms becomes 1.9, of which culling is 1.5. Not measured on a Quest, whose CPU is slower:
+culling is what to watch there.

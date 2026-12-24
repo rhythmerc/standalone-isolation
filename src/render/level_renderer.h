@@ -6,6 +6,7 @@
 #include "formats/lights.h"
 #include "render/gpu_context.h"
 #include "render/math3d.h"
+#include "render/occlusion.h"
 
 namespace iso {
 
@@ -19,7 +20,9 @@ struct Views {
 
 struct Look { float exposure = 3, ambient = 0.02f; bool srgb_target = false, albedo = false; };
 
-struct DrawStats { size_t batches = 0, instances = 0, triangles = 0; };
+struct Culling { bool occlusion = true, lods = true, faces = true; float lod_scale = 1; };
+
+struct DrawStats { size_t batches = 0, instances = 0, triangles = 0; double cull_ms = 0; };
 
 class LevelRenderer {
 public:
@@ -34,13 +37,14 @@ public:
     // In a pass of `views` with reversed depth cleared to 0.
     DrawStats draw(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Views& views, const Look& look);
     std::string summary() const { return summary_; }
+    Culling culling;
 
 private:
     enum Kind { Solid, Cutout, Blended, Kinds };
     struct Instance { float rows[12], vertex_scale[4], diffuse_scale[4], atlas[4]; };
-    struct Part { Instance instance; gr::Vec3 center; float radius; };
-    struct Geometry { Uint32 first_index = 0, index_count = 0; Sint32 vertex = 0; gr::Vec3 center; float radius = 0; bool ready = false; };
-    struct Surface { float tint[4], shine[4], numbers[4], emission[4], glass[4]; Uint32 flags[4]; SDL_GPUTexture* textures[4]; Kind kind; }; // (the shader's Material first)
+    struct Part { Instance instance; gr::Vec3 center, half[3]; float radius, from, to; int group, cell; }; // drawn from .. to metres from its LOD group (-1: always)
+    struct Geometry { Uint32 first_index = 0, index_count = 0; Sint32 vertex = 0; gr::Vec3 center, half; float radius = 0; bool ready = false; };
+    struct Surface { float tint[4], shine[4], numbers[4], emission[4], glass[4]; Uint32 flags[4]; SDL_GPUTexture* textures[4]; Kind kind; bool two_sided; }; // (the shader's Material first)
     struct Batch { int geometry, surface; size_t first, count; };              // of parts_
     struct Drawn { int geometry, surface; Uint32 first, count; float nearest; }; // of the instances uploaded
 
@@ -49,7 +53,7 @@ private:
     SDL_GPUTexture* texture(gr::Uploader& up, const TexturePack& pack, const Texture& t);
 
     gr::GpuContext& gpu_;
-    SDL_GPUGraphicsPipeline* pipelines_[Kinds] = {};
+    SDL_GPUGraphicsPipeline* pipelines_[Kinds][2] = {}; // both faces, the front alone
     SDL_GPUBuffer *vertices_ = nullptr, *indices_ = nullptr, *instances_ = nullptr;
     SDL_GPUBuffer *lights_ = nullptr, *cells_ = nullptr, *lists_ = nullptr;
     SDL_GPUTransferBuffer* staging_ = nullptr;
@@ -60,6 +64,14 @@ private:
     std::vector<Part> parts_;
     std::vector<Batch> batches_;
     std::vector<Drawn> drawn_;
+    std::vector<gr::Vec3> groups_;
+    std::vector<float> away_; // the groups' distance this frame
+    Occluders occluders_;
+    struct Cell { gr::Vec3 low{1e9f, 1e9f, 1e9f}, high{-1e9f, -1e9f, -1e9f}; };
+    std::vector<Cell> part_cells_; // boxes around the parts near one another (Part::cell; -1: a large one, alone)
+    std::vector<char> cell_seen_;
+    std::array<OcclusionView, 2> occlusion_;
+    double cull_ms_ = 0;
     float grid_[4] = {};
     Sint32 grid_size_[4] = {};
     std::string summary_;

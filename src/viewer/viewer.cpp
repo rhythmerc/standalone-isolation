@@ -15,7 +15,7 @@
 using namespace iso;
 
 namespace {
-struct Options { std::filesystem::path level; std::string shot; gr::Vec3 at; float heading = 0, pitch = 0; int width = 1600, height = 900, msaa = 4, frames = 0, foveation = 0; float eye_scale = 1; bool xr = false, half_rate = true; Look look; };
+struct Options { std::filesystem::path level; std::string shot; gr::Vec3 at; float heading = 0, pitch = 0; int width = 1600, height = 900, msaa = 4, frames = 0, foveation = 0; float eye_scale = 1; int check = 0; bool xr = false, half_rate = true; Culling culling; Look look; };
 
 Options read_options(int argc, char** argv) {
     Options o;
@@ -31,6 +31,11 @@ Options read_options(int argc, char** argv) {
         else if (a == "--msaa") o.msaa = std::atoi(next());
         else if (a == "--frames") o.frames = std::atoi(next());
         else if (a == "--size") { if (std::sscanf(next(), "%dx%d", &o.width, &o.height) != 2) throw std::runtime_error("--size WxH"); }
+        else if (a == "--no-occlusion") o.culling.occlusion = false;
+        else if (a == "--no-lods") o.culling.lods = false;
+        else if (a == "--no-face-culling") o.culling.faces = false;
+        else if (a == "--lod-scale") o.culling.lod_scale = std::strtof(next(), nullptr);
+        else if (a == "--check-culling") o.check = std::atoi(next());
         else if (a == "--xr") o.xr = true;
         else if (a == "--full-rate") o.half_rate = false;
         else if (a == "--eye-scale") o.eye_scale = std::strtof(next(), nullptr);
@@ -39,7 +44,7 @@ Options read_options(int argc, char** argv) {
         else if (a[0] == '-') throw std::runtime_error("unknown option " + a);
         else o.level = a;
     }
-    if (o.level.empty()) throw std::runtime_error("viewer <level folder> [--at x,y,z] [--heading d] [--pitch d] [--exposure e] [--ambient a] [--albedo] [--shot out.ppm] [--xr [--full-rate] [--eye-scale s] [--foveation 0..3]]");
+    if (o.level.empty()) throw std::runtime_error("viewer <level folder> [--at x,y,z] [--heading d] [--pitch d] [--exposure e] [--ambient a] [--albedo] [--shot out.ppm] [--no-occlusion] [--no-lods] [--no-face-culling] [--lod-scale s] [--check-culling spots] [--xr [--full-rate] [--eye-scale s] [--foveation 0..3]]");
     return o;
 }
 
@@ -92,9 +97,10 @@ DrawStats draw(SDL_GPUCommandBuffer* cmd, LevelRenderer& level, const Target& t,
     return stats;
 }
 
-void write_picture(gr::GpuContext& gpu, const Target& t, const std::string& path, Uint32 layer = 0, bool blue_first = false) {
+std::vector<Uint8> read_picture(gr::GpuContext& gpu, const Target& t, Uint32 layer = 0) {
     SDL_GPUDevice* device = gpu.device();
-    const SDL_GPUTransferBufferCreateInfo ti{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, Uint32(t.w * t.h * 4), 0};
+    const Uint32 bytes = Uint32(t.w * t.h * 4);
+    const SDL_GPUTransferBufferCreateInfo ti{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, bytes, 0};
     SDL_GPUTransferBuffer* down = SDL_CreateGPUTransferBuffer(device, &ti);
     SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device);
     SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
@@ -108,14 +114,20 @@ void write_picture(gr::GpuContext& gpu, const Target& t, const std::string& path
     SDL_WaitForGPUIdle(device);
     const auto* px = static_cast<const Uint8*>(SDL_MapGPUTransferBuffer(device, down, false));
     if (!px) throw std::runtime_error(SDL_GetError());
+    std::vector<Uint8> out(px, px + bytes);
+    SDL_UnmapGPUTransferBuffer(device, down);
+    SDL_ReleaseGPUTransferBuffer(device, down);
+    return out;
+}
+
+void write_picture(gr::GpuContext& gpu, const Target& t, const std::string& path, Uint32 layer = 0, bool blue_first = false) {
+    const std::vector<Uint8> px = read_picture(gpu, t, layer);
     std::ofstream out(path, std::ios::binary);
     out << "P6\n" << t.w << " " << t.h << "\n255\n";
     for (size_t i = 0; i < size_t(t.w) * size_t(t.h); i++) {
         const char rgb[3] = {char(px[i * 4 + (blue_first ? 2 : 0)]), char(px[i * 4 + 1]), char(px[i * 4 + (blue_first ? 0 : 2)])};
         out.write(rgb, 3);
     }
-    SDL_UnmapGPUTransferBuffer(device, down);
-    SDL_ReleaseGPUTransferBuffer(device, down);
 }
 
 #if GT3R_XR
@@ -139,6 +151,7 @@ int run_headset(Options& o) {
     const int w = session->eye(0).width, h = session->eye(0).height;
     o.look.srgb_target = format == SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB || format == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB;
     LevelRenderer level(*gpu, o.level, format, gpu->depth_format(), gpu->sample_count(), 2);
+    level.culling = o.culling;
     std::printf("%s; eyes %d x %d, %s\n", session->runtime_name().c_str(), w, h, level.summary().c_str());
     auto both_eyes = [&](SDL_GPUTextureFormat f, SDL_GPUTextureUsageFlags usage, SDL_GPUSampleCount samples) {
         const SDL_GPUTextureCreateInfo i{SDL_GPU_TEXTURETYPE_2D_ARRAY, f, usage, Uint32(w), Uint32(h), 2, 1, samples, 0};
@@ -152,9 +165,9 @@ int run_headset(Options& o) {
     SDL_Gamepad* pad = nullptr;
     bool turned = false, open = true;
     int drawn = 0;
-    double app_ms = 0, record_ms = 0;
+    double app_ms = 0, record_ms = 0, cull_ms = 0;
     int loads = 0;
-    size_t draws = 0;
+    size_t draws = 0, triangles = 0;
     const int most = o.shot.empty() ? o.frames : std::max(o.frames, 10);
     while (open && !session->exit_requested() && (most == 0 || drawn < most)) {
         session->poll();
@@ -207,7 +220,8 @@ int run_headset(Options& o) {
                 if (foveated) session->use_foveation(cmd);
                 SDL_GPURenderPass* pass = SDL_BeginGPURenderPassWithViews(cmd, &c, 1, &d, 2);
                 if (!pass) throw std::runtime_error(SDL_GetError());
-                draws += level.draw(cmd, pass, views, o.look).batches;
+                const DrawStats stats = level.draw(cmd, pass, views, o.look);
+                draws += stats.batches; triangles += stats.triangles; cull_ms += stats.cull_ms;
                 SDL_EndGPURenderPass(pass);
             };
             SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device);
@@ -230,7 +244,7 @@ int run_headset(Options& o) {
         session->end_frame();
     }
     SDL_WaitForGPUIdle(device);
-    std::printf("%d frames, %zu draws a frame, recording %.2f ms\n", drawn, drawn ? draws / size_t(drawn) : 0, drawn ? record_ms / drawn : 0);
+    std::printf("%d frames, %zu draws and %zu triangles a frame, recording %.2f ms (culling %.2f)\n", drawn, drawn ? draws / size_t(drawn) : 0, drawn ? triangles / size_t(drawn) : 0, drawn ? record_ms / drawn : 0, drawn ? cull_ms / drawn : 0);
     if (shot) for (int eye = 0; eye < 2; eye++) {
         Target t;
         t.color = shot; t.w = w; t.h = h;
@@ -241,6 +255,60 @@ int run_headset(Options& o) {
     return 0;
 }
 #endif
+
+gr::Vec3 eyes_at(const Spot& s) { return {s.floor[0], s.floor[1] + s.eyes, s.floor[2]}; }
+
+// From spots a person can be at, looking about: what each kind of culling saves, and the pixels it changes.
+void check_culling(gr::GpuContext& gpu, LevelRenderer& level, const Target& target, const Options& o) {
+    struct Mode { const char* name; Culling culling; std::vector<std::pair<double, int>> list = {}; double draws = 0, triangles = 0, cull = 0, gpu = 0, changed = 0, worst = 0; int worst_spot = 0, spots = 0; };
+    Mode modes[] = {{"none", {false, false, false}, {}}, {"faces", {false, false, true}}, {"lods", {false, true, false}}, {"walls", {true, false, false}}, {"all", {true, true, true}}};
+    Look look = o.look;
+    look.ambient = std::max(look.ambient, 0.2f); // (nothing left too dark to compare)
+    const std::vector<Spot> spots = load_spots(o.level);
+    if (spots.empty()) throw std::runtime_error("nowhere to stand");
+    std::vector<std::string> views_at;
+    for (int i = 0; i < o.check; i++) {
+        const gr::Vec3 at = eyes_at(spots[size_t(i) * 7919 % spots.size()]);
+        const float heading = float(i * 137 % 360);
+        char text[100];
+        std::snprintf(text, sizeof text, "--at %.2f,%.2f,%.2f --heading %.0f", double(at.x), double(at.y), double(at.z), double(heading));
+        views_at.push_back(text);
+        const Views views = view_from(at, heading, 0, float(target.w) / float(target.h));
+        std::vector<Uint8> first;
+        for (Mode& m : modes) {
+            level.culling = m.culling;
+            DrawStats stats;
+            Uint64 start = 0;
+            for (int f = 0; f < 4; f++) {
+                if (f == 1) start = SDL_GetTicksNS();
+                SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(gpu.device());
+                stats = draw(cmd, level, target, views, look);
+                SDL_SubmitGPUCommandBuffer(cmd);
+                SDL_WaitForGPUIdle(gpu.device());
+                m.cull += f ? stats.cull_ms / 3 : 0;
+            }
+            m.gpu += double(SDL_GetTicksNS() - start) / 3e6;
+            m.draws += double(stats.batches); m.triangles += double(stats.triangles);
+            const std::vector<Uint8> px = read_picture(gpu, target);
+            if (first.empty()) first = px;
+            size_t changed = 0;
+            for (size_t k = 0; k < px.size(); k += 4) changed += std::abs(px[k] - first[k]) > 12 || std::abs(px[k + 1] - first[k + 1]) > 12 || std::abs(px[k + 2] - first[k + 2]) > 12;
+            const double share = 100.0 * double(changed) / double(px.size() / 4);
+            m.changed += share; m.spots += changed > 0;
+            if (share > 0.2) m.list.push_back({share, i});
+            if (share > m.worst) m.worst = share, m.worst_spot = i;
+        }
+    }
+    std::printf("%-6s %8s %10s %8s %8s %9s %7s  worst\n", "", "draws", "triangles", "cull ms", "frame ms", "changed %", "spots");
+    for (const Mode& m : modes)
+        std::printf("%-6s %8.0f %10.0f %8.2f %8.2f %9.3f %7d  %.2f%% %s\n", m.name, m.draws / o.check, m.triangles / o.check, m.cull / o.check, m.gpu / o.check, m.changed / o.check, m.spots, m.worst,
+                    m.worst > 0 ? views_at[size_t(m.worst_spot)].c_str() : "");
+    for (Mode& m : modes) {
+        std::sort(m.list.rbegin(), m.list.rend());
+        std::printf("%s: %zu spots over 0.2%%\n", m.name, m.list.size());
+        for (size_t i = 0; i < std::min<size_t>(m.list.size(), 12); i++) std::printf("  %6.2f%% %s\n", m.list[i].first, views_at[size_t(m.list[i].second)].c_str());
+    }
+}
 } // namespace
 
 int main(int argc, char** argv) try {
@@ -255,7 +323,7 @@ int main(int argc, char** argv) try {
         throw std::runtime_error("built without VR (GT3R_XR)");
 #endif
     }
-    SDL_Window* window = SDL_CreateWindow("standalone-isolation", o.width, o.height, SDL_WINDOW_RESIZABLE | (o.shot.empty() ? 0 : SDL_WINDOW_HIDDEN));
+    SDL_Window* window = SDL_CreateWindow("standalone-isolation", o.width, o.height, SDL_WINDOW_RESIZABLE | (o.shot.empty() && !o.check ? 0 : SDL_WINDOW_HIDDEN));
     if (!window) throw std::runtime_error(SDL_GetError());
     gr::GpuOptions go;
     go.msaa = o.msaa;
@@ -266,8 +334,12 @@ int main(int argc, char** argv) try {
         const Uint64 began = SDL_GetTicksNS();
         LevelRenderer level(*gpu, o.level, gr::GpuContext::kColorFormat, gpu->depth_format(), gpu->sample_count(), 1);
         std::printf("read in %.1f s: %s\n", double(SDL_GetTicksNS() - began) / 1e9, level.summary().c_str());
+        level.culling = o.culling;
         Target target;
-        if (!o.shot.empty()) {
+        if (o.check) {
+            target.make(*gpu, o.width, o.height);
+            check_culling(*gpu, level, target, o);
+        } else if (!o.shot.empty()) {
             target.make(*gpu, o.width, o.height);
             DrawStats stats;
             const Views views = view_from(o.at, o.heading, o.pitch, float(o.width) / float(o.height));

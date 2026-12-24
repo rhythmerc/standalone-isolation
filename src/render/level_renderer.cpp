@@ -80,20 +80,53 @@ LevelRenderer::LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& f
     const TexturePack shared = load_textures(global / "global_textures_headers.all.bin", global / "global_textures.all.pak");
 
     // What is drawn, by material and mesh.
-    struct Placed { int material, model; const Placement* place; };
+    struct Placed { int material, model, group; float from, to; const Placement* place; };
     std::vector<Placed> placed;
     std::vector<char> needed(level.submeshes.size());
+    auto place = [&](const Placement& p, const Renderable& r, int group, float from, float to) {
+        if (r.model_source != 0 || r.model < 0 || r.material < 0 || level.submeshes[size_t(r.model)].data.empty()) return false;
+        if (mats.shaders[size_t(mats.materials[size_t(r.material)].shader)].family != 17) return false; // environment surfaces
+        placed.push_back({r.material, r.model, group, from, to, &p});
+        needed[size_t(r.model)] = 1;
+        return true;
+    };
+    auto submesh = [&](const Renderable& r) { return r.model_source == 0 && r.model >= 0 ? &level.submeshes[size_t(r.model)] : nullptr; };
     for (const Placement& p : level.placements) {
         if (p.cull & 4) continue; // not rendered
         for (int k = 0; k < p.count; k++) {
             const Renderable& r = level.renderables[size_t(p.first + k)];
-            if (r.model_source != 0 || r.model < 0 || r.material < 0 || level.submeshes[size_t(r.model)].data.empty()) continue;
-            if (mats.shaders[size_t(mats.materials[size_t(r.material)].shader)].family != 17) continue; // environment surfaces
-            placed.push_back({r.material, r.model, &p});
-            needed[size_t(r.model)] = 1;
+            const Submesh* s = submesh(r);
+            if (!r.lod_count || !s) { place(p, r, -1, 0, 0); continue; }
+            // The first part of a model with LODs, the nearest LOD's others after it; its list has the other LODs' parts
+            // one LOD after another. A LOD's first part has its range, and each leads to the next until the last.
+            const int group = int(groups_.size());
+            const auto& t = p.transform;
+            const float x = (s->min[0] + s->max[0]) / 2, y = (s->min[1] + s->max[1]) / 2, z = (s->min[2] + s->max[2]) / 2;
+            groups_.push_back({t[0] * x + t[4] * y + t[8] * z + t[12], t[1] * x + t[5] * y + t[9] * z + t[13], t[2] * x + t[6] * y + t[10] * z + t[14]});
+            const size_t first = placed.size();
+            float from = 0, to = s->lod_max, reached = 0;
+            place(p, r, group, from, to);
+            for (; s->next_model >= 0 && k + 1 < p.count && level.renderables[size_t(p.first + k + 1)].model == s->next_model; k++) {
+                const Renderable& next = level.renderables[size_t(p.first + k + 1)];
+                place(p, next, group, from, to);
+                s = submesh(next);
+            }
+            if (placed.size() > first) reached = to;
+            bool starts = true;
+            for (int q = 0; q < r.lod_count; q++) {
+                const Renderable& l = level.renderables[size_t(r.lod_first + q)];
+                const Submesh* ls = submesh(l);
+                if (!ls) continue;
+                if (starts) from = ls->lod_min, to = ls->lod_max;
+                starts = ls->next_model < 0;
+                if (ls->flags & (1u << 5 | 1u << 6)) continue; // for bullets, for shadows
+                if (place(p, l, group, from, to)) reached = std::max(reached, to);
+            }
+            for (size_t i = first; i < placed.size(); i++) if (placed[i].to >= reached) placed[i].to = 1e9f; // (the last one there is stays)
         }
     }
     std::stable_sort(placed.begin(), placed.end(), [](const Placed& a, const Placed& b) { return std::pair(a.material, a.model) < std::pair(b.material, b.model); });
+    occluders_ = Occluders(load_occluders(folder));
 
     std::vector<Mesh> meshes(level.submeshes.size());
     std::vector<std::thread> threads;
@@ -131,7 +164,8 @@ LevelRenderer::LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& f
         }
         indices.insert(indices.end(), m.indices.begin(), m.indices.end());
         g.center = (low + high) * 0.5f;
-        g.radius = gr::length(high - low) * 0.5f;
+        g.half = (high - low) * 0.5f;
+        g.radius = gr::length(g.half);
         g.ready = true;
     }
 
@@ -170,6 +204,7 @@ LevelRenderer::LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& f
         s.shine[0] = number(14, 0.17f); s.shine[1] = number(15, 1); s.shine[2] = number(16, 0.5f); s.shine[3] = number(3, 1);
         s.numbers[0] = number(10, 1); s.numbers[1] = number(5, 1); s.numbers[2] = number(38, 1);
         if (const float* t = mats.parameter(m, 7, 4)) s.numbers[2] *= t[3]; s.numbers[3] = number(21, 1);
+        s.two_sided = feature(3);
         rgb(22, s.glass, 1); s.glass[3] = number(20, 1);
         s.kind = feature(4) || feature(6) || feature(43) ? Blended : feature(7) ? Cutout : Solid;
         Uint32 flags = 0;
@@ -203,6 +238,7 @@ LevelRenderer::LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& f
     };
 
     std::vector<float> spread[3];
+    std::map<std::array<int, 3>, int> cell_at;
     for (const Placed& p : placed) {
         const Geometry& g = geometry_[size_t(p.model)];
         if (!g.ready) continue;
@@ -219,9 +255,24 @@ LevelRenderer::LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& f
         const float* r = part.instance.rows;
         part.center = {r[0] * g.center.x + r[1] * g.center.y + r[2] * g.center.z + r[3], r[4] * g.center.x + r[5] * g.center.y + r[6] * g.center.z + r[7],
                        r[8] * g.center.x + r[9] * g.center.y + r[10] * g.center.z + r[11]};
+        const float halves[3] = {g.half.x, g.half.y, g.half.z};
+        for (size_t k = 0; k < 3; k++) part.half[k] = gr::Vec3{r[k], r[4 + k], r[8 + k]} * halves[k];
+        part.group = p.group; part.from = p.from; part.to = p.to;
         float most = 0;
         for (size_t k = 0; k < 3; k++) most = std::max(most, std::sqrt(r[k] * r[k] + r[4 + k] * r[4 + k] + r[8 + k] * r[8 + k]));
         part.radius = g.radius * most;
+        part.cell = -1;
+        if (constexpr float kCell = 4; part.radius < kCell) {
+            const std::array<int, 3> at{int(std::floor(part.center.x / kCell)), int(std::floor(part.center.y / kCell)), int(std::floor(part.center.z / kCell))};
+            const auto [it, fresh] = cell_at.try_emplace(at, int(part_cells_.size()));
+            if (fresh) part_cells_.emplace_back();
+            part.cell = it->second;
+            Cell& c = part_cells_[size_t(part.cell)];
+            const gr::Vec3 e{std::abs(part.half[0].x) + std::abs(part.half[1].x) + std::abs(part.half[2].x), std::abs(part.half[0].y) + std::abs(part.half[1].y) + std::abs(part.half[2].y),
+                             std::abs(part.half[0].z) + std::abs(part.half[1].z) + std::abs(part.half[2].z)};
+            c.low = {std::min(c.low.x, part.center.x - e.x), std::min(c.low.y, part.center.y - e.y), std::min(c.low.z, part.center.z - e.z)};
+            c.high = {std::max(c.high.x, part.center.x + e.x), std::max(c.high.y, part.center.y + e.y), std::max(c.high.z, part.center.z + e.z)};
+        }
         const int s = surface(p.material);
         if (batches_.empty() || batches_.back().geometry != p.model || batches_.back().surface != s) batches_.push_back({p.model, s, parts_.size(), 0});
         batches_.back().count++;
@@ -251,7 +302,7 @@ LevelRenderer::LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& f
     char text[300];
     std::snprintf(text, sizeof text, "%zu parts in %zu batches, %zu surfaces, %zu textures, %.1fM vertices, %.1fM triangles", parts_.size(), batches_.size(), surfaces_.size(),
                   textures_.size(), double(vertices.size()) / 1e6, double(indices.size()) / 3e6);
-    summary_ = text + summary_;
+    summary_ = text + summary_ + "; " + std::to_string(occluders_.size()) + " occluder triangles, " + std::to_string(groups_.size()) + " models with LODs";
 }
 
 void LevelRenderer::make_grid(const std::vector<Light>& lights, gr::Vec3 low, gr::Vec3 high) {
@@ -334,7 +385,7 @@ void LevelRenderer::make_pipelines(SDL_GPUTextureFormat color, SDL_GPUTextureFor
                                                   {6, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 16},     {7, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 32},
                                                   {8, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 48},     {9, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 64},
                                                   {10, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 80}};
-    for (int k = 0; k < Kinds; k++) {
+    for (int k = 0; k < Kinds; k++) for (int front = 0; front < 2; front++) {
         SDL_GPUColorTargetDescription target{};
         target.format = color;
         if (k == Blended) {
@@ -351,7 +402,8 @@ void LevelRenderer::make_pipelines(SDL_GPUTextureFormat color, SDL_GPUTextureFor
         info.fragment_shader = k == Cutout ? cut : fs;
         info.vertex_input_state = {buffers, 2, attributes, 11};
         info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-        info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE; // (until the winding of mirrored placements is settled)
+        info.rasterizer_state.cull_mode = front ? SDL_GPU_CULLMODE_BACK : SDL_GPU_CULLMODE_NONE;
+        info.rasterizer_state.front_face = SDL_GPU_FRONTFACE_CLOCKWISE; // (no placement mirrors)
         info.rasterizer_state.enable_depth_clip = true;
         info.multisample_state.sample_count = samples;
         info.depth_stencil_state.enable_depth_test = true;
@@ -364,16 +416,16 @@ void LevelRenderer::make_pipelines(SDL_GPUTextureFormat color, SDL_GPUTextureFor
             SDL_SetNumberProperty(info.props, SDL_PROP_GPU_GRAPHICSPIPELINE_CREATE_VIEW_COUNT_NUMBER, views);
         }
 #endif
-        pipelines_[k] = SDL_CreateGPUGraphicsPipeline(gpu_.device(), &info);
+        pipelines_[k][front] = SDL_CreateGPUGraphicsPipeline(gpu_.device(), &info);
         if (info.props) SDL_DestroyProperties(info.props);
-        if (!pipelines_[k]) fail("a pipeline");
+        if (!pipelines_[k][front]) fail("a pipeline");
     }
     for (SDL_GPUShader* s : {vs, fs, cut}) SDL_ReleaseGPUShader(gpu_.device(), s);
 }
 
 LevelRenderer::~LevelRenderer() {
     SDL_GPUDevice* d = gpu_.device();
-    for (auto* p : pipelines_) SDL_ReleaseGPUGraphicsPipeline(d, p);
+    for (auto& kind : pipelines_) for (auto* p : kind) SDL_ReleaseGPUGraphicsPipeline(d, p);
     for (auto* b : {vertices_, indices_, instances_, lights_, cells_, lists_}) SDL_ReleaseGPUBuffer(d, b);
     SDL_ReleaseGPUTransferBuffer(d, staging_);
     for (auto* t : textures_) SDL_ReleaseGPUTexture(d, t);
@@ -391,31 +443,58 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
             for (int c = 0; c < 4; c++) p[c] /= len;
         }
     drawn_.clear();
+    const Uint64 began = SDL_GetTicksNS();
+    const gr::Vec3 eye = views.count > 1 ? (views.eye[0] + views.eye[1]) * 0.5f : views.eye[0];
+    away_.resize(groups_.size());
+    for (size_t i = 0; i < groups_.size(); i++) away_[i] = culling.lods ? gr::length(groups_[i] - eye) * culling.lod_scale : 0;
+    const bool walls = culling.occlusion && !occluders_.empty();
+    if (walls) {
+        std::thread other; // the second eye's, beside the first's
+        if (views.count > 1) other = std::thread([&] { occlusion_[1].draw(occluders_, views.view_proj[1]); });
+        occlusion_[0].draw(occluders_, views.view_proj[0]);
+        if (other.joinable()) other.join();
+    }
+    auto in_view = [&](const gr::Vec3& center, const gr::Vec3 (&half)[3], float radius) {
+        for (int v = 0; v < views.count; v++) {
+            bool seen = true;
+            for (const auto& plane : planes[v])
+                if (plane[0] * center.x + plane[1] * center.y + plane[2] * center.z + plane[3] < -radius) { seen = false; break; }
+            if (seen && !(walls && occlusion_[size_t(v)].hides(center, half))) return true;
+        }
+        return false;
+    };
+    cell_seen_.resize(part_cells_.size());
+    for (size_t i = 0; i < part_cells_.size(); i++) {
+        const Cell& c = part_cells_[i];
+        const gr::Vec3 h = (c.high - c.low) * 0.5f, half[3] = {{h.x, 0, 0}, {0, h.y, 0}, {0, 0, h.z}};
+        cell_seen_[i] = in_view((c.low + c.high) * 0.5f, half, gr::length(h));
+    }
     auto* out = static_cast<Instance*>(SDL_MapGPUTransferBuffer(gpu_.device(), staging_, true));
     if (!out) return;
     Uint32 at = 0;
     for (const Batch& b : batches_) {
         const Uint32 first = at;
+        const bool blended = surfaces_[size_t(b.surface)].kind == Blended;
         float nearest = 1e9f;
         for (size_t i = b.first; i < b.first + b.count; i++) {
             const Part& p = parts_[i];
+            if (p.cell >= 0 && !cell_seen_[size_t(p.cell)]) continue;
+            if (p.group >= 0 && (away_[size_t(p.group)] < p.from || away_[size_t(p.group)] >= p.to)) continue;
             const float away = gr::length(p.center - views.eye[0]) - p.radius;
             if (p.radius < 0.002f * away) continue; // under about a pixel or two
-            bool seen = false;
-            for (int v = 0; v < views.count && !seen; v++) {
-                seen = true;
-                for (const auto& plane : planes[v])
-                    if (plane[0] * p.center.x + plane[1] * p.center.y + plane[2] * p.center.z + plane[3] < -p.radius) { seen = false; break; }
-            }
+            const bool seen = in_view(p.center, p.half, p.radius);
             if (!seen) continue;
             out[at++] = p.instance;
+            // What is seen through is drawn one by one, so that its order never hangs on what else is in view.
+            if (blended) drawn_.push_back({b.geometry, b.surface, at - 1, 1, gr::length(p.center - eye)});
             nearest = std::min(nearest, away);
         }
-        if (at > first) drawn_.push_back({b.geometry, b.surface, first, at - first, nearest});
+        if (at > first && !blended) drawn_.push_back({b.geometry, b.surface, first, at - first, nearest});
     }
     SDL_UnmapGPUTransferBuffer(gpu_.device(), staging_);
+    cull_ms_ = double(SDL_GetTicksNS() - began) / 1e6;
     // Solid ones first, the nearest first; blended ones last, the farthest first.
-    std::sort(drawn_.begin(), drawn_.end(), [&](const Drawn& a, const Drawn& b) {
+    std::stable_sort(drawn_.begin(), drawn_.end(), [&](const Drawn& a, const Drawn& b) {
         const Kind ka = surfaces_[size_t(a.surface)].kind, kb = surfaces_[size_t(b.surface)].kind;
         return ka != kb ? ka < kb : ka == Blended ? a.nearest > b.nearest : a.nearest < b.nearest;
     });
@@ -429,6 +508,7 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
 
 DrawStats LevelRenderer::draw(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Views& views, const Look& look) {
     DrawStats stats;
+    stats.cull_ms = cull_ms_;
     if (drawn_.empty()) return stats;
     struct { float eye[2][4]; float grid[4]; Sint32 size[4]; float look[4]; } frame{};
     for (int v = 0; v < 2; v++) { const gr::Vec3 e = views.eye[v < views.count ? v : 0]; frame.eye[v][0] = e.x; frame.eye[v][1] = e.y; frame.eye[v][2] = e.z; }
@@ -438,12 +518,13 @@ DrawStats LevelRenderer::draw(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass
     const gr::Mat4 matrices[2] = {views.view_proj[0], views.view_proj[views.count > 1 ? 1 : 0]};
     SDL_PushGPUVertexUniformData(cmd, 0, matrices, sizeof matrices);
     SDL_PushGPUFragmentUniformData(cmd, 0, &frame, sizeof frame);
-    int kind = -1, surface = -1;
+    int bound = -1, surface = -1;
     for (const Drawn& d : drawn_) {
         const Surface& s = surfaces_[size_t(d.surface)];
-        if (s.kind != kind) {
-            kind = s.kind;
-            SDL_BindGPUGraphicsPipeline(pass, pipelines_[kind]);
+        const int front = culling.faces && !s.two_sided;
+        if (s.kind * 2 + front != bound) {
+            bound = s.kind * 2 + front;
+            SDL_BindGPUGraphicsPipeline(pass, pipelines_[s.kind][front]);
             const SDL_GPUBufferBinding vb[2] = {{vertices_, 0}, {instances_, 0}}, ib{indices_, 0};
             SDL_BindGPUVertexBuffers(pass, 0, vb, 2);
             SDL_BindGPUIndexBuffer(pass, &ib, SDL_GPU_INDEXELEMENTSIZE_32BIT);

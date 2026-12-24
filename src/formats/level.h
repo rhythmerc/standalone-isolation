@@ -18,7 +18,7 @@ using VertexFormat = std::vector<Attribute>;
 struct Submesh {
     std::string model, name;
     float min[3], max[3], lod_min, lod_max;
-    int next_model, next_lod, material;
+    int next_model, next_lod, material; // the next submesh of its LOD, the first of the next LOD (-1: none)
     uint32_t flags;
     uint16_t format, scale, vertices, indices;
     Bytes data; // empty: not in this level's pak
@@ -49,6 +49,12 @@ struct Level {
 
 Bytes read_file(const std::filesystem::path& path);
 Level load_level(const std::filesystem::path& folder);
+// The level's occluders (world/occluder_triangle_bvh.bin): triangles in the world, three corners each.
+std::vector<std::array<float, 9>> load_occluders(const std::filesystem::path& folder);
+// Places a person can be, from the navigation mesh (world/state_0/nav_mesh): each polygon's middle, and the eyes'
+// height there (standing, crouched, crawling). Not the creature's own ways.
+struct Spot { std::array<float, 3> floor; float eyes; };
+std::vector<Spot> load_spots(const std::filesystem::path& folder);
 Mesh decode(const Submesh& submesh, const VertexFormat& format);
 
 } // namespace iso

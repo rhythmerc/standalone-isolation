@@ -159,6 +159,45 @@ Level load_level(const std::filesystem::path& folder) {
     return level;
 }
 
+std::vector<std::array<float, 9>> load_occluders(const std::filesystem::path& folder) {
+    const Bytes file = read_file(folder / "world/occluder_triangle_bvh.bin");
+    Reader in{file};
+    const uint32_t count = in.get<uint32_t>();
+    in.skip(12); // nodes, nodes in use, depth: the tree is not needed
+    if (count > file.size() / 48) throw std::runtime_error("occluder_triangle_bvh.bin: too short");
+    std::vector<std::array<float, 9>> out(count);
+    for (auto& t : out)
+        for (size_t corner = 0; corner < 3; corner++) {
+            for (size_t k = 0; k < 3; k++) t[corner * 3 + k] = in.get<float>();
+            in.skip(4);
+        }
+    return out;
+}
+
+std::vector<Spot> load_spots(const std::filesystem::path& folder) {
+    const Bytes file = read_file(folder / "world/state_0/nav_mesh");
+    Reader in{file, 8 + 6 * 4}; // a version and a size, then Detour's tile
+    const uint32_t polygons = in.get<uint32_t>(), vertices = in.get<uint32_t>();
+    in.at = 108;
+    if (vertices > file.size() / 12 || polygons > file.size() / 36) throw std::runtime_error("nav_mesh: too short");
+    std::vector<std::array<float, 3>> points(vertices);
+    for (auto& p : points) p = in.get<std::array<float, 3>>();
+    std::vector<Spot> out;
+    for (uint32_t i = 0; i < polygons; i++) {
+        in.at = 108 + size_t(vertices) * 12 + size_t(i) * 36 + 4;
+        const auto corners = in.get<std::array<uint16_t, 6>>();
+        in.skip(12);
+        const size_t count = in.get<uint8_t>();
+        in.skip(3);
+        const uint32_t area = in.get<uint32_t>();
+        if ((area & 1) || (area >> 22 & 7) != 1 || count < 3 || count > 6) continue; // a link; the creature's; no ground
+        Spot s{{0, 0, 0}, (area >> 20 & 3) == 0 ? 1.65f : (area >> 20 & 3) == 1 ? 1.0f : 0.5f};
+        for (size_t k = 0; k < count; k++) for (size_t a = 0; a < 3; a++) s.floor[a] += points.at(corners[k])[a] / float(count);
+        out.push_back(s);
+    }
+    return out;
+}
+
 Mesh decode(const Submesh& s, const VertexFormat& format) {
     Mesh mesh;
     if (s.data.empty()) return mesh;
