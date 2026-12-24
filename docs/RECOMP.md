@@ -100,9 +100,20 @@ What it took:
   code is the better answer.
 - One known difference: MXCSR's note that a result was rounded is not kept.
 
+### Into the first level (2026-12-24)
+
+On a hidden screen of the graphics card (`gamescope --backend headless`) both versions start a new game, play its opening and
+come to the waking in the pod. Every shader the lifted game had made in 20 s was one of the original's, by the hash of its text.
+
+- `malloc` and `free` had been entering by a fault: the program's import stubs are those functions' addresses for every
+  library, the graphics driver too. The stubs' own pages, which have nothing else, may now be run. The first loading screen: 65 s
+  before, 13 s after.
+- `runtime/frames.c` (`ISO_FRAMES=1`): CPU time a frame by thread, pictures, and a sampling profiler that `profile.py` adds up.
+- CPU time a frame in the level: not measured yet side by side.
+
 ## Next
 
-1. A level: start a game from the menu, and compare with the original.
+1. The first level walked, and compared with the original.
 2. C++ exceptions: throwing through lifted functions is not done yet. A signal handler of the game's that interrupts lifted
    code would use the wrong place on the C stack.
 3. How much CPU time a frame of the game takes on the PC, original and lifted, for a forecast.

@@ -236,5 +236,9 @@ __attribute__((constructor)) static void start(void) {
     real(SIGSEGV, &a, NULL);
     const uint64_t lo = guest_text[0] & ~4095ull, hi = (guest_text[1] + 4095) & ~4095ull;
     if (mprotect((void*)(uintptr_t)lo, hi - lo, PROT_READ)) { SAY("the code cannot be protected\n"); abort(); }
+    // Not the stubs of its imports, on the pages that have nothing else: they only jump to the libraries. Where the program takes a
+    // library function's address its stub is that function's address for every library, the graphics driver's hot loops too.
+    const uint64_t stubs = (guest_plt[0] + 4095) & ~4095ull, after = guest_plt[1] & ~4095ull;
+    if (after > stubs) mprotect((void*)(uintptr_t)stubs, after - stubs, PROT_READ | PROT_EXEC);
     SAY("%u functions in place of the original's\n", guest_count);
 }
