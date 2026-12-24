@@ -73,7 +73,7 @@ bool DebugPanel::draw(Display& d, const Facts& facts, const Pointer& pointer, in
     ImGui::BeginDisabled(!d.taa);
     ImGui::SameLine(0, 36), ImGui::Checkbox("Upscale to the resolution below", &d.upscale);
     row("  Sharpness");
-    ImGui::SliderFloat("##fall", &d.fall, 0.5f, 12, "%.1f", ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SliderFloat("##fall", &d.fall, 0.5f, 20, "%.1f", ImGuiSliderFlags_AlwaysClamp);
     row("  New frame");
     float share = d.blend * 100;
     if (ImGui::SliderFloat("##blend", &share, 3, 30, "%.0f%%", ImGuiSliderFlags_AlwaysClamp)) d.blend = share / 100;

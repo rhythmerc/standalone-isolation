@@ -20,8 +20,8 @@ The headset in developer mode, connected to adb (USB, or `adb connect <address>:
     tools/quest.sh log
 
 `run` writes the options, the viewer's own, to `args.txt` in the app's files; before them the app takes
-`--xr` and `Display`'s own (`viewer/debug_panel.h`: no MSAA, temporal antialiasing at sharpness 6 and 10%, up to 130%
-by the load and at least 85%, RCAS at 50%, space warp, foveation high), then what the debug panel was left at (`display.txt`, there too). So a run to compare
+`--xr` and `Display`'s own (`viewer/debug_panel.h`: no MSAA, temporal antialiasing at sharpness 12 and 10%, up to 130%
+by the load and at least 85%, no sharpening, space warp, foveation high), then what the debug panel was left at (`display.txt`, there too). So a run to compare
 settings must name each of them, or start after `adb shell rm` of that file.
 
 In the headset: the left stick walks, the right one turns and rises. **Y or Menu opens the debug panel**: the right

@@ -35,12 +35,12 @@ int main() {
         expect("TAA off", [](Display& w) { w.taa = false; }, [&] { click(279, 121); });
         expect("TAA's sharpness, disabled", [](Display&) {}, [&] { click(700, 166); });
         expect("TAA on", [](Display& w) { w.taa = true; }, [&] { click(279, 121); });
-        expect("sharpening off", [](Display& w) { w.sharpening = Sharpening::Off; }, [&] { click(279, 346); });
         expect("strength, disabled", [](Display&) {}, [&] { click(700, 391); });
         expect("dynamic off", [](Display& w) { w.dynamic = false; }, [&] { click(279, 301); });
         expect("its least, disabled", [](Display&) {}, [&] { click(700, 301); });
         expect("RCAS", [](Display& w) { w.sharpening = Sharpening::Rcas; }, [&] { click(406, 346); });
         expect("RCAS all the way", [](Display& w) { w.rcas = 1; }, [&] { click(815, 391); });
+        expect("sharpening off", [](Display& w) { w.sharpening = Sharpening::Off; }, [&] { click(279, 346); });
         expect("QSR", [](Display& w) { w.sharpening = Sharpening::Qsr; }, [&] { click(548, 346); });
         expect("QSR fast", [](Display& w) { w.qsr_quality = false; }, [&] { click(279, 391); });
         expect("space warp off", [](Display& w) { w.space_warp = false; }, [&] { click(279, 436); });
