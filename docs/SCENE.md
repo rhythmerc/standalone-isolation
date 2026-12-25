@@ -112,7 +112,47 @@ A monitor's picture is a texture of the level (`screen_anim_...`) that the game 
 
 `scene.c` finds which textures are swapped, `quest_ui.c` draws the film (it is the game's interface, into an sRGB target) and reads it
 back without waiting, `LevelRenderer::film` shows it on every surface with that texture. Seen: the sign-in at Ripley's console on
-its three monitors. The other levels' monitors are made the same way; none has been tried.
+its three monitors.
+
+## Terminals
+
+The terminals with text are one script in every level, `ARCHETYPES\GAMEPLAY\TERMINAL_INTERACTION` (0x985DE9EE; script facts by CathodeLib, MIT).
+Used, its icon (0x023A6349) starts the film and also an animation, a camera and the hiding of her weapon; and only the end of the animation
+of leaving lets it be used again. `terminal.c` changes seven of its links as a level's `world/commands.bin` is read, so that only the film is left,
+and leaving does the last part at once.
+
+`commands.bin`: its size, how many commands, the size of their data (32 bits each); the commands (8 bytes each); the data. The game reads
+the data in one `fread`. A link is eight 32-bit numbers there: the script, the link, from which entity, its kind, what of it, to which entity,
+its kind, what of it. Names are hashes.
+
+| Where | What |
+|---|---|
+| 0xCAA230(`*0x4088C90`, name) | a layer of the interface: `terminal_interaction`; +0x10 its film, +0x44 shown, +0x18 loaded, +0xA0 the film's root, +0x1B8 its folders, +0x1C0 how many |
+| A folder | +0 its code, +8 its name, +0x18 and +0x20 its two parts, +0x30 its lock (0 locked, 1 open, 2 a code), which holds while +0x34 is 1 |
+| A part | +0, +1, +4: done once, does something, has done it; +0x10 its title |
+| 0xCD4A10(layer, button, down) | a button of the pad for the film; 6 up, 7 down, 8 A, 9 B |
+| 0xCD5270, 0xCD5660 | how the pad itself reaches it: these do nothing now, as she walks about with it |
+| 0xD000C0 | its step, which hears of the right stick at `*(0x4468320 + 0x1878)` + 0x1688 |
+| 0xC13DE0(uses, player, thing) | uses a thing, if the layer `pickupOverlay` has 1 at +0x46C: the button |
+
+The bar along the bottom that tells the buttons is the layer `pickupOverlay`'s: +0x4A0 its text, +0x4AC to be shown, +0x4AD to be hidden, +0x4AA whether it is
+(0xCC2F00, 0xCC2F20). `terminal_step` has it hidden while a terminal runs.
+
+The hand's place on the film (960 by 720) comes with `LiveHead`: `screen`, `spot`, `roll`. `terminal_step` finds what is there, has the film's own
+functions light it, and turns a press into the film's buttons (another folder: B, down so many times, A) or a digit. It lights only what the ray is at (`ray`), nothing for a finger.
+As the film comes on it shows its first folder's page with that folder not open: the page scrolls all the same, and a key or part of it that is pressed opens it first. The film comes on in 3.7 s and
+cannot be closed meanwhile, so one she walks away from is closed after that. A film begins only once she has been in its room.
+
+Tried in the original game on the PC, with the same code: started by touch, her own eyes and steps kept, folders, parts, pages, a locked folder,
+a code, walked away from as it comes on and later, and used again. In three levels, eight terminals; all levels' scripts have the seven links or no terminal.
+
+## Who hears the pad
+
+`*(*0x4088C90 + 0xE8)` gives the interface its buttons (its step: 0xCD0010). From +0x90, 0x68 bytes for each of 36 buttons: how many
+layers asked for it, then 16 bytes for each, the layer first; the last one hears it. 0 to 3 are the left stick past half of its way, which
+no menu asked for where looked; 4 to 7 the D-pad (left, right, up, down), held repeated after 0.5 s and then every 0.2 s; 8 A, 9 B, 20 Start.
+Eight axes follow from +0x1200. A layer: its class's table first, +0x44 shown, +0x58 its name. Seen in the original game: the main menu
+(0x240E730) and the pause menu (0x240F210) hear Up, and nothing does as she walks.
 
 ## Next
 
@@ -137,4 +177,6 @@ LIVE_GLOWS. One color all over, added. The game's own course of it is a power of
 ## The clock
 
 The game's time goes 0x40254C0 (a double) times as fast as real time while the byte at 0x40254D0 is set; two functions its scripts have for
-slowed time set both (0x108c650, 0x108c670). `own_view.c` uses it to get through a scene while the player's eyes are shut.
+slowed time set both (0x108c650, 0x108c670). `own_view.c` uses it to get through a scene while the player's eyes are shut. Eight times as fast is well while an animation moves her,
+but not once she stands (+0x380 → 0x10): the following camera's height is a spring worked out once a frame, unstable from about seven times at 36
+frames a second (it went off to a million metres, and took 1.7 s to come back). From there on it is three times.

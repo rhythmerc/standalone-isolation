@@ -33,7 +33,7 @@ using namespace iso;
 namespace {
 constexpr const char* kKept = "display.txt"; // (the Quest app's, in its files)
 
-struct Options { std::filesystem::path level; std::string shot, live, game, player; std::vector<std::string> game_settings; std::string press, go, orders, try_hands, try_moves, try_thing, try_use, try_grips; int live_at = 0, live_run = 0; bool movers = true; gr::Vec3 at; float heading = 0, pitch = 0; int width = 1600, height = 900, msaa = 4, frames = 0, foveation = 0; float eye_scale = 1; int check = 0; bool xr = false, half_rate = true; bool taa = false, space_warp = false, check_shimmer = false, panel = false, check_display = false, dynamic = false, check_dynamic = false, made_head = false; bool upscale = false; float dynamic_least = 0.5f, part = 0; Sharpening sharpening = Sharpening::Off; float rcas = 0.5f; bool qsr_quality = true; std::string trace; Comfort comfort; TemporalOptions temporal; Culling culling; int bounce_parts = 8; Look look; ShadowOptions shadows; bool torch = false; int refresh = 72; };
+struct Options { std::filesystem::path level; std::string shot, live, game, player; std::vector<std::string> game_settings; std::string press, go, orders, try_hands, try_moves, try_thing, try_screen, try_use, try_grips; int live_at = 0, live_run = 0, try_scroll = 0; std::string shot_motion; bool movers = true; gr::Vec3 at; float heading = 0, pitch = 0; int width = 1600, height = 900, msaa = 4, frames = 0, foveation = 0; float eye_scale = 1; int check = 0; bool xr = false, half_rate = true; bool taa = false, space_warp = false, check_shimmer = false, panel = false, check_display = false, dynamic = false, check_dynamic = false, made_head = false; bool upscale = false; float dynamic_least = 0.5f, part = 0; Sharpening sharpening = Sharpening::Off; float rcas = 0.5f; bool qsr_quality = true; std::string trace; Comfort comfort; TemporalOptions temporal; Culling culling; int bounce_parts = 8; Look look; ShadowOptions shadows; bool torch = false; int refresh = 72; };
 
 Options read_options(int argc, char** argv) {
     Options o;
@@ -91,6 +91,7 @@ Options read_options(int argc, char** argv) {
         else if (a == "--made-head") o.made_head = true; // (turning by the frame's number, so that two runs can be compared)
         else if (a == "--panel") o.panel = true;
         else if (a == "--check-display") o.check_display = true;
+        else if (a == "--shot-motion") o.shot_motion = next(); // (space warp's picture of motion, with --shot and --taa)
         else if (a == "--taa-fall") o.temporal.fall = std::strtof(next(), nullptr);
         else if (a == "--taa-trusted") o.temporal.trusted = std::strtof(next(), nullptr);
         else if (a == "--taa-floor") o.temporal.floor = std::strtof(next(), nullptr);
@@ -124,6 +125,8 @@ Options read_options(int argc, char** argv) {
         else if (a == "--try-grips") o.try_grips = next(); // (a folder: a picture of every loose thing of the level in the right hand, from two sides)
         else if (a == "--try-use") o.try_use = next(); // (X,Y,Z: what can be used there, in the game's world, glows)
         else if (a == "--try-thing") o.try_thing = next(); // (NAME,near|held|far|drop|throw[,left]: a hand goes to the nearest loose thing of that name; the picture is of it then)
+        else if (a == "--try-scroll") o.try_scroll = std::atoi(next()); // (and its pattern goes up by so many lines a frame, to be where it is without this in the last)
+        else if (a == "--try-screen") o.try_screen = next(); // (X,Y,D: the nearest terminal shows a pattern of its stage, and the right hand points at that place of it from D metres; 0 touches it)
         else if (a == "--try-hands") o.try_hands = next(); // (without a headset: the left and the right hand before the eyes, their fingers bent so far, and a card in the right, so opaque: "0,1,0.4")
         else if (a == "--try-moves") o.try_moves = next(); // (the same, moving through --frames: "grip", "wave", or "over", which ends with the card before the hand; "grip,held": how that ends, still)
         else if (a == "--albedo") o.look.albedo = true;
@@ -397,6 +400,11 @@ int run_headset(Options& o) {
     LiveFrame live{};
     std::string live_level;
     std::map<std::pair<int, int>, GameHost::Film> films; // on the monitors now
+    bool screen_press[2] = {};  // the hands' buttons for a terminal's screen, and the stick
+    float screen_roll = 0;
+    ScreenMarks marked;         // what is drawn on the terminal's film, and which that is
+    std::pair<int, int> marked_film{0, -1};
+    std::vector<uint8_t> marked_picture;
     int scenes = 0;
     double follow_ms = 0;
     FirstPerson person;
@@ -477,6 +485,19 @@ int run_headset(Options& o) {
     std::vector<SDL_Gamepad*> pads; // all of them: the controllers' own is seldom the first a headset has
     bool turned = false, open = true;
     TouchPad touch;
+    // The cursor on the terminal's film: its last picture is shown again with it, whenever either is another.
+    const auto mark_film = [&](std::pair<int, int> fresh = {0, -1}) {
+        if (!level) return;
+        const std::pair<int, int> on = moments.film();
+        const ScreenMarks now = moments.marks();
+        if (marked_film != on && marked.any()) if (const auto was = films.find(marked_film); was != films.end()) level->film(marked_film.first, marked_film.second, was->second.width, was->second.height, was->second.rgba.data());
+        if (marked_film != on) marked = {}, marked_film = on;
+        const auto it = films.find(on);
+        if (it == films.end() || (now == marked && fresh != on)) return;
+        marked = now, marked_picture = it->second.rgba;
+        now.draw(marked_picture.data(), it->second.width, it->second.height);
+        level->film(on.first, on.second, it->second.width, it->second.height, marked_picture.data());
+    };
     Presses presses(o.press);
     double own_since = 0, stay_until = 0;
     std::vector<std::array<float, 3>> way; // x, z, seconds to stay
@@ -594,11 +615,17 @@ int run_headset(Options& o) {
             ordered.add(held, seconds, ordered_since);
             if (touch.frame(held, seconds)) panel_open = !panel_open;
             add(held);
+            const float rolled = float(all.axes[3]) / -32767;
             if (person.on() && !(live.flags & LIVE_PAUSED)) { // the right stick turns, and nothing else
                 if (!panel_open) turning = float(all.axes[2]) / 32767, walk_from(float(all.axes[0]) / 32767, float(all.axes[1]) / -32767, display.comfort.straight, walk);
                 all.axes[2] = all.axes[3] = 0;
             }
             if (person.on() && way_at < way.size() && seconds > stay_until) all.axes[1] = -32767; // (--go: the game waits to see the stick pushed)
+            screen_press[0] = all.buttons & 4, screen_press[1] = all.buttons & 1, screen_roll = 0;
+            if (moments.at_screen() && person.on()) { // what the terminal hears of, and nothing else
+                all.buttons &= ~5u;
+                if (live.terminal.over == 2 && std::abs(rolled) > std::abs(turning)) screen_roll = std::abs(rolled) > 0.2f ? rolled : 0, turning = 0;
+            }
             for (int h = 0; h < 2; h++) if (moments.busy(h)) all.buttons &= ~(1u << (9 + h)); // (a grip that takes hold of something of ours)
             if (moments.presses()) all.buttons |= 1;
             game->pad(panel_open ? Pad{} : all);
@@ -646,8 +673,10 @@ int run_headset(Options& o) {
         }
         if (game) for (GameHost::Film& f : game->films()) {
             const std::pair at{int(f.is.source), int(f.is.index)};
-            if (level) level->film(at.first, at.second, f.width, f.height, f.rgba.empty() ? nullptr : f.rgba.data());
+            const bool marks = !f.rgba.empty() && at == marked_film && marked.any(); // (that one with the cursor, below)
+            if (level && !marks) level->film(at.first, at.second, f.width, f.height, f.rgba.empty() ? nullptr : f.rgba.data());
             if (f.rgba.empty()) films.erase(at); else films.insert_or_assign(at, std::move(f));
+            if (marks) mark_film(at);
         }
         if (person.on()) {
             // (only the feet follow a hand: what the game hears of where she looks is the head's)
@@ -660,11 +689,16 @@ int run_headset(Options& o) {
             if (moments.stays()) walk[0] = walk[1] = 0;
             person.wish((c * walk[0] + s * walk[1]) * live.pace, (-s * walk[0] + c * walk[1]) * live.pace);
             const bool carries = (live.flags & LIVE_FIRST_PERSON) && !(live.flags & LIVE_PAUSED) && !moments.stays() && (live.doing == 0x10 || live.doing == 0x2E); // (else the game drops a step: own_view.c)
+            float middle[3], faces[2], from[3];
+            person.eyes(at_head, from);
+            const bool before = level && (live.flags & LIVE_FIRST_PERSON) && !moments.stays() && Moments::faces_screen(*level, {from[0], from[1], from[2]}, middle, faces);
+            person.screen(before ? middle : nullptr, faces, at_head);
             if (person.frame(turning, display.comfort, at_head, dt, carries)) temporal->restart();
             const auto& takes = moments.card_thing();
             game->head({1, person.heading(at_head), look_up < 5 ? look_up : head_up, {person.went()[0], person.went()[1]}, double(SDL_GetTicksNS()) / 1e9, moments.clock(),
-                        points.is, {points.from.x, points.from.y, points.from.z}, {points.along.x, points.along.y, points.along.z}, uint32_t(takes.is) + takes.in, {takes.at.x, takes.at.y, takes.at.z}});
-        } else if (game) game->head({0, 0, 0, {person.went()[0], person.went()[1]}, double(SDL_GetTicksNS()) / 1e9, moments.clock(), 0, {}, {}, 0, {}});
+                        points.is, {points.from.x, points.from.y, points.from.z}, {points.along.x, points.along.y, points.along.z}, uint32_t(takes.is) + takes.in, {takes.at.x, takes.at.y, takes.at.z},
+                        panel_open ? 0 : moments.screen().state(), {moments.screen().x(), moments.screen().y()}, screen_roll, moments.touched(), {moments.touched_at().x, moments.touched_at().y, moments.touched_at().z}, !panel_open && moments.screen().lights()});
+        } else if (game) game->head({0, 0, 0, {person.went()[0], person.went()[1]}, double(SDL_GetTicksNS()) / 1e9, moments.clock(), 0, {}, {}, 0, {}, 0, {}, 0, moments.touched(), {}, 0});
         if (game && moments.frame(dt, live.flags & LIVE_FIRST_PERSON, SDL_GetTicksNS() - last_scene > 500'000'000)) temporal->restart();
         if (const auto* at = moments.stands()) { // (seen from there as the game still brings her to it)
             person.begin(at->heading + scripted.left, at_head), own_since = double(SDL_GetTicksNS()) / 1e9;
@@ -741,7 +775,7 @@ int run_headset(Options& o) {
                 for (int h = 0; h < 2; h++) if (gt3r::xr::Pose at; session->hand(h, at)) {
                     const gr::Mat4 m = to_game * at.matrix();
                     const auto axis = [&](int c) { return gr::normalize(gr::Vec3{m.at(0, c), m.at(1, c), m.at(2, c)}); };
-                    held[h] = {true, {{m.at(0, 3), m.at(1, 3), m.at(2, 3)}, axis(0), axis(1), axis(2)}, session->trigger(h), session->grip(h), {}, {}};
+                    held[h] = {true, {{m.at(0, 3), m.at(1, 3), m.at(2, 3)}, axis(0), axis(1), axis(2)}, session->trigger(h), session->grip(h), {}, {}, screen_press[h]};
                     held[h].from = held[h].at.at, held[h].along = axis(1) * -1.0f;
                     if (gt3r::xr::Pose aim; session->aim(h, aim)) {
                         const gr::Mat4 a = to_game * aim.matrix();
@@ -770,6 +804,10 @@ int run_headset(Options& o) {
                 const bool aims = session->aim(1, aim);
                 ray.frame(dt, lights && aims && !panel_open ? int(live.flags >> LIVE_USES) : -1, live.use);
                 if (aims && !panel_open) session->show_pointer(aim.pos, seated.transform_point({ray.at()[0], ray.at()[1], ray.at()[2]}), false, kBeam, {1.0f, 0.42f, 0.08f}, ray.alpha() * moments.light());
+                for (int h = 0; h < 2 && !panel_open; h++) if (session->aim(h, aim)) { // and to the terminal's screen, as green as that is
+                    if (moments.screen().hand() == h) session->show_pointer(aim.pos, seated.transform_point(moments.screen().end()), false, kBeam, {0.45f, 1.0f, 0.6f}, moments.screen().ray() * moments.light());
+                }
+                mark_film();
             }
             seen.exposure *= moments.light(), seen.glow *= moments.light() * (game ? moments.glow(dt, live.flags >> LIVE_USES) : Glow::course(float(SDL_GetTicksNS() % 1800000000) / 1e9f));
             const Uint64 began = SDL_GetTicksNS();
@@ -1171,10 +1209,23 @@ int main(int argc, char** argv) try {
             temporal = std::make_unique<Temporal>(*gpu, gr::GpuContext::kColorFormat, false, 1, w, h);
             o.look.srgb_target = o.look.depth_in_alpha = true;
             o.look.bias = o.temporal.bias;
+            if (o.part > 0 && !o.check_shimmer) temporal->set_part(int(float(w) * o.part / 8 + 0.01f) * 8, int(float(h) * o.part / 8 + 0.01f) * 8, o.upscale ? w : 0, o.upscale ? h : 0);
         };
+        constexpr int kMotion = 420; // (as the headset's)
+        SDL_GPUTexture *motion = nullptr, *motion_depth = nullptr;
+        if (!o.shot_motion.empty() && blended) {
+            SDL_GPUTextureCreateInfo ti{SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, Uint32(kMotion), Uint32(kMotion), 1, 1, SDL_GPU_SAMPLECOUNT_1, 0};
+            motion = SDL_CreateGPUTexture(gpu->device(), &ti);
+            ti.format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT, ti.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+            motion_depth = SDL_CreateGPUTexture(gpu->device(), &ti);
+            if (!motion || !motion_depth) throw std::runtime_error(SDL_GetError());
+        }
         auto frame = [&](SDL_GPUCommandBuffer* cmd, const Views& views) {
-            const DrawStats stats = draw(cmd, level, target, temporal ? temporal->jittered(views, o.temporal) : views, o.look, temporal ? temporal->color() : nullptr);
+            const SDL_Rect at = temporal ? temporal->part() : SDL_Rect{};
+            if (temporal) o.look.bias = temporal->bias(o.temporal);
+            const DrawStats stats = draw(cmd, level, target, temporal ? temporal->jittered(views, o.temporal) : views, o.look, temporal ? temporal->color() : nullptr, temporal ? &at : nullptr);
             if (temporal && o.movers) temporal->movers(cmd, level, views);
+            if (temporal && motion) temporal->motion(cmd, views, motion, motion_depth, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, SDL_GPU_TEXTUREFORMAT_D32_FLOAT, kMotion, kMotion);
             if (temporal) temporal->resolve(cmd, views, target.color, o.temporal);
             return stats;
         };
@@ -1206,6 +1257,37 @@ int main(int argc, char** argv) try {
                     if (grip || (wave && k == 0)) to.ahead = up, to.thumb = right * (k ? 1.0f : -1.0f), to.at = o.at + ahead * 0.42f + right * (k ? 0.1f : -0.1f) - up * 0.05f + drifts;
                     if (wave && k == 1) to.at = o.at + ahead * 0.3f + right * ((over ? -0.1f : 0.1f) + 0.03f * when) - up * 0.12f, to.ahead = gr::normalize(ahead * 0.5f + up), to.thumb = gr::normalize(up * 0.5f - ahead);
                     for (int f = 0; f < 5; f++) to.bend(f, grip ? 0.5f + 0.5f * std::cos((when + 5) * 0.3f) : wave ? float(k) : bent[k]);
+                }
+                if (o.try_moves.starts_with("throw")) { // "throw,NAME,M/S,RADIANS/S,AWAY,DOWN": a loose thing goes by so far ahead and below the eyes, turning; as low as the floor it is half in it
+                    char name[64] = "";
+                    float speed = 3, spin = 8, away = 1, down = 0.05f;
+                    std::sscanf(o.try_moves.c_str(), "throw,%63[^,],%f,%f,%f,%f", name, &speed, &spin, &away, &down);
+                    for (HandPose& h2 : level.hands) h2.is = false;
+                    for (const auto& l : level.loose()) if (l.name.find(name) != std::string::npos) {
+                        const float a = 0.6f + spin * when / 36, c = std::cos(a), n = std::sin(a);
+                        const gr::Vec3 to = o.at + ahead * away + right * (speed * when / 36) - up * down;
+                        const auto turned = [&](const gr::Vec3& v) { const gr::Vec3 u{v.x, v.y * c - v.z * n, v.y * n + v.z * c}; return gr::Vec3{u.x * 0.8f - u.y * 0.6f, u.x * 0.6f + u.y * 0.8f, u.z}; };
+                        const float* first = level.place_rows(l.places[0]);
+                        const gr::Vec3 middle = gr::Vec3{first[3], first[7], first[11]} + l.middle;
+                        for (const int place : l.places) {
+                            LevelRenderer::Elsewhere e;
+                            const float* q = level.place_rows(place);
+                            for (int k = 0; k < 4; k++) {
+                                const gr::Vec3 v{q[k], q[4 + k], q[8 + k]}, is = k < 3 ? turned(v) : turned(v - middle) + to;
+                                e.rows[k] = is.x, e.rows[4 + k] = is.y, e.rows[8 + k] = is.z;
+                            }
+                            e.place = place, level.elsewhere.push_back(e);
+                        }
+                        break;
+                    }
+                    return;
+                }
+                if (o.try_moves.starts_with("table")) { // "table,AWAY,DOWN,M/S": the right hand goes to the left through whatever is there, up and down as well
+                    float away = 0.6f, down = 0.4f, speed = 0.6f;
+                    std::sscanf(o.try_moves.c_str(), "table,%f,%f,%f", &away, &down, &speed);
+                    level.hands[0].is = false;
+                    level.hands[1].at = o.at + ahead * away - right * (speed * when / 36) - up * (down + 0.03f * std::sin(when * 0.35f)), level.hands[1].ahead = ahead, level.hands[1].thumb = right * -1.0f;
+                    return;
                 }
                 if (wave) card = 2;
                 if (const bool still = o.try_moves.starts_with("look"); still || o.try_moves.starts_with("enter") || o.try_moves.starts_with("leave")) { // the card as it flies there from her chest, or back; "look": it waits, the head goes aside
@@ -1308,6 +1390,60 @@ int main(int argc, char** argv) try {
                 std::printf("grips: %zu things, %.1f s\n", seen.size(), all / 1000);
             }
             if (gr::Vec3 u; std::sscanf(o.try_use.c_str(), "%f,%f,%f", &u.x, &u.y, &u.z) == 3) level.light_up(&u);
+            std::vector<uint8_t> rolls, rolled;
+            std::pair<int, int> rolls_on;
+            if (float x = 0, y = 0, from = 0; std::sscanf(o.try_screen.c_str(), "%f,%f,%f", &x, &y, &from) == 3) {
+                const LevelRenderer::Screen* it = nullptr;
+                for (const auto& s : level.screens()) if (!it || gr::length(level.screen_at(s) - o.at) < gr::length(level.screen_at(*it) - o.at)) it = &s;
+                if (!it) throw std::runtime_error("no terminal");
+                std::vector<uint8_t> film(960 * 720 * 4);
+                for (int j = 0; j < 720; j++) for (int i = 0; i < 960; i++) { // a line every 60, bright ones every 240, a block in the left top corner
+                    const bool line = i % 60 < 2 || j % 60 < 2, more = i % 240 < 4 || j % 240 < 4, corner = i < 60 && j < 60;
+                    const uint8_t g = corner ? 255 : more ? 170 : line ? 70 : 12;
+                    std::copy_n(std::array<uint8_t, 4>{corner ? g : uint8_t(0), g, uint8_t(corner ? 0 : g / 3), 255}.data(), 4, &film[size_t(j * 960 + i) * 4]);
+                }
+                for (int index = 0; index < 4096 && level.screen_film(*it).second < 0; index++) level.film(2, index, 960, 720, film.data()), level.screen_film(*it).second < 0 ? level.film(2, index, 0, 0, nullptr) : void();
+                const std::pair<int, int> on = level.screen_film(*it);
+                std::vector<LevelRenderer::ScreenTriangle> glass;
+                level.screen_triangles(*it, glass);
+                gr::Vec3 target, across, down, n;
+                for (const auto& t : glass) { // where that is, by the picture's own numbers
+                    const gr::Vec3 a = t.at[1] - t.at[0], b = t.at[2] - t.at[0];
+                    const float ux = t.uv[1][0] - t.uv[0][0], uy = t.uv[1][1] - t.uv[0][1], vx = t.uv[2][0] - t.uv[0][0], vy = t.uv[2][1] - t.uv[0][1], d = ux * vy - uy * vx, px = x / 960 - t.uv[0][0], py = y / 720 - t.uv[0][1];
+                    if (std::abs(d) < 1e-9f) continue;
+                    const float u = (px * vy - py * vx) / d, v = (ux * py - uy * px) / d;
+                    if (u < -0.001f || v < -0.001f || u + v > 1.001f) continue;
+                    target = t.at[0] + a * u + b * v, across = gr::normalize((a * vy - b * uy) * (1 / d)), down = gr::normalize((b * ux - a * vx) * (1 / d)), n = gr::normalize(gr::cross(a, b));
+                }
+                if (gr::dot(n, o.at - target) < 0) n = n * -1.0f;
+                std::printf("screen: film %d %d, %zu triangles, that place at %.3f %.3f %.3f\n", on.first, on.second, glass.size(), double(target.x), double(target.y), double(target.z));
+                LiveFrame said{};
+                said.flags = LIVE_FIRST_PERSON, said.terminal.state = 2, said.terminal.over = 1, said.terminal.page = 1;
+                std::copy_n(std::array<float, 4>{288, 77, 875, 127}.data(), 4, said.terminal.box);
+                said.terminal.at[0] = target.x + n.x * 0.2f, said.terminal.at[1] = target.y, said.terminal.at[2] = target.z + n.z * 0.2f;
+                Moments moments;
+                LiveLists none{};
+                moments.scene(said, none, o.comfort);
+                const gr::Vec3 way = gr::normalize(n * -1.0f + down * -0.25f), side = gr::normalize(gr::cross(way, across));
+                HandPose as;
+                as.ahead = way, as.thumb = gr::dot(side, down) > 0 ? side * -1.0f : side, as.size = o.comfort.hand_size;
+                const gr::Vec3 reach = level.hand_rig().tip(1, as, 1);
+                for (int k = 0; k <= 60; k++) {
+                    Moments::Hand hand[2];
+                    const float lean = o.comfort.hand_lean * 0.0174533f, c = std::cos(lean), s = std::sin(lean), off = from + 0.3f * std::max(1 - float(k) / 40, 0.0f);
+                    const gr::Vec3 y2 = way * -1.0f, z2 = as.thumb * -1.0f; // (what Moments leans, leaned back)
+                    hand[1].is = true, hand[1].at.y = y2 * c - z2 * s, hand[1].at.z = z2 * c + y2 * s, hand[1].at.x = gr::cross(hand[1].at.y, hand[1].at.z);
+                    hand[1].at.at = target + n * off - reach, hand[1].from = hand[1].at.at, hand[1].along = gr::normalize(target - hand[1].from);
+                    moments.hands(level, 1 / 72.0f, hand, o.at, n * -1.0f, true, true, o.comfort);
+                }
+                const ScreenMarks marks = moments.marks();
+                std::printf("screen: hand %d, state %u, at %.1f %.1f, ray %.3f, cursor %.2f\n", moments.screen().hand(), moments.screen().state(), double(moments.screen().x()), double(moments.screen().y()), double(moments.screen().ray()), double(marks.cursor));
+                marks.draw(film.data(), 960, 720);
+                level.film(on.first, on.second, 960, 720, film.data());
+                rolls = film, rolls_on = on;
+                float middle[3], faces[2];
+                if (Moments::faces_screen(level, o.at, middle, faces)) std::printf("screen: %.2f %.2f %.2f faces %.2f %.2f; the eyes are %.2f m before it\n", double(middle[0]), double(middle[1]), double(middle[2]), double(faces[0]), double(faces[1]), double((o.at.x - middle[0]) * faces[0] + (o.at.z - middle[2]) * faces[1]));
+            }
             if (!o.try_thing.empty()) {
                 const std::string name = o.try_thing.substr(0, o.try_thing.find(',')), after = o.try_thing.substr(std::min(o.try_thing.find(',') + 1, o.try_thing.size())), how = after.substr(0, after.find(','));
                 const int side = after.find(",left") == std::string::npos;
@@ -1348,6 +1484,11 @@ int main(int argc, char** argv) try {
             const bool held = o.try_moves.ends_with(",held"); // (the same moment, held still: what the picture should be)
             Uint64 start = 0;
             for (int f = 0; f <= frames; f++) { // (the first, which also builds, left out of the time)
+                if (o.try_scroll && !rolls.empty()) {
+                    rolled = rolls;
+                    std::rotate(rolled.begin(), rolled.begin() + ptrdiff_t((frames - f) * o.try_scroll % 720) * 960 * 4, rolled.end());
+                    level.film(rolls_on.first, rolls_on.second, 960, 720, rolled.data());
+                }
                 if (!o.try_moves.empty() && !held) pose_hands(float(f - frames));
                 if (o.try_moves == "look") views = view_from(o.at + gr::Vec3{std::cos(o.heading * 0.0174533f), 0, -std::sin(o.heading * 0.0174533f)} * (0.015f * float(f - frames)), o.heading, o.pitch, float(o.width) / float(o.height));
                 SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(gpu->device());
@@ -1361,6 +1502,21 @@ int main(int argc, char** argv) try {
             if (!o.live.empty()) std::printf("%zu lights lit, their grid %.3f ms\n", level.live_stats().lights, level.live_stats().light_ms);
             std::printf("%zu lamps with shadows; the last frame: %zu maps drawn, %zu things in them, gathered in %.3f ms\n", level.live_stats().shadowed, level.live_stats().maps, level.live_stats().casters, level.live_stats().shadow_ms);
             write_picture(*gpu, target, o.shot);
+            if (motion) { // how far each texel went, sideways and up, a fiftieth of the picture and more: white
+                const std::vector<Uint8> px = read_texture(*gpu, motion, kMotion, kMotion, 8);
+                std::ofstream out(o.shot_motion, std::ios::binary);
+                out << "P5\n" << kMotion << " " << kMotion << "\n255\n";
+                for (size_t i = 0; i < size_t(kMotion) * size_t(kMotion); i++) {
+                    float by[2];
+                    for (size_t k = 0; k < 2; k++) {
+                        Uint16 half;
+                        std::memcpy(&half, &px[i * 8 + k * 2], 2);
+                        by[k] = (half & 0x7fff) < 0x400 ? 0 : std::ldexp(float((half & 0x3ff) | 0x400), int(half >> 10 & 31) - 25);
+                    }
+                    out.put(char(std::min(std::hypot(by[0], by[1]) * 25 * 255, 255.0f)));
+                }
+            }
+            for (SDL_GPUTexture* t : {motion, motion_depth}) if (t) SDL_ReleaseGPUTexture(gpu->device(), t);
         } else {
             SDL_SetWindowRelativeMouseMode(window, true);
             SDL_Gamepad* pad = nullptr;

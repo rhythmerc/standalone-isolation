@@ -58,6 +58,9 @@ public:
     static constexpr float kMostBent = 1.5f; // of the root joints: a hand can close them farther than a fist does
     Fingers fingers(int hand, const float (&bent)[5][3], float across) const;
 
+    // Where the end of a finger is in the world, of a hand held so (`size` times the mesh's own) with that finger stretched out.
+    gr::Vec3 tip(int hand, const HandPose& held, int finger) const;
+
 private:
     Hand hands_[2];
     bool ready_ = false;

@@ -277,6 +277,25 @@ TEST(a_bottle_is_held_in_the_fist_by_either_hand) {
 }
 
 // However it is taken, the handle is in the fist and the blade ahead of the knuckles.
+TEST(card_pointed_at_comes_to_the_hand) {
+    CardReader r;
+    r.slot(kSlot);
+    CardReader::Hand hands[2];
+    for (int i = 0; i < 120; i++) r.frame(kFrame, true, hands);
+    Stand far = hand_for(r.card());
+    far.at = far.at - kSlot.z * 0.7f;
+    hands[1] = {true, far, 0, false};
+    r.frame(kFrame, true, hands), hands[1].grip = 1, r.frame(kFrame, true, hands);
+    CHECK(r.state() == CardReader::Ready); // not pointed at
+    hands[1].points = true, r.frame(kFrame, true, hands);
+    CHECK(r.state() == CardReader::Ready); // a hand closed elsewhere
+    hands[1].grip = 0, r.frame(kFrame, true, hands), hands[1].grip = 1;
+    const gr::Vec3 was = r.card().at;
+    CHECK(r.frame(kFrame, true, hands).click && r.holder() == 1 && r.shown() == 1);
+    CHECK(gr::length(r.card().at - was) < 0.3f && near(r.holding().at, far.at, 0.001f)); // on its way, the hand where it is
+    for (int i = 0; i < 20; i++) { r.frame(kFrame, true, hands); CHECK(near(r.holding().at, far.at, 0.001f)); }
+    CHECK(r.state() == CardReader::Free && near(r.card().point({0, CardReader::kBar, CardReader::kBarAcross}), far.at, 0.01f));
+}
 TEST(card_taken_crooked_is_held_by_its_handle) {
     for (int h = 0; h < 2; h++) {
         CardReader r;

@@ -2,6 +2,7 @@
 // slow to start and stop, swaying as she goes. In a headset the head looks by itself, and a walk is steady from its first
 // frame to its last. So the game is told where she looks, for what she aims at and touches, and her step is made here.
 #include "own_view.h"
+#include "terminal.h"
 #include <math.h>
 #include <pthread.h>
 #include <string.h>
@@ -20,20 +21,22 @@ void game_head(const LiveHead* head) {
     pthread_cond_signal(&came);
     pthread_mutex_unlock(&lock);
 }
-// A save that is loaded, or a level: she is gone for a while, or is another. Asked as a frame begins and before the camera steps.
+// A save that is loaded, or a level: she is another, or was gone, and for seconds no world was drawn. She is another as well once she
+// has dressed at her locker, but there the world goes on. So it is asked with the world's first picture that has her in it again.
 static uint32_t loads;
 uint32_t own_loads(void) { return loads; }
-static void look_for_loads(void) {
+void own_drawn(double seconds) {
+    static double last = -1e9;
     static uint64_t was;
     const uint64_t player = own_player();
-    if (player && player != was) loads++;
-    was = player;
+    if (!player) { was = 0; return; }
+    if (player != was && seconds - last > 1.2) loads++;
+    was = player, last = seconds;
 }
 // The game begins a frame as the headset has something new to say, so that it is acted on at once and shown in the headset's
 // next frame. Without a headset that speaks (it is off, or a level loads) the game goes on by itself, slower.
 void own_wait(void) {
     static int ready;
-    look_for_loads();
     if (!ready) {
         pthread_condattr_t a;
         pthread_condattr_init(&a), pthread_condattr_setclock(&a, CLOCK_MONOTONIC);
@@ -102,9 +105,10 @@ uint32_t own_doing(void) {
 }
 
 void own_view_look(void) {
-    look_for_loads();
     const LiveHead h = now_given();
-    clock_goes(h.clock);
+    // (Once she stands, the camera at her eyes is held up by a spring of the game's, taken in steps of a frame: with eight frames' time in one it
+    // overshoots by more each time, and was still coming back up as she got control: seen as a crouch.)
+    clock_goes(own_doing() == STANDING ? fminf(h.clock, 3) : h.clock);
     if (h.on && own_first_person() && !own_paused()) look(&h, own_player());
 }
 
@@ -181,6 +185,8 @@ void own_uses(void) {
     const uint64_t uses = AT(uint64_t, USES), camera = eyes();
     const double t = clock_now();
     hiding = 0;
+    terminal_press(&h);
+    terminal_step(&h, camera && own_first_person() && !own_paused() ? (const float*)(uintptr_t)(camera + 0xC0) : NULL);
     if (!uses || !camera || !h.on || !h.points || !own_first_person() || own_paused()) { chosen = asked = -1; return; }
     const float* const eye = (const float*)(uintptr_t)(camera + 0xC0);
     int best = -1;

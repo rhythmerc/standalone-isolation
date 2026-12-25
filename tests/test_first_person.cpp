@@ -360,3 +360,49 @@ TEST(first_person_leans_over_what_stops_her) {
         CHECK(std::hypot(eyes(p, head).x - g.feet[0], stands - g.feet[2]) < FirstPerson::kLean + 0.02f);
     }
 }
+
+// Before a terminal's screen, behind a desk she cannot pass: the eyes come down to it as in a crouch, go on to it by the stick, and come back.
+TEST(first_person_before_a_screen) {
+    FirstPerson p;
+    FirstPerson::Head head;
+    head.y = 1.2f;
+    p.begin(0, head);
+    Game g;
+    g.wall = 1;
+    const float at[3] = {0, 1.15f, 2}, faces[2] = {0, -1};
+    float last = 0, most = 0;
+    auto frame = [&] {
+        g.frame(p), p.screen(at, faces, head), p.frame(0, {}, head, kFrame);
+        float e[3];
+        p.eyes(head, e);
+        if (last > 0) most = std::max(most, std::abs(e[2] - last));
+        last = e[2];
+    };
+    float e[3];
+    for (int i = 0; i < 40; i++) frame();
+    p.eyes(head, e);
+    CHECK(about(e[1], FirstPerson::kStanding, 0.01f)); // 2 m off: nothing yet
+    most = 0;
+    for (int i = 0; i < 160; i++) p.wish(0, 1.8f), frame();
+    p.eyes(head, e);
+    CHECK(about(e[1], 1.15f, 0.01f));
+    CHECK(about(e[2], 2 - FirstPerson::kNearest, 0.03f));
+    CHECK(g.feet[2] <= 1.001f);
+    CHECK(most < 1.8f * kFrame * 1.5f);
+    p.wish(0, 0);
+    for (int i = 0; i < 100; i++) frame();
+    p.eyes(head, e);
+    CHECK(about(e[2], 2 - FirstPerson::kNearest, 0.03f)); // (it stays)
+    head.y -= 0.2f, frame();
+    p.eyes(head, e);
+    CHECK(about(e[1], 0.95f, 0.01f)); // (the head's own way down is its own)
+    head.y += 0.2f;
+    most = 0;
+    for (int i = 0; i < 110; i++) p.wish(0, -1.8f), frame();
+    p.wish(0, 0);
+    for (int i = 0; i < 60; i++) frame();
+    p.eyes(head, e);
+    CHECK(about(e[1], FirstPerson::kStanding, 0.01f));
+    CHECK(about(e[2], g.feet[2], 0.02f));
+    CHECK(most < 1.8f * kFrame * 1.5f);
+}

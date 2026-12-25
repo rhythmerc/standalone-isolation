@@ -68,7 +68,7 @@ The Touch controllers are the gamepad the game expects (`src/viewer/touch_pad.h`
 
 | Touch | Gamepad | In the game |
 |---|---|---|
-| Left stick; its click | left stick; click | walk, move through menus; sprint |
+| Left stick; its click | left stick; click | walk; in the main and pause menus, the questions over them, brightness and the end screen the D-pad (`tools/recomp/runtime/menu_stick.h`); sprint |
 | Right stick; its click | right stick; click | turn (sideways alone, below); crouch |
 | Triggers | triggers | left aims, right fires, throws, strikes |
 | Grips | shoulders | left peeks, right the motion tracker |
@@ -77,6 +77,7 @@ The Touch controllers are the gamepad the game expects (`src/viewer/touch_pad.h`
 | Menu, held 0.4 s | Back | the game's map and items |
 | Menu held + right stick | D-pad | left and right change weapon |
 | Menu held + right stick's click | (ours) | the debug panel |
+| At a terminal's screen: A or X, a tap; right stick | (ours) | click what that hand points at; scroll its page (`docs/VR_MOMENTS.md`) |
 
 ### Walking and turning
 
@@ -114,7 +115,9 @@ headset's OpenGL ES: the game's own shaders, textures, vertices and constants. S
 - The stand-in never freed the buffers the game makes and deletes each frame, nor gave their names again. It does now.
 - `ISO_UI=1` says what goes wrong, `ISO_UI_AT="24 66"` keeps pictures (`ui_24.ppm` in the home folder, seconds after the first
   frame) and says what each draw had; a file `ui_ask` put there asks for one now. `ISO_GL_TRACE=<file>` with `ISO_GL_AT="70 150"` writes down every call of two frames.
-- The three opening films can be skipped, which the game has no way to do: a button (A, B, X, Y, back or start) makes the picture a
+- The first film, a wheel turning over a green picture for 15 s, loads nothing and is not shown: a fifth of a second of black of our own takes
+  its place (`tools/recomp/runtime/nothing_film.h`), as the loading comes after the companies' films behind a screen of its own.
+- The companies' two films can be skipped, which the game has no way to do: a button (A, B, X, Y, back or start) makes the picture a
   film is at its last, and the game goes on as it does at its end (`film_step`, `tools/recomp/runtime/quest_run.c`). Ending the file
   itself early does not work: its player goes back to the beginning after the end, and stops the game if it can't. The title is then
   there 17 s after the first film starts, not 77. The story's scenes have the game's own way: A, held.

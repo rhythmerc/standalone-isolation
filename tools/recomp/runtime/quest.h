@@ -10,6 +10,7 @@ SHARED int guest_map(const char* path, uint64_t base, const GuestImage* code); /
 SHARED int guest_link(uint64_t (*resolve)(const char* name, uint64_t data, uint64_t bytes), int keep_going); // all of them, to each other and to Android
 SHARED void guest_construct(int count, char** given, char** environment, int verbose);
 SHARED uint64_t guest_call(uint64_t to, uint64_t a, uint64_t b, uint64_t c);
+SHARED uint64_t guest_call_with(uint64_t to, const uint64_t with[8]); // six in registers, two on its stack
 SHARED void guest_longjmp(void* buffer, int value);
 SHARED uint64_t guest_thread_at(void); // this thread's fs:0
 SHARED uint64_t guest_first(void); // the first thing the game gave its function, for what is called before it

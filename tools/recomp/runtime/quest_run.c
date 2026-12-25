@@ -12,10 +12,12 @@
 //   ISO_SCENE=f    writes the scene of each frame to a file (docs/SCENE.md)
 //   ISO_INIT=1     only the constructors of the game's globals
 #define _GNU_SOURCE
+#include "nothing_film.h"
 #include "quest.h"
 #include "scene.h"
 #include "steps.h"
 #include "own_view.h"
+#include "terminal.h"
 #include <ctype.h>
 #include <dlfcn.h>
 #include <elf.h>
@@ -106,14 +108,31 @@ static unsigned (*player_presses)(void);
 static uint64_t (*first_given)(void);
 static FILE* logo_file;
 static unsigned logo_presses;
+// A level's script, as the game reads it: it has the file open twice at a time, and reads from the first.
+static FILE* script_files[4];
+static int script_file(FILE* f, FILE* now) { for (int i = 0; f && i < 4; i++) if (script_files[i] == f) { script_files[i] = now; return 1; } return 0; }
+static void script_opened(FILE* f) { for (int i = 0; i < 4; i++) if (!script_files[i]) { script_files[i] = f; return; } }
 static FILE* my_fopen(const char* path, const char* how) {
     name_file(path);
-    FILE* const f = fopen(path, how);
     const char* const name = strrchr(path, '/') ? strrchr(path, '/') + 1 : path;
+    // The first film, 15 s of a wheel that turns over a green picture, loads nothing: the loading comes after the companies' films, behind a
+    // screen of its own. So a film of nothing takes its place. (Not to be had: it is skipped by a button like the others.)
+    FILE* const none = !strcasecmp(name, "loading_ident.webm") ? film_of_nothing() : NULL;
+    if (none) return none;
+    FILE* const f = fopen(path, how);
+    if (f && !strcasecmp(name, "commands.bin")) script_opened(f);
     if (f && player_presses && (!strcasecmp(name, "loading_ident.webm") || !strcasecmp(name, "fox_ident.webm") || !strcasecmp(name, "ca_feral_ident.webm"))) logo_presses = player_presses(), logo_file = f;
     return f;
 }
-static int my_fclose(FILE* f) { if (f && f == logo_file) logo_file = NULL; return fclose(f); }
+static int my_fclose(FILE* f) { if (f && f == logo_file) logo_file = NULL; script_file(f, NULL); return fclose(f); }
+static size_t my_fread(void* to, size_t one, size_t many, FILE* f) {
+    const size_t n = fread(to, one, many, f);
+    if (n * one > 100000 && script_file(f, f)) { // (its commands, then its data, each in one piece; the links are in the data)
+        const int links = terminal_script(to, n * one);
+        if (links) SAY("the terminals' script: %d links changed\n", links);
+    }
+    return n;
+}
 // Before 0x1917e90, which gets a film's next picture for Flash, or finds that the last was it: from what it is given (+0x38, +8, +0x7c0)
 // to the film, with how many pictures (+8), the one it is at (+0xc) and its player (+0x630), whose reader (+0x88) has the file (+8).
 static void film_step(void) {
@@ -335,7 +354,7 @@ static const struct { const char* name; void* here; } ours[] = {
     F("__fprintf_chk", my_fprintf_chk), F("__printf_chk", my_printf_chk), F("__dprintf_chk", my_dprintf_chk), F("__memcpy_chk", my_memcpy_chk), F("__memset_chk", my_memset_chk),
     F("__strcpy_chk", my_strcpy_chk), F("__stpcpy_chk", my_stpcpy_chk), F("__strcat_chk", my_strcat_chk), F("__strncpy_chk", my_strncpy_chk), F("__strncat_chk", my_strncat_chk),
     F("__fdelt_chk", my_fdelt_chk), F("__assert_fail", my_assert_fail), F("__atan2f_finite", atan2f), F("__powf_finite", powf),
-    F("__xstat", my_xstat), F("__xstat64", my_xstat), F("__lxstat64", my_lxstat), F("__fxstat64", my_fxstat), F("fopen", my_fopen), F("fopen64", my_fopen), F("open", my_open), F("open64", my_open), F("fclose", my_fclose), F("__open64_2", my_open_2),
+    F("__xstat", my_xstat), F("__xstat64", my_xstat), F("__lxstat64", my_lxstat), F("__fxstat64", my_fxstat), F("fopen", my_fopen), F("fopen64", my_fopen), F("open", my_open), F("open64", my_open), F("fclose", my_fclose), F("fread", my_fread), F("__open64_2", my_open_2),
     F("sysconf", my_sysconf), F("syscall", my_syscall), F("confstr", my_confstr), F("__errno_location", __errno), F("ftime", my_ftime), F("gcvt", my_gcvt), F("__popcountdi2", my_popcount),
     F("pthread_mutexattr_init", my_mutexattr_init), F("pthread_mutexattr_settype", my_mutexattr_settype), F("pthread_mutexattr_destroy", my_attr_none),
     F("pthread_condattr_init", my_condattr_init), F("pthread_condattr_destroy", my_attr_none), F("pthread_mutex_init", my_mutex_init), F("pthread_cond_init", my_cond_init),
@@ -466,6 +485,8 @@ __attribute__((visibility("default"))) int game_run(int count, char** given, voi
         if (!getenv("ISO_OWN_PACE") && !IN_LIFTED(guest_around)(0xb99a30, own_wait, NULL)) return SAY("no START_NEXT_FRAME\n"), 1;
         if (!IN_LIFTED(guest_around)(0xc28c30, own_view_step, NULL) || !IN_LIFTED(guest_around)(0xb99a60, own_view_look, NULL) || !IN_LIFTED(guest_around)(0xbf98f0, own_view_look, NULL)) return SAY("no camera steps\n"), 1; // (docs/SCENE.md)
         if (!IN_LIFTED(guest_around)(0xc269f0, own_uses, own_uses_after)) return SAY("no choice of what is used\n"), 1; // (docs/SCENE.md: the step that calls 0xc25ee0, as that is never called through a pointer)
+        terminal_begin(IN_LIFTED(guest_call_with));
+        if (!IN_LIFTED(guest_around)(0xd000c0, terminal_roll, terminal_rolled) || !IN_LIFTED(guest_instead)(0xcd5270, NULL) || !IN_LIFTED(guest_instead)(0xcd5660, NULL)) return SAY("no terminals\n"), 1; // (docs/SCENE.md)
         if (getenv("ISO_SCENE")) scene_file = fopen(getenv("ISO_SCENE"), "wb");
         if (!IN_LIFTED(guest_around)(0xb99fa0, NULL, write_scene)) return SAY("no SORT_MAIN_RENDER_LIST\n"), 1; // (docs/SCENE.md)
     }

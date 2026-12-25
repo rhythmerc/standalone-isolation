@@ -251,8 +251,14 @@ Trails came from places where a mover's pixel did not find its motion and was ta
 
 - An edge's pixel takes the depth of the nearest around it, and looks in the movers' picture where that one is, not where it is itself.
 - A point there is known by its depth within 3% (1% missed slanted sides: that picture is half as large and has no jitter).
-- The last frame's picture of movers is kept. Where one was in front of a pixel that stands still, the history is not this surface's: the new
-  frame counts for 0.8. A mover's own history must be as deep within about 1%: an arm passes close before a coat.
+- A terminal's screen stands still while its picture changes, and nothing said so: a page smeared as it was scrolled. It is drawn among the movers with
+  how much of the new frame it wants instead of a motion: all of it for 0.12 s after its film changed (more than 1 in 400 of its texels), else 0.3.
+  `--try-screen 480,360,0.7 --try-scroll 7` pictures it: against the same picture at rest, 0.67 of 255 off in green before, 0.11 now.
+- What the world hides of a mover is left out of its picture (`movers.frag` asks the frame's depths). With it there, a hand sunk into a desk took the desk
+  along wherever that was about as deep, and left a chain of itself.
+- The last frame's picture of movers is kept. Where one was seen at a pixel that stands still, the history is not this surface's: the new
+  frame counts for 0.8. (Once only where it was 2% nearer than the surface: what lay on the floor, or cut it, stayed there as it moved on.) As
+  `--try-moves throw,CUP,1.5,3,1.3,1.53` and `table,0.45,0.78,0.5` picture them, off by more than 30 of 255: 169 to 33, and 871 to 22 pixels. A mover's own history must be as deep within about 1%: an arm passes close before a coat.
 - The same where what is uncovered moves too: a palm as the fingers leave it, a hand behind the card. The card's blade is seen through and has no
   depth of its own, so only the movers' picture tells that it was there; without that its print stayed on the hand.
 - The faster a thing moves by itself, the less its history is trusted (`OWN_MOVES`): its light changes as well.
@@ -314,6 +320,13 @@ with what is behind it.
 
 What is seen through and moves (the ID card's blade) has no depth in the frame: the warp is given it with that of the picture of what moved, as
 if it were solid. With the depth of what is behind, that was smeared along.
+
+Things thrown through the air: the frames drawn have no trail of them (`--try-moves throw,CUP,3,8`, M/S and RADIANS/S, against `,held`; with `--part 0.75 --upscale`,
+too): what still trails there is in the runtime's frames. What is
+around a moving thing is not taken along with it: a margin of 0.75 texels, from open-ac, was no better in the headset, and is gone. `--shot-motion FILE.pgm`, with
+`--shot`, writes what the runtime is given. Meta's advice to leave out
+the motion of what spins very fast is for wheels and fans: nothing in the first level comes near that. Meta says nothing of hands but that rendered controllers, near and
+fast, are the hard case, above all seen through; that plain backgrounds show it most; and that motion and depth larger than asked for add nothing.
 
 ## Not done yet
 

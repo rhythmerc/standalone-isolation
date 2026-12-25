@@ -521,6 +521,11 @@ LevelRenderer::LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& f
         batches_.back().count++;
         batch_surface_.push_back(s);
         places_[size_t(part.place)].parts.push_back(int(parts_.size()));
+        if (live && level.submeshes[size_t(p.model)].model.find("TERMINAL") != std::string::npos) {
+            const Material& m = mats.materials[size_t(p.material)];
+            if (std::any_of(m.textures.begin(), m.textures.end(), [&](const TextureRef& t) { const TexturePack& pack = t.source ? shared_ : own_; return t.index >= 0 && size_t(t.index) < pack.textures.size() && pack.textures[size_t(t.index)].name.find("screen_anim") != std::string::npos; }))
+                screens_.push_back({int(parts_.size()), meshes[size_t(p.model)].positions, meshes[size_t(p.model)].uvs, meshes[size_t(p.model)].indices});
+        }
         if (live) parts_of_.emplace(p.renderable, int(parts_.size()));
         parts_.push_back(part);
         spread[0].push_back(part.center.x); spread[1].push_back(part.center.y); spread[2].push_back(part.center.z);
@@ -808,6 +813,27 @@ void LevelRenderer::solid_near(const gr::Vec3& at, float radius, std::vector<std
     }
 }
 
+std::pair<int, int> LevelRenderer::screen_film(const Screen& s) const {
+    const Part& p = parts_[size_t(s.part)];
+    const Surface& now = surfaces_[size_t(p.other >= 0 ? p.other : batch_surface_[size_t(s.part)])];
+    for (const auto& [at, f] : films_) for (const SDL_GPUTexture* t : now.textures) if (t && t == f.shown) return at;
+    return {0, -1};
+}
+
+void LevelRenderer::screen_triangles(const Screen& s, std::vector<ScreenTriangle>& out) const {
+    out.clear();
+    const float* const r = parts_[size_t(s.part)].instance.rows;
+    for (size_t i = 0; i + 2 < s.indices.size(); i += 3) {
+        ScreenTriangle t;
+        for (size_t c = 0; c < 3; c++) {
+            const auto& p = s.points[s.indices[i + c]];
+            t.at[c] = {r[0] * p[0] + r[1] * p[1] + r[2] * p[2] + r[3], r[4] * p[0] + r[5] * p[1] + r[6] * p[2] + r[7], r[8] * p[0] + r[9] * p[1] + r[10] * p[2] + r[11]};
+            t.uv[c] = s.uvs[s.indices[i + c]];
+        }
+        out.push_back(t);
+    }
+}
+
 void LevelRenderer::film(int source, int index, int width, int height, const uint8_t* rgba) {
     const TexturePack& pack = source ? shared_ : own_;
     if (index < 0 || size_t(index) >= pack.textures.size()) return;
@@ -818,13 +844,19 @@ void LevelRenderer::film(int source, int index, int width, int height, const uin
     if (playing == films_.end()) {
         const auto [held, first] = held_.try_emplace(at, nullptr);
         if (first) held->second = texture(up, pack, pack.textures[size_t(index)]);
-        playing = films_.emplace(at, Film{held->second, held->second, 0, 0}).first;
+        playing = films_.emplace(at, Film{held->second, held->second, 0, 0, {}, 0}).first;
     }
     Film& f = playing->second;
     SDL_GPUTexture* now = f.own;
     if (rgba) {
         std::vector<Uint32> texels(size_t(width) * size_t(height));
         std::memcpy(texels.data(), rgba, texels.size() * 4);
+        std::vector<Uint32> some;
+        for (size_t y = 0; y < size_t(height); y += 4) for (size_t x = 0; x < size_t(width); x += 4) some.push_back(texels[y * size_t(width) + x]);
+        size_t others = 0;
+        for (size_t i = 0; i < some.size() && f.some.size() == some.size(); i++) for (int k = 0; k < 24; k += 8) if (std::abs(int(some[i] >> k & 255) - int(f.some[i] >> k & 255)) > 24) { others++; break; }
+        if (f.some.size() != some.size() || others * 400 > some.size()) f.changed = SDL_GetTicksNS(); // (a page moves; a cursor alone does not count)
+        f.some = std::move(some);
         if (f.width == width && f.height == height) up.update_rgba(now = f.shown, Uint32(width), Uint32(height), texels.data(), true, true);
         else if (!(now = up.texture_rgba(Uint32(width), Uint32(height), texels.data(), true))) fail("a film's picture");
         else textures_.push_back(now), f.width = width, f.height = height;
@@ -1184,7 +1216,7 @@ void LevelRenderer::make_pipelines(SDL_GPUTextureFormat color, SDL_GPUTextureFor
 
 void LevelRenderer::make_mover_pipelines(int views) {
     auto shader = [&](const unsigned char* code, size_t size, bool vertex, Uint32 buffers) {
-        SDL_GPUShader* s = gpu_.create_shader({code, size, "", "", "", ""}, vertex, 0, vertex ? 1 : 0, buffers);
+        SDL_GPUShader* s = gpu_.create_shader({code, size, "", "", "", ""}, vertex, vertex ? 0 : 1, 1, buffers);
         if (!s) fail("a shader");
         return s;
     };
@@ -1348,6 +1380,12 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
     for (const int k : taken_) places_[size_t(k)].taken = false;
     taken_.clear();
     for (const Elsewhere& e : elsewhere) if (e.place >= 0) places_[size_t(e.place)].taken = true, taken_.push_back(e.place);
+    // The screens of terminals: the antialiasing keeps little of what was on them, and nothing while the film changes (temporal.frag).
+    std::map<int, float> fresh;
+    if (movers) for (const Screen& s : screens_) if (screen_shown(s) && gr::length(screen_at(s) - eye) < 8) {
+        const auto film = films_.find(screen_film(s));
+        if (film != films_.end()) fresh[s.part] = SDL_GetTicksNS() - film->second.changed < 120'000'000 ? 1.0f : 0.3f;
+    }
     Uint32 at = 0;
     // Its instance written, and how it moved, when it is in view.
     auto put_out = [&](size_t i, bool blended, float& nearest) {
@@ -1363,6 +1401,8 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
         if (!rows_before_.empty())
             if (const auto was = rows_before_.find(int(i)); was != rows_before_.end())
                 if (Mover* m = mover(p.geometry, false)) std::copy_n(p.instance.rows, 12, m->now), std::copy_n(was->second.data(), 12, m->was), m->through = blended;
+        if (!fresh.empty()) if (const auto is = fresh.find(int(i)); is != fresh.end())
+            if (Mover* m = mover(p.geometry, false)) std::copy_n(p.instance.rows, 12, m->now), std::copy_n(p.instance.rows, 12, m->was), m->through = -is->second;
         nearest = std::min(nearest, away);
         return true;
     };
@@ -1452,8 +1492,10 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
             const int geometry = cut == cut_of_.end() ? p.geometry : cut->second[0];
             if (cut != cut_of_.end()) drawn_.push_back({cut->second[1], black_, at, 1, distance, true});
             drawn_.push_back({geometry, surface, at++, 1, distance, true});
+            const Mover went{{float(first_bone)}, {float(kMostBones + (then ? before->second : 0))}, surfaces_[size_t(surface)].kind == Blended ? 1.0f : 0.0f};
             if (moves)
-                if (Mover* m = mover(geometry, true)) *m = {{float(first_bone)}, {float(kMostBones + before->second)}, surfaces_[size_t(surface)].kind == Blended ? 1.0f : 0.0f};
+                for (const int g : {geometry, cut == cut_of_.end() ? -1 : cut->second[1]}) // (the hollow of her wrist goes along)
+                    if (Mover* m = g < 0 ? nullptr : mover(g, true)) *m = went;
         }
     }
     SDL_UnmapGPUTransferBuffer(gpu_.device(), staging_);

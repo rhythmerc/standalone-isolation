@@ -2,6 +2,7 @@
 #include "test_framework.h"
 
 #include "viewer/touch_pad.h"
+#include "../tools/recomp/runtime/menu_stick.h"
 
 using namespace iso;
 
@@ -68,4 +69,19 @@ TEST(touch_pad_menu_and_click_is_the_panel) {
     CHECK(h.step(Click).buttons == 0);
     for (int i = 0; i < 20; i++) CHECK(h.step(0).buttons == 0); // and neither Start nor a crouch
     CHECK(h.panels == 1);
+}
+
+TEST(left_stick_is_the_dpad_in_a_menu) {
+    MenuStick m{};
+    CHECK(menu_stick(&m, 0, 0, -32767) == 0);     // as she walks
+    CHECK(menu_stick(&m, 1, 0, -32767) == 0);     // still pushed as the menu comes
+    CHECK(menu_stick(&m, 1, 0, 0) == 0);
+    CHECK(menu_stick(&m, 1, 0, 14000) == 0 && menu_stick(&m, 1, 0, 16000) == MENU_DOWN);
+    CHECK(menu_stick(&m, 1, 0, 11000) == MENU_DOWN && menu_stick(&m, 1, 0, 9000) == 0); // no flutter at the edge
+    CHECK(menu_stick(&m, 1, 3000, -20000) == MENU_UP);
+    CHECK(menu_stick(&m, 1, 21000, -20000) == MENU_UP && menu_stick(&m, 1, 30000, -20000) == MENU_RIGHT); // nor at a corner
+    CHECK(menu_stick(&m, 1, 0, 32767) == MENU_DOWN); // straight through to another
+    CHECK(menu_stick(&m, 1, -32768, 0) == MENU_LEFT);
+    CHECK(menu_stick(&m, 0, -32767, 0) == 0 && menu_stick(&m, 1, -32767, 0) == 0);
+    CHECK(MENU_UP == TouchPad::Up && MENU_DOWN == TouchPad::Down && MENU_LEFT == TouchPad::Left && MENU_RIGHT == TouchPad::Right);
 }

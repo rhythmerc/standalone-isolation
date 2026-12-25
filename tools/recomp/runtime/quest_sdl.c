@@ -8,6 +8,7 @@
 //   ISO_FPS=36                                       frames no closer together than that
 //   ISO_GL=1                                         names each GL question that has no answer here
 #define _GNU_SOURCE
+#include "menu_stick.h"
 #include <aaudio/AAudio.h>
 #include <errno.h>
 #include <math.h>
@@ -397,8 +398,14 @@ void* SDL_GameControllerGetJoystick(void* c) { return c; }
 int SDL_GameControllerGetAttached(void* c) { return c != NULL; }
 int SDL_JoystickInstanceID(void* j) { return j ? 0 : -1; }
 const char* SDL_GameControllerName(void* c) { return c ? "Xbox 360 Controller" : NULL; }
-int16_t SDL_GameControllerGetAxis(void* c, int axis) { return c && axis >= 0 && axis < 6 ? __atomic_load_n(&pad_axes[axis], __ATOMIC_RELAXED) : 0; }
-uint8_t SDL_GameControllerGetButton(void* c, int button) { return c && button >= 0 && button < 15 ? __atomic_load_n(&pad_buttons, __ATOMIC_RELAXED) >> button & 1 : 0; }
+static int16_t pushed(int axis) { return __atomic_load_n(&pad_axes[axis], __ATOMIC_RELAXED); }
+int16_t SDL_GameControllerGetAxis(void* c, int axis) { return c && axis >= 0 && axis < 6 && !(axis < 2 && menu_listens()) ? pushed(axis) : 0; }
+uint8_t SDL_GameControllerGetButton(void* c, int button) {
+    static MenuStick stick; // (in a menu the left stick is the D-pad)
+    if (!c || button < 0 || button >= 15) return 0;
+    const uint32_t own = __atomic_load_n(&pad_buttons, __ATOMIC_RELAXED);
+    return (own | (button >= 11 ? menu_stick(&stick, menu_listens(), pushed(0), pushed(1)) : 0)) >> button & 1;
+}
 Guid SDL_JoystickGetGUID(void* j) { return j ? (Guid){0x0000028e0000045eull, 1} : (Guid){0, 0}; }
 void SDL_JoystickGetGUIDString(Guid g, char* to, int size) { snprintf(to, (size_t)size, "%016lx%016lx", (unsigned long)g.a, (unsigned long)g.b); }
 int SDL_GameControllerAddMappingsFromRW(Rw* r, int close) { if (r && close) r->close(r); return 0; }

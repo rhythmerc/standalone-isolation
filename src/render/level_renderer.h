@@ -89,6 +89,14 @@ public:
     bool place_shown(int place) const { return places_[size_t(place)].shown; }
     // The triangles near a place that a thing would lie on or bounce off, of the level as it is now (doors, too); not those of `elsewhere`.
     void solid_near(const gr::Vec3& at, float radius, std::vector<std::array<gr::Vec3, 3>>& out) const;
+    // The screens of the terminals with text, by the part that has each. film: what plays there (TextureRef's source and index); index below 0: none does.
+    struct Screen { int part; std::vector<std::array<float, 3>> points; std::vector<std::array<float, 2>> uvs; std::vector<uint16_t> indices; };
+    const std::vector<Screen>& screens() const { return screens_; }
+    gr::Vec3 screen_at(const Screen& s) const { return parts_[size_t(s.part)].center; }
+    bool screen_shown(const Screen& s) const { return places_[size_t(parts_[size_t(s.part)].place)].shown; }
+    std::pair<int, int> screen_film(const Screen& s) const;
+    struct ScreenTriangle { std::array<gr::Vec3, 3> at; std::array<std::array<float, 2>, 3> uv; }; // in the world; 0..1 from the picture's left and top
+    void screen_triangles(const Screen& s, std::vector<ScreenTriangle>& out) const;
     bool own_body = true; // the running game's player: her own body drawn, too
 
 private:
@@ -100,7 +108,7 @@ private:
     struct Batch { int geometry, surface; size_t first, count; };              // of parts_
     struct Drawn { int geometry, surface; Uint32 first, count; float nearest; bool skinned = false; }; // of the instances uploaded
 
-    struct Mover { float now[12], was[12], through; };                          // through: 1 if seen through; rows (a character's: first bones)
+    struct Mover { float now[12], was[12], through; };                          // through: 1 if seen through, below 0: a screen; rows (a character's: first bones)
     struct Moved { int geometry; bool skinned; };                               // of movers_, one each
     struct Place { int first, count; float rows[12]; uint64_t owner = 0; bool shown = true; std::vector<int> parts, groups; bool loose = false; uint8_t cull = 0; bool taken = false, known = false, lit = false; }; // a placement of the level; known: the game had it shown when it last spoke of it; loose: some of it is in no lightmap
     struct FigurePart { int geometry, renderable; float from, to, reach; }; // reach: how far from the character's own place it may be
@@ -150,7 +158,8 @@ private:
     TexturePack own_, shared_;          // the level's textures, and those all levels share
     std::map<int, int> surface_of_;     // by material
     std::map<std::pair<int, int>, SDL_GPUTexture*> held_; // by where from and which
-    struct Film { SDL_GPUTexture *own, *shown; int width, height; };
+    struct Film { SDL_GPUTexture *own, *shown; int width, height; std::vector<uint32_t> some; Uint64 changed = 0; }; // (some of its texels, to know when it changes)
+    std::vector<Screen> screens_;
     std::map<std::pair<int, int>, Film> films_; // likewise: those of held_ that are a film now
     std::map<std::array<uint32_t, 4>, int> material_at_;  // by shader and constants: as the running game's are known
     std::unordered_multimap<int, int> parts_of_; // renderable -> of parts_ (live)

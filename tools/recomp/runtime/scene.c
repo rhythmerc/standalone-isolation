@@ -2,6 +2,7 @@
 // layouts. Only what changed since the last frame goes over (src/scene/live.h).
 #include "scene.h"
 #include "own_view.h"
+#include "terminal.h"
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -139,6 +140,9 @@ int scene_read(LiveFrame* f, LiveLists* lists) {
     if (!strncmp(level, "data\\env\\", 9)) for (int i = 0; i < 43 && level[9 + i]; i++) f->level[i] = level[9 + i] == '\\' ? '/' : level[9 + i];
     uint32_t own_first = 0, own_count = 0; // the bones of the player's own body
     const uint64_t player = own_player();
+    own_drawn(f->seconds);
+    f->loads = own_loads();
+    f->terminal = *terminal_now();
     if (player) {
         const uint64_t own = AT(uint64_t, player + 0x8D0);
         if (own) own_first = AT(uint32_t, own + 0x114) / 48, own_count = AT(uint32_t, own + 0x130);
@@ -149,7 +153,6 @@ int scene_read(LiveFrame* f, LiveLists* lists) {
         own_went(f->went);
         f->heard = own_heard();
         f->dark = (uint32_t)own_dark(f->use);
-        f->loads = own_loads();
         f->flags = (own_first_person() ? LIVE_FIRST_PERSON : 0) | (own_paused() ? LIVE_PAUSED : 0) | own_used() << LIVE_USES;
     }
     for (uint32_t b = 0; b < AT(uint32_t, BUCKET_COUNT); b++) {

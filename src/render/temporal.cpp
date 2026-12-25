@@ -163,6 +163,11 @@ void Temporal::movers(SDL_GPUCommandBuffer* cmd, LevelRenderer& level, const Vie
     if (!pass) fail("the movers' pass");
     const SDL_GPUViewport all{0, 0, float(w), float(h), 0, 1};
     SDL_SetGPUViewport(pass, &all);
+    const SDL_Rect at = part();
+    const float frame[8] = {float(at.x) / float(w_), float(at.y) / float(h_), float(at.w) / float(w_), float(at.h) / float(h_), 1 / float(w), 1 / float(h), 0, 0};
+    const SDL_GPUTextureSamplerBinding seen{color_, point_};
+    SDL_BindGPUFragmentSamplers(pass, 0, &seen, 1); // (what hides a mover)
+    SDL_PushGPUFragmentUniformData(cmd, 0, frame, sizeof frame);
     level.draw_movers(cmd, pass, views, before_);
     SDL_EndGPURenderPass(pass);
     const float size[4] = {float(w), float(h), 1 / float((w_ + 1) / 2), 1 / float((h_ + 1) / 2)};
@@ -173,7 +178,8 @@ void Temporal::motion(SDL_GPUCommandBuffer* cmd, const Views& views, SDL_GPUText
 #ifdef SDL_PROP_GPU_GRAPHICSPIPELINE_CREATE_VIEW_COUNT_NUMBER
     SDL_GPUDevice* device = gpu_.device();
     if (!motion_) {
-        SDL_GPUShader* vs = gpu_.create_shader({shaders::temporal_vert_multiview_spv, sizeof shaders::temporal_vert_multiview_spv, "", "", "", ""}, true, 0, 0);
+        SDL_GPUShader* vs = views_ > 1 ? gpu_.create_shader({shaders::temporal_vert_multiview_spv, sizeof shaders::temporal_vert_multiview_spv, "", "", "", ""}, true, 0, 0)
+                                       : gpu_.create_shader({shaders::temporal_vert_spv, sizeof shaders::temporal_vert_spv, "", "", "", ""}, true, 0, 0);
         SDL_GPUShader* fs = gpu_.create_shader({shaders::temporal_motion_frag_spv, sizeof shaders::temporal_motion_frag_spv, "", "", "", ""}, false, 2, 1);
         if (!vs || !fs) fail("the motion's shader");
         SDL_GPUColorTargetDescription target{};
@@ -186,7 +192,7 @@ void Temporal::motion(SDL_GPUCommandBuffer* cmd, const Views& views, SDL_GPUText
         info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_ALWAYS;
         info.target_info = {&target, 1, depth_format, true, 0, 0, 0};
         info.props = SDL_CreateProperties();
-        SDL_SetNumberProperty(info.props, SDL_PROP_GPU_GRAPHICSPIPELINE_CREATE_VIEW_COUNT_NUMBER, 2);
+        SDL_SetNumberProperty(info.props, SDL_PROP_GPU_GRAPHICSPIPELINE_CREATE_VIEW_COUNT_NUMBER, views_);
         motion_ = SDL_CreateGPUGraphicsPipeline(device, &info);
         SDL_DestroyProperties(info.props);
         SDL_ReleaseGPUShader(device, vs);
@@ -203,7 +209,7 @@ void Temporal::motion(SDL_GPUCommandBuffer* cmd, const Views& views, SDL_GPUText
     d.store_op = SDL_GPU_STOREOP_STORE;
     d.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
     d.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
-    SDL_GPURenderPass* pass = SDL_BeginGPURenderPassWithViews(cmd, &c, 1, &d, 2);
+    SDL_GPURenderPass* pass = views_ > 1 ? SDL_BeginGPURenderPassWithViews(cmd, &c, 1, &d, 2) : SDL_BeginGPURenderPass(cmd, &c, 1, &d);
     if (!pass) fail("the motion's pass");
     struct { float was_at[2][16], texel[4], part[4], inside[4], movers[4]; } u{};
     std::memcpy(u.movers, moved_size_, sizeof u.movers);

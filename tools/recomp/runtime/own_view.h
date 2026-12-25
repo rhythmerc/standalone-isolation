@@ -15,4 +15,5 @@ void own_uses(void), own_uses_after(void); // around the game's choice of what s
 uint32_t own_used(void);     // which that is, and 1; 0: nothing
 int own_dark(float at[3]);   // where that is; and 1: the game has nothing of it glow
 uint32_t own_loads(void);    // LiveFrame::loads
+void own_drawn(double seconds); // a picture of the world is made, at that time
 double own_heard(void);      // LiveHead::at of what this frame was made with

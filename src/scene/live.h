@@ -2,7 +2,7 @@
 #pragma once
 #include <stdint.h>
 
-enum { LIVE_BEFORE = 0x354F5349, LIVE_MAGIC = 0x364F5349, LIVE_CONSTANTS = 180 };
+enum { LIVE_BEFORE = 0x354F5349, LIVE_MAGIC = 0x374F5349, LIVE_CONSTANTS = 180 };
 enum { LIVE_GLOWS = 0x40 };       // in LiveObject::hidden too: the game has it glow, as something she can use
 enum { LIVE_OWN = 0x80 };         // in LiveObject::hidden: a part of the player's own body (the rest: the game does not show it)
 enum { LIVE_USES = 8 };            // LiveFrame::flags from this bit on: what her hand points at to use, by the game's number and 1 (0: nothing)
@@ -16,6 +16,15 @@ typedef struct LiveObject {
     uint8_t constants[LIVE_CONSTANTS]; // as Placement::constants (formats/level.h)
     uint32_t pose; // a character's first bone in the frame's
 } LiveObject;
+
+// A terminal she is at, whose screen is worked by hand (tools/recomp/runtime/terminal.c). Its film's stage is 960 by 720, from the top left.
+typedef struct LiveTerminal {
+    uint32_t state;   // 0: she is at none; 1: it comes on; 2: it is on; 3: it goes out
+    float at[3];      // where it is
+    uint32_t over;    // what the hand is at: 0 nothing, 1 what can be clicked, 2 a page that can be scrolled:
+    float box[4];     // from its left and top to its right and bottom
+    uint32_t folders, folder, page, opened, picture; // how many it has, the one it is at, what its page is (0 locked, 1 open, 2 a code is asked for), whether that is open; the film's picture
+} LiveTerminal;
 
 typedef struct LiveFrame {
     uint32_t magic, number, objects, changed, removed; // (LiveLists; in a recording they follow, in its order)
@@ -35,7 +44,7 @@ typedef struct LiveFrame {
     float use[3];   // where what her hand points at to use is (LIVE_USES)
     uint32_t dark;  // 1: the game has nothing of it glow
     uint32_t loads; // how many times a level has been begun: a save loaded, or another level, or the same
-    uint32_t none;
+    LiveTerminal terminal;
 } LiveFrame;
 
 // A part of the level whose material is told: all of them at first, then those a script gave another (a screen that comes on).
@@ -65,4 +74,10 @@ typedef struct LiveHead {
     float hand[3], along[3]; // where that is, in the game's world, and the way it points (length 1)
     uint32_t card;    // 1: what is used at `slot` takes her card, and nothing else; 2: the card is in it, so it is what is used now
     float slot[3];
+    uint32_t screen;  // a hand at the terminal's screen: 1 points at it, 2 presses there, too;
+    float spot[2];    // where, on its film's stage
+    float roll;       // the stick: 1 all the way up
+    uint32_t presses; // how many times what the hand is at has been used without the pad (a finger on a screen),
+    float touch[3];   // and where that finger is
+    uint32_t ray;     // the ray from the hand to the terminal's screen is seen: what it is at lights up (a finger lights nothing)
 } LiveHead;

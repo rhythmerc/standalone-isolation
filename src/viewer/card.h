@@ -53,6 +53,7 @@ public:
     Stand on_line(float deep) const {
         return slot_ * Stand{{-kAcross, 0, deep - kBlade}, {0, 1, 0}, {0, 0, 1}, {1, 0, 0}};
     }
+    bool faces(const Stand::V& eye) const { return gt3r::render::dot(eye - slot_.at, slot_.z) < 0; } // it is on the side one stands at
     Stand place() const { // where it waits: in front of the slot, a little to the right of it
         Stand s = on_line(-0.09f);
         s.at = s.at - slot_.y * 0.085f;
@@ -70,7 +71,7 @@ public:
         return c;
     }
     static constexpr float kBar = -0.034f, kBarAcross = -0.001f, kPalm = 0.009f; // where the grip is on the card, along its y and z, and how much nearer to the palm the bar lies (by eye: the fingers go through the gap and round it)
-    struct Hand { bool is = false; Stand at; float grip = 0; }; // at: where it holds things
+    struct Hand { bool is = false; Stand at; float grip = 0; bool points = false; }; // at: where it holds things; points: at the card from afar, which a grip then brings to it
     struct Said { float buzz = 0; int hand = -1; bool click = false, in = false; }; // for the hand that has the card; in: it has just gone in whole
     // Once a frame; `near`: the player is at the slot and free to use it.
     Said frame(float dt, bool near, const Hand (&hands)[2]) {
@@ -102,8 +103,10 @@ public:
             if (hands[h].grip > kGrip) closed_[h] = true; // (a hand closed elsewhere takes nothing as it passes)
             // Its handle, or anywhere along the half of the blade that is next to it.
             const float along = std::clamp(gt3r::render::dot(hands[h].at.at - card_.at, card_.y), -0.03f, 0.09f);
-            if (!grips || gt3r::render::length(hands[h].at.at - card_.point({0, along, kAcross})) > kReach) continue;
+            const bool afar = gt3r::render::length(hands[h].at.at - card_.point({0, along, kAcross})) > kReach;
+            if (!grips || (afar && !hands[h].points)) continue;
             state_ = Free, fly_ = 1, hand_ = h, held_ = hands[h].at.inverse() * in_hand(hands[h].at, h); // (at once, wherever it was taken)
+            from_ = card_, flown_ = 0, flies_in_ = afar ? std::clamp(gt3r::render::length(hands[h].at.at - card_.at) / kFast, 0.1f, 0.22f) : 0;
             said.click = true;
         }
         if (state_ == Free || state_ == Sliding) {
@@ -111,6 +114,8 @@ public:
             said.hand = hand_;
             if (!near || (hand.is && hand.grip < kLetGo)) { state_ = near ? Ready : Away, leaves_ = card_; said.hand = -1; return finish(dt, said); }
             const Stand wants = hand.is ? hand.at * held_ : card_;
+            if (hand.is) has_ = hand.at;
+            const bool comes = flown_ < flies_in_;
             const Stand in = slot_.inverse() * wants;
             const gt3r::render::Vec3 end = in.point({0, kBlade, kAcross});
             // (once on the line, however the hand is turned: where the handle is counts as well as where the blade ends)
@@ -119,7 +124,7 @@ public:
             if (state_ == Free) {
                 eased_ += (0 - eased_) * (1 - std::exp(-dt / 0.05f));
                 // (the card is the same either way up: its blade's edge may point down)
-                if (off < kNear && deep > -kAlong && deep < 0.03f && in.y.z > kStraight && std::abs(in.z.x) > kStraight && std::abs(in.x.y) > 0.5f) state_ = Sliding, deep_ = std::min(deep, 0.0f), lag_ = deep_ - handle, said.click = true;
+                if (!comes && off < kNear && deep > -kAlong && deep < 0.03f && in.y.z > kStraight && std::abs(in.z.x) > kStraight && std::abs(in.x.y) > 0.5f) state_ = Sliding, deep_ = std::min(deep, 0.0f), lag_ = deep_ - handle, said.click = true;
             } else if (off > kAway || deep < -kBack) state_ = Free;
             if (state_ == Sliding) {
                 eased_ += (1 - eased_) * (1 - std::exp(-dt / 0.05f));
@@ -129,6 +134,7 @@ public:
                 if (deep_ >= kDeep - 0.003f) state_ = In, said.in = said.click = true, since_ = 0, deep_ = kDeep, eased_ = 1;
             }
             card_ = wants.toward(on_line(deep_), eased_);
+            if (comes) flown_ += dt, card_ = from_.toward(card_, std::min(flown_ / flies_in_, 1.0f));
         } else if (state_ == In) {
             since_ += dt;
             card_ = card_.toward(on_line(kDeep), 1 - std::exp(-dt / 0.03f));
@@ -143,6 +149,7 @@ public:
     void chest(const Stand::V& at) { chest_ = at; }
     bool flies() const { return state_ == Away && fly_ > 0; } // on its way back there
     static constexpr float kFlight = 0.45f; // seconds
+    static constexpr float kFast = 9; // metres a second, to a hand that takes it from afar, as loose things come (viewer/things.h)
 
     State state() const { return state_; }
     float since() const { return since_; }        // seconds since it went in
@@ -150,7 +157,7 @@ public:
     float shown() const { return shown_; }        // 0 none, kGhost as it waits, 1 whole
     // The hand that has it, and where that hand is then: on the card, wherever the card is kept.
     int holder() const { return state_ == Free || state_ == Sliding || (state_ == In && !let_go_) ? hand_ : -1; }
-    Stand holding() const { return card_ * held_.inverse(); }
+    Stand holding() const { return state_ == Free && flown_ < flies_in_ ? has_ : card_ * held_.inverse(); } // (as it comes from afar the hand stays where it is)
     static constexpr float kGhost = 0.4f;
 
 private:
@@ -167,6 +174,8 @@ private:
     int hand_ = 0;
     float shown_ = 0, eased_ = 0, deep_ = 0, since_ = 0, lag_ = 0; // lag_: from how deep the handle says to how deep it is; eased_: how much of the way onto the line it is
     Stand leaves_; // from where it goes back
+    Stand from_, has_; // where a hand took it from afar, and that hand
+    float flown_ = 0, flies_in_ = 0; // seconds of the way to it, and how many it takes
     Stand::V chest_;
     float fly_ = 0, pull_ = 0; // 0 at her chest, 1 there; how much of the way out of the slot is left
     bool closed_[2] = {}, let_go_ = false;

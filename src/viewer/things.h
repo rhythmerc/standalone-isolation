@@ -20,7 +20,7 @@ public:
     using Triangle = std::array<V, 3>;
     // What is solid within a ball, but for the things themselves that are somewhere else than the level has them.
     using Around = std::function<void(const V& at, float radius, std::vector<Triangle>& out)>;
-    struct Hand { bool is = false, free = true; Stand at; float grip = 0; V from, along; }; // free: it has nothing else to do; from, along: what it points at
+    struct Hand { bool is = false, free = true; Stand at; float grip = 0; V from, along; bool elsewhere = false; }; // elsewhere: what it points at that it would take is no loose thing; free: it has nothing else to do; from, along: what it points at
     static constexpr float kReach = 0.10f, kGrip = 0.55f, kLetGo = 0.35f, kPoints = 2.0f; // metres; from how far a thing pointed at comes to the hand
 
 
@@ -39,8 +39,10 @@ public:
 
     int held(int hand) const { return held_[hand]; }
     const Grip* grip(int hand) const { return held_[hand] < 0 ? nullptr : grip_[hand]; } // how it holds that; none: as it was taken
+    bool touches(int hand) const { return near_[hand] >= 0; }
     int near(int hand) const { return near_[hand] >= 0 ? near_[hand] : points_[hand]; } // what it would take now
-    bool shows(int thing) const { return (near_[0] == thing || near_[1] == thing || points_[0] == thing || points_[1] == thing) && all[size_t(thing)].hand < 0; } // (not one the other hand has, though it can be taken from it)
+    int points(int hand) const { return points_[hand]; } // the same, but only from afar
+    bool shows(int thing) const { return (near_[0] == thing || near_[1] == thing || (points_[0] == thing && !quiet_[0]) || (points_[1] == thing && !quiet_[1])) && all[size_t(thing)].hand < 0; } // (not one the other hand has, though it can be taken from it)
     bool shows_any() const { for (const int i : {near_[0], near_[1], points_[0], points_[1]}) if (i >= 0 && shows(i)) return true; return false; }
     void clear() { all.clear(); for (int h = 0; h < 2; h++) held_[h] = near_[h] = points_[h] = -1, grip_[h] = nullptr, closed_[h] = true; }
 
@@ -61,7 +63,7 @@ public:
         for (int h = 0; h < 2; h++) {
             const Hand& hand = hands[h];
             const int pointed = points_[h];
-            near_[h] = points_[h] = -1;
+            near_[h] = points_[h] = -1, quiet_[h] = hand.elsewhere;
             if (held_[h] >= 0) {
                 Thing& t = all[size_t(held_[h])];
                 if (hand.is && hand.grip > kLetGo) took |= int(carry(t, h, hand, dt)) << h;
@@ -303,6 +305,7 @@ private:
     std::vector<Solid> near_things_; // what is solid about each that is awake
     std::vector<Triangle> close_;
     int held_[2] = {-1, -1}, near_[2] = {-1, -1}, points_[2] = {-1, -1};
+    bool quiet_[2] = {};
     bool closed_[2] = {true, true};
     Stand in_[2]; // it, in the hand's space
     V pull_[2];

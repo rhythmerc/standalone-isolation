@@ -29,6 +29,7 @@ struct Comfort {
 class FirstPerson {
 public:
     static constexpr float kLean = 0.15f; // metres the head goes from over her feet before they follow
+    static constexpr float kBefore = 1.5f, kLevel = 0.8f, kNearest = 0.38f, kLowest = 0.8f; // metres: before a screen from here on; as high as it from here on; no nearer to it by the stick; no lower for it
     static constexpr float kStanding = 1.57f, kCrouched = 0.95f, kDead = 0.15f; // metres over the feet, as the game's camera; of a stick
 
     // The headset's head in its room: where it is, and its yaw to the left (as OpenXR has it).
@@ -38,7 +39,8 @@ public:
     void begin(float facing, const Head& head) {
         facing_ = facing, from_[0] = head.x, from_[1] = head.y, from_[2] = head.z, was_ = head;
         height_ = 0, wish_[0] = wish_[1] = 0, seen_ = false, on_ = true;
-        for (int k = 0; k < 2; k++) wall_[k] = pull_[k] = 0;
+        for (int k = 0; k < 2; k++) wall_[k] = pull_[k] = near_[k] = 0;
+        before_ = levels_ = false;
     }
     void end() { on_ = false; }
     bool on() const { return on_; }
@@ -60,7 +62,7 @@ public:
         }
         if (!near) { // (put somewhere else: at once)
             for (int k = 0; k < 3; k++) at_[k] = body[k];
-            for (int k = 0; k < 2; k++) wall_[k] = pull_[k] = 0;
+            for (int k = 0; k < 2; k++) wall_[k] = pull_[k] = near_[k] = 0;
         }
         for (int k = 0; k < 3; k++) last_[k] = body[k];
         for (int k = 0; k < 2; k++) moved_[k] = moved[k];
@@ -72,6 +74,24 @@ public:
     void stay() {
         if (!seen_ || std::hypot(at_[0] - last_[0], at_[2] - last_[2]) > 0.9f) return;
         for (int k = 0; k < 2; k++) went_[k] = moved_[k] + double(at_[k * 2] - last_[k * 2]), wall_[k] = pull_[k] = 0;
+    }
+
+    // The terminal's screen ahead (its middle, and the way it faces over x and z), or none: once a frame, before frame(). Close to it the eyes
+    // are as high as it, as in a crouch, and near it the stick takes them on to it from where the game stops her.
+    void screen(const float* at, const float* faces, const Head& head) {
+        bool now = false, level = false;
+        if (at) {
+            float eye[3];
+            eyes(head, eye);
+            const float to[2] = {eye[0] - at[0], eye[2] - at[2]}, out = to[0] * faces[0] + to[1] * faces[1], aside = std::abs(to[0] * faces[1] - to[1] * faces[0]);
+            now = out > 0 && out < (before_ ? kBefore + 0.25f : kBefore) && aside < (before_ ? 0.85f : 0.65f);
+            level = now && out < (levels_ ? kLevel + 0.1f : kLevel) && aside < (levels_ ? 0.55f : 0.45f);
+            for (int k = 0; k < 2; k++) faces_[k] = faces[k];
+            before_by_ = out;
+            // (as high as it from how the head is held now: the head's own ups and downs stay its own)
+            if (level && !levels_) level_ = std::max(at[1] - at_[1] - (head.y - from_[1]), kLowest);
+        }
+        before_ = now, levels_ = level;
     }
 
     // How she means to walk, m/s over the world's x and z.
@@ -112,6 +132,12 @@ public:
         // The eyes go at once, and as far as is meant. The game hears how far, and moves her by just that a frame or two
         // later: where she is and what she has yet to be moved by is where they are. Only where she did not go as she was told
         // is there anything to make up for, and that is drawn in as by a spring, which starts and ends gently.
+        // (Before a screen they may be nearer to it than she is: walked back, that is given back first; and elsewhere it goes as she walks.)
+        if (const float nearer = std::hypot(near_[0], near_[1]); nearer > 0) {
+            const float way[2] = {near_[0] / nearer, near_[1] / nearer}, back = std::min(std::max(-(wish_[0] * way[0] + wish_[1] * way[1]) * dt, 0.0f), nearer);
+            const float gives = before_ ? back : std::max(back, std::min(nearer, std::hypot(wish_[0], wish_[1]) * dt));
+            for (int k = 0; k < 2; k++) near_[k] -= way[k] * gives, wish_[k] += dt > 0 ? way[k] * back / dt : 0;
+        }
         for (int k = 0; k < 2; k++) went_[k] += double(wish_[k] * dt);
         // And as one goes by one's own feet: a lean is one's own, further than that she is walked after the head, and wholly under it while
         // the stick walks her. The eyes never feel it: what stops her (a table leant over) does not stop a head. What she could not follow of it
@@ -140,6 +166,10 @@ public:
             pull_[k] = (pull_[k] - kSpring * push) * less;
             at_[k * 2] += led[k];
         }
+        if (const float into = -(wall_[0] * faces_[0] + wall_[1] * faces_[1]) * walks * dt; before_ && into > 0) { // what stops her there does not stop them
+            const float goes = std::min(into, std::max(before_by_ - kNearest, 0.0f));
+            for (int k = 0; k < 2; k++) near_[k] -= faces_[k] * goes;
+        }
         // Without the stick, and nothing else moving her, she is where the head's own steps took her, or a wall let her: the eyes stay.
         since_stick_ = step > 0 ? 0 : since_stick_ + dt;
         carried_ += dt;
@@ -152,7 +182,7 @@ public:
         led_ += one, walked_ += step, most_ = std::max(most_, one);
         if (step == 0) idle_ += one;
         at_[1] += (last_[1] - at_[1]) * (1 - std::exp(-dt / 0.09f));
-        const float height = crouched_ ? kCrouched : kStanding;
+        const float stands = crouched_ ? kCrouched : kStanding, height = levels_ ? std::min(stands, level_) : stands;
         height_ = height_ <= 0 ? height : height_ + (height - height_) * (1 - std::exp(-dt / 0.09f));
         return stepped;
     }
@@ -162,8 +192,9 @@ public:
     float heading(const Head& head) const { return std::remainder(facing_ - head.left, 6.2831853f); }
     // The room's own origin in the game's world: a point (x, y, z) of the room is there + across, y and along.
     void origin(float out[3]) const {
-        out[0] = at_[0] - across(from_[0], from_[2]), out[1] = at_[1] + height_ - from_[1], out[2] = at_[2] - along(from_[0], from_[2]);
+        out[0] = at_[0] + near_[0] - across(from_[0], from_[2]), out[1] = at_[1] + height_ - from_[1], out[2] = at_[2] + near_[1] - along(from_[0], from_[2]);
     }
+    void eyes(const Head& head, float out[3]) const { origin(out), out[0] += across(head.x, head.z), out[1] += head.y, out[2] += along(head.x, head.z); }
     float across(float x, float z) const { return std::cos(facing_) * x - std::sin(facing_) * z; }  // the world's x
     float along(float x, float z) const { return -std::sin(facing_) * x - std::cos(facing_) * z; }  // the world's z
 
@@ -185,6 +216,8 @@ private:
     float into_wall(const float v[2]) const { const float w = std::hypot(wall_[0], wall_[1]); return w > 0.001f ? std::max((v[0] * wall_[0] + v[1] * wall_[1]) / w, 0.0f) : 0; }
 
     float wall_[2] = {};                  // what she does not go through: the way into it, as long as the share of a step into it that it takes
+    float near_[2] = {}, faces_[2] = {}, before_by_ = 0, level_ = 0; // how much nearer to a screen the eyes are than she lets them; that screen
+    bool before_ = false, levels_ = false;
     float pull_[2] = {};                  // m/s: how fast what is off is being made up for
     bool on_ = false, seen_ = false, held_ = false, crouched_ = false;
 };

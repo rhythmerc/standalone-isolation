@@ -1,8 +1,7 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 // Space warp's motion and depth (Temporal::motion) from the frame's depths: what stands still was where its depth says, the
-// rest where the picture of what moved says. The nearest thing within a texel around is taken, so that the warp stretches what is behind an
-// edge and not the edge (open-ac's docs/SPACE_WARP.md).
+// rest where the picture of what moved says.
 layout(location = 0) flat in int v_layer;
 layout(location = 1) in vec2 v_ndc;
 layout(set = 2, binding = 0) uniform highp sampler2DArray u_color; // alpha: the depth (reversed: 0 nothing drawn)
@@ -19,19 +18,12 @@ layout(location = 0) out vec4 o_motion;
 
 void main() {
     const vec2 uv = gl_FragCoord.xy * texel.xy;
-    float depth = 0.0;
-    for (int y = -1; y <= 1; ++y)
-        for (int x = -1; x <= 1; ++x) {
-            const vec4 d = textureGather(u_color, vec3(clamp(part.xy + (uv + vec2(x, y) * texel.xy * 0.75) * part.zw, inside.xy, inside.zw), float(v_layer)), 3);
-            depth = max(depth, max(max(d.x, d.y), max(d.z, d.w)));
-        }
+    const vec4 d = textureGather(u_color, vec3(clamp(part.xy + uv * part.zw, inside.xy, inside.zw), float(v_layer)), 3);
+    float depth = max(max(d.x, d.y), max(d.z, d.w));
     const vec4 last = was_at[v_layer] * vec4(v_ndc, depth, 1.0);
     const vec3 now = vec3(v_ndc, depth), still = last.xyz / last.w;
     vec3 there = still;
-    if (movers.x > 0.0 && depth > 0.0)
-        for (int y = -1; y <= 1 && there == still; ++y)
-            for (int x = -1; x <= 1 && there == still; ++x)
-                there = moved_from(u_movers, movers, uv + vec2(x, y) * texel.xy * 0.75, float(v_layer), now, still);
+    if (movers.x > 0.0 && depth > 0.0) there = moved_from(u_movers, movers, uv, float(v_layer), now, still);
     // What is seen through moves in front with a depth of its own, which the frame has not: the warp takes it as solid, or it smears what is behind.
     if (movers.x > 0.0) {
         const vec4 front = texelFetch(u_movers, ivec3(clamp(uv * movers.xy, vec2(0.0), movers.xy - 1.0), v_layer), 0);

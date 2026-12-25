@@ -61,6 +61,14 @@ HandRig::Fingers HandRig::fingers(int hand, const float (&bent)[5][3], float acr
     return out;
 }
 
+gr::Vec3 HandRig::tip(int hand, const HandPose& held, int finger) const {
+    const Hand& rest = hands_[hand];
+    const gr::Vec3 ahead = gr::normalize(held.ahead), thumb = gr::normalize(held.thumb - ahead * gr::dot(held.thumb, ahead)), palm = gr::cross(ahead, thumb) * (hand ? 1.0f : -1.0f); // (as `pose` has them)
+    const float straight[5][3] = {};
+    const gr::Vec3 v = fingers(hand, straight, 0).at[finger][3] - rest.middle;
+    return held.at + (ahead * gr::dot(rest.ahead, v) + thumb * gr::dot(rest.thumb, v) + palm * gr::dot(rest.palm, v)) * held.size;
+}
+
 bool HandRig::of_hands(const Mesh& mesh) {
     if (mesh.bones.empty()) return false;
     for (size_t v = 0; v < mesh.bones.size(); v++) for (size_t k = 0; k < 4; k++) {

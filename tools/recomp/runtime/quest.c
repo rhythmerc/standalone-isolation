@@ -164,6 +164,13 @@ uint64_t guest_call(uint64_t to, uint64_t a, uint64_t b, uint64_t c) {
     return saved[0];
 }
 
+uint64_t guest_call_with(uint64_t to, const uint64_t with[8]) {
+    uint64_t saved[26] = {0}, none[8] = {0};
+    memcpy(saved, with, 64);
+    iso_enter_c(saved, to, none);
+    return saved[0];
+}
+
 // ---- when it goes wrong ----
 static _Unwind_Reason_Code each(struct _Unwind_Context* at, void* left) {
     Dl_info d = {0};
@@ -238,11 +245,20 @@ static struct { void (*original)(CPU*); void (*before)(void); void (*after)(void
 static int arounds;
 static _Thread_local uint64_t first;
 uint64_t guest_first(void) { return first; }
+// What of ours the game's code comes to may call the game again: that goes below what the code has on its stack.
+static void ours(CPU* c, void (*what)(void)) {
+    if (!what) return;
+    Thread* const me = thread_of(c->rsp);
+    const uint64_t was = me->free;
+    me->free = c->rsp;
+    what();
+    me->free = was;
+}
 static void go_around(CPU* c, int i) {
     first = c->rdi;
-    if (around[i].before) around[i].before();
+    ours(c, around[i].before);
     around[i].original(c);
-    if (around[i].after) around[i].after();
+    ours(c, around[i].after);
 }
 #define AROUND(i) static void around_##i(CPU* c) { go_around(c, i); }
 #define TEN(t) AROUND(t##0) AROUND(t##1) AROUND(t##2) AROUND(t##3) AROUND(t##4) AROUND(t##5) AROUND(t##6) AROUND(t##7) AROUND(t##8) AROUND(t##9)
@@ -250,7 +266,7 @@ static void go_around(CPU* c, int i) {
 TEN(1) TEN(2) TEN(3) TEN(4) TEN(5) TEN(6) TEN(7) TEN(8) TEN(9) TEN(10)
 static void nothing(CPU* c) { c->rax = 0; }
 static void (*other_way[10])(void);
-#define OTHER(i) static void other_##i(CPU* c) { const CPU was = *c; other_way[i](); *c = was, c->rax = 0; }
+#define OTHER(i) static void other_##i(CPU* c) { const CPU was = *c; ours(c, other_way[i]); *c = was, c->rax = 0; }
 OTHER(0) OTHER(1) OTHER(2) OTHER(3)
 int guest_around(uint64_t to, void (*before)(void), void (*after)(void)) {
     static void (*const slots[MOST_AROUND])(CPU*) = {TENS(1), TENS(2), TENS(3), TENS(4), TENS(5), TENS(6), TENS(7), TENS(8), TENS(9), TENS(10)};

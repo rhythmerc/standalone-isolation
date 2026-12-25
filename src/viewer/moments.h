@@ -8,6 +8,7 @@
 #include "viewer/card.h"
 #include "viewer/first_person.h"
 #include "viewer/glow.h"
+#include "viewer/screen.h"
 #include "viewer/things.h"
 
 #include <cmath>
@@ -27,6 +28,7 @@ public:
     void scene(LiveFrame& frame, const LiveLists& lists, const Comfort& comfort) {
         const bool own = frame.flags & LIVE_FIRST_PERSON;
         const std::string level = frame.level;
+        terminal_ = frame.terminal;
         // Another level, or a save loaded: all of it anew. (Whatever is said of loads: she is in her pod only as the game begins.)
         const bool pod = !own && level.starts_with("Production/BSP_Torrens") && std::hypot(frame.eye[0] - 2.69f, frame.eye[1] - 8.02f, frame.eye[2] - 12.53f) < 0.03f;
         if (level != level_ || frame.loads != loads_ || (pod && woke_ && up_)) std::printf("moment: begun anew, load %u\n", frame.loads), begin(), level_ = level, loads_ = frame.loads;
@@ -112,9 +114,9 @@ public:
     const CardThing& card_thing() const { return takes_; }
     // How much what is pointed at glows now; `use`: what of the game's that is (LIVE_USES).
     float glow(float dt, uint32_t use) { glow_.frame(dt, card_.state() == CardReader::In ? -1 : aimed_ || things_.shows_any() ? 1 << 20 : int(use) - 1); return glow_.now(); }
-    bool busy(int hand) const { return things_.held(hand) >= 0 || things_.near(hand) >= 0 || card_.holder() == hand || (card_.state() == CardReader::Ready && near_[hand]); }
+    bool busy(int hand) const { return things_.held(hand) >= 0 || things_.near(hand) >= 0 || card_.holder() == hand || (card_.state() == CardReader::Ready && (near_[hand] || to_card_[hand])); }
 
-    struct Hand { bool is = false; Stand at; float trigger = 0, grip = 0; gr::Vec3 from, along; }; // OpenXR's grip, in the game's world; its aim: from where, and which way
+    struct Hand { bool is = false; Stand at; float trigger = 0, grip = 0; gr::Vec3 from, along; bool press = false; }; // OpenXR's grip, in the game's world; its aim: from where, and which way
     struct Buzz { int hand = -1; float strength = 0, seconds = 0; };
     // Her hands and what they do, before the level is drawn. `free`: she is in control. The strongest buzz to be felt.
     Buzz hands(LevelRenderer& level, float dt, const Hand (&given)[2], const gr::Vec3& eye, const gr::Vec3& looks, bool free, bool shown, const Comfort& comfort) {
@@ -161,9 +163,10 @@ public:
         CardReader::Hand holds[2];
         aimed_ = false;
         for (int h = 0; h < 2; h++) {
-            holds[h] = {hand[h].is, hand[h].at, hand[h].grip};
             near_[h] = hand[h].is && card_.state() == CardReader::Ready && gr::length(hand[h].at.at - card_.card().at) < 0.16f;
-            if (const gr::Vec3 to = card_.card().at - hand[h].from; hand[h].is && card_.state() == CardReader::Ready) aimed_ |= near_[h] || gr::dot(to, hand[h].along) > 0.95f * gr::length(to); // (18 degrees)
+            to_card_[h] = hand[h].is && card_.state() == CardReader::Ready && !near_[h] && points_at_card(hand[h].from, hand[h].along, eye, h);
+            aimed_ |= near_[h] || to_card_[h];
+            holds[h] = {hand[h].is, hand[h].at, hand[h].grip, near_[h] || to_card_[h]}; // (what glows is what a grip takes)
         }
         const CardReader::Said said = card_.frame(dt, near, holds);
         if (said.buzz > 0) buzz = {said.hand, 0.08f + 0.22f * said.buzz, 0.03f};
@@ -180,6 +183,7 @@ public:
             }
         }
         if (const int took = things(level, dt, hand, eye, free && comfort.things, comfort.hand_size); took && buzz.hand < 0) buzz = {took >> 1, 0.35f, 0.02f};
+        if (const int touched = screen(level, dt, hand, eye, free && comfort.hands, comfort.hand_size); touched && buzz.hand < 0) buzz = {touched - 1, 0.5f, 0.025f};
         const float quick = 1 - std::exp(-dt / 0.04f);
         for (int h = 0; h < 2; h++) {
             const bool has = card_.holder() == h;
@@ -187,9 +191,13 @@ public:
             HandPose& to = level.hands[h];
             to.is = shown && comfort.hands && hand[h].is;
             to.size = comfort.hand_size;
-            to.at = at.at, to.ahead = at.y * -1.0f, to.thumb = at.z * -1.0f;
+            to.at = at.at + (has ? gr::Vec3{} : screen_.back(h)), to.ahead = at.y * -1.0f, to.thumb = at.z * -1.0f;
             const float grip = has ? 1.0f : hand[h].grip, point = has ? 1.0f : std::max(hand[h].trigger, hand[h].trigger > 0.05f ? grip : 0.0f);
-            const float wants[5] = {has ? 1.0f : 0.15f + 0.65f * std::max(grip, 0.5f * hand[h].trigger), 0.12f + 0.88f * point, 0.18f + 0.82f * grip, 0.22f + 0.78f * grip, 0.26f + 0.74f * grip};
+            float wants[5] = {has ? 1.0f : 0.15f + 0.65f * std::max(grip, 0.5f * hand[h].trigger), 0.12f + 0.88f * point, 0.18f + 0.82f * grip, 0.22f + 0.78f * grip, 0.26f + 0.74f * grip};
+            if (const float p = has ? 0 : screen_.points(h); p > 0) { // the first finger stretched out, the others closed
+                constexpr float kPointing[5] = {0.7f, 0.0f, 0.85f, 0.9f, 0.9f};
+                for (int f = 0; f < 5; f++) wants[f] += (kPointing[f] - wants[f]) * p;
+            }
             if (const int t = things_.held(h); t >= 0) { // as far as it lets them
                 const gr::Vec3& half = things_.all[size_t(t)].half;
                 const float closed = std::clamp(1.05f - std::min({half.x, half.y, half.z}) * 2 / 0.11f, 0.3f, 0.95f);
@@ -204,13 +212,78 @@ public:
         return buzz;
     }
 
+    // The terminal's screen: a ray goes to that.
+    const ScreenHands& screen() const { return screen_; }
+    bool at_screen() const { return screen_.state() > 0 && terminal_.state; }        // its button and stick are the terminal's
+    const gr::Vec3& touched_at() const { return touched_at_; }
+    uint32_t touched() const { return touched_; }                                    // how many times a terminal that is off was
+    const std::pair<int, int>& film() const { return shows_; }                        // what is on it; index below 0: nothing yet
+    ScreenMarks marks() const {
+        ScreenMarks m;
+        if (shows_.second < 0 || terminal_.state != 2) return m;
+        m.x = screen_.x(), m.y = screen_.y(), m.cursor = screen_.hand() < 0 ? 0 : screen_.cursor();
+        if (screen_.lights() && terminal_.over == 1 && terminal_.box[0] > 250 && terminal_.page == 1) std::copy_n(terminal_.box, 4, m.box.begin()); // (folders and keys shine by themselves)
+        return m;
+    }
+
+    // The terminal's screen nearest to the eyes, for them to be level with (FirstPerson::screen): its middle, and the way it faces.
+    static bool faces_screen(const LevelRenderer& level, const gr::Vec3& eye, float at[3], float out[2]) {
+        const LevelRenderer::Screen* best = nullptr;
+        float nearest = 2.6f;
+        for (const LevelRenderer::Screen& s : level.screens())
+            if (const float away = gr::length(level.screen_at(s) - eye); away < nearest && level.screen_shown(s)) nearest = away, best = &s;
+        if (!best) return false;
+        std::vector<LevelRenderer::ScreenTriangle> all;
+        level.screen_triangles(*best, all);
+        gr::Vec3 faces{};
+        for (const auto& t : all) { // (whichever way its corners go round: as its picture is seen the right way round)
+            const gr::Vec3 a = t.at[1] - t.at[0], b = t.at[2] - t.at[0], n{a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+            const float u = (t.uv[1][0] - t.uv[0][0]) * (t.uv[2][1] - t.uv[0][1]) - (t.uv[1][1] - t.uv[0][1]) * (t.uv[2][0] - t.uv[0][0]);
+            faces = faces + n * (u < 0 ? -1.0f : 1.0f);
+        }
+        const float flat = std::hypot(faces.x, faces.z);
+        if (!(flat > 0)) return false;
+        const gr::Vec3 middle = level.screen_at(*best);
+        at[0] = middle.x, at[1] = middle.y, at[2] = middle.z, out[0] = faces.x / flat, out[1] = faces.z / flat;
+        return true;
+    }
+
     // --orders "card": a hand of its own takes the card and puts it in, to try all of it with nobody there.
     void try_card() { acts_ = 0; }
 
 private:
+    // The screen she is at: the running terminal's, or one that is off and near enough to touch. The hand (1, 2) whose finger has just touched it.
+    int screen(LevelRenderer& level, float dt, const Hand (&hand)[2], const gr::Vec3& eye, bool free, float size) {
+        const bool on = terminal_.state == 2;
+        const LevelRenderer::Screen* best = nullptr;
+        const gr::Vec3 about = terminal_.state ? gr::Vec3{terminal_.at[0], terminal_.at[1], terminal_.at[2]} : eye;
+        float nearest = terminal_.state ? 0.7f : 1.3f;
+        shows_ = {0, -1};
+        if (free) for (const LevelRenderer::Screen& s : level.screens()) {
+            const float away = gr::length(level.screen_at(s) - about);
+            if (away < nearest && level.screen_shown(s)) nearest = away, best = &s;
+        }
+        glass_.clear();
+        if (best) {
+            level.screen_triangles(*best, found_);
+            for (const auto& t : found_) glass_.push_back({t.at, t.uv});
+            if (terminal_.state) shows_ = level.screen_film(*best);
+        }
+        ScreenHands::Hand hands[2];
+        for (int h = 0; h < 2; h++) {
+            HandPose as;
+            as.is = hand[h].is, as.at = hand[h].at.at, as.ahead = hand[h].at.y * -1.0f, as.thumb = hand[h].at.z * -1.0f, as.size = size;
+            hands[h] = {hand[h].is, things_.held(h) < 0 && card_.holder() != h, hand[h].press, hand[h].from, hand[h].along, hand[h].at.at};
+            if (hand[h].is && level.hand_rig().ready() && best) hands[h].tip = level.hand_rig().tip(h, as, 1);
+        }
+        screen_.frame(dt, glass_, eye, on, hands);
+        if (screen_.tapped() && !terminal_.state) touched_++, touched_at_ = screen_.end(), std::printf("moment: a terminal touched\n");
+        return screen_.tapped() ? screen_.tapper() + 1 : 0;
+    }
     void begin() {
         blink_.reset(), lid_.reset(), used_.clear(), first_ = {};
         woke_ = dressing_ = dressed_ = keeps_ = stands_ = up_ = was_first_ = stays_ = scripted_ = back_ = was_own_ = here_ = false;
+        screen_.clear();
         card_ = {}, slot_ = spent_ = -1, press_ = 0, things_.clear(), based_.clear();
     }
     // Loose things: where the hands have them, or where they fell. True for a hand (1, 2) that has just taken one.
@@ -226,7 +299,7 @@ private:
         }
         fit(level, eye, hand, size);
         Things::Hand holds[2];
-        for (int h = 0; h < 2; h++) holds[h] = {hand[h].is, free && !near_[h] && card_.holder() != h, hand[h].at, hand[h].grip, hand[h].from, hand[h].along};
+        for (int h = 0; h < 2; h++) holds[h] = {hand[h].is, free && !near_[h] && card_.holder() != h, hand[h].at, hand[h].grip, hand[h].from, hand[h].along, to_card_[h]};
         const int took = things_.frame(dt, holds, eye, [&](const gr::Vec3& at, float radius, std::vector<Things::Triangle>& out) { level.solid_near(at, radius, out); });
         for (size_t i = 0; i < loose.size(); i++) {
             const Things::Thing& t = things_.all[i];
@@ -314,6 +387,13 @@ private:
     Blink blink_;
     Moved lid_;
     LiveFrame first_{};
+    ScreenHands screen_;
+    std::vector<ScreenHands::Triangle> glass_;
+    std::vector<LevelRenderer::ScreenTriangle> found_;
+    std::pair<int, int> shows_{0, -1};
+    LiveTerminal terminal_{};
+    uint32_t touched_ = 0;
+    gr::Vec3 touched_at_;
     uint32_t loads_ = 0;
     bool up_ = false; // she has been herself since
     std::string level_;
@@ -323,7 +403,15 @@ private:
     int turned_ = 0;
     float opens_ = 0; // seconds the locker has been at it
     Glow glow_;
-    bool aimed_ = false; // a hand points at the card
+    // A hand with nothing in it points at the card, from the slot's side of the wall, and at no loose thing straighter.
+    bool points_at_card(const gr::Vec3& from, const gr::Vec3& along, const gr::Vec3& eye, int h) const {
+        if (things_.held(h) >= 0 || things_.touches(h) || !card_.faces(eye)) return false;
+        const auto straight = [&](const gr::Vec3& at) { const gr::Vec3 to = at - from; return gr::dot(to, along) / std::max(gr::length(to), 1e-4f); };
+        const float card = straight(card_.card().at);
+        const int t = things_.points(h);
+        return card > 0.95f && (t < 0 || straight(things_.all[size_t(t)].at().at) <= card); // (18 degrees)
+    }
+    bool aimed_ = false, to_card_[2] = {}; // a hand points at the card, or is at it; each hand: from afar
     CardThing takes_;
     CardReader card_;
     Things things_;

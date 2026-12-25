@@ -4,8 +4,10 @@
 extern "C" {
 #include "../tools/recomp/runtime/scene.h"
 #include "../tools/recomp/runtime/own_view.h"
+#include "../tools/recomp/runtime/terminal.h"
 }
 
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -100,7 +102,7 @@ TEST(uses_are_what_the_hand_points_at_and_the_eyes_could_reach) {
     constexpr uint64_t kGame = World::kHeap + 0xB0000, kAll = kGame + 0x200, kList = kGame + 0x400, kPlayer = kGame + 0x1000, kCameras = kGame + 0x3000, kFollow = kGame + 0x4000, kUses = World::kHeap + 0xC0000;
     constexpr uint64_t kEyes = World::kHeap + 0x1000, kGlows = kGame + 0x5000;
     const uint32_t loads = own_loads();
-    own_view_look();
+    own_drawn(100);
     w.put(0x4024F60, kGame), w.put(kGame + 0x10, kAll), w.put(kAll + 0x108, uint32_t(1)), w.put(kAll + 0x100, kList), w.put(kList, kPlayer);
     w.put(0x4024F40, kGame + 0x6000), w.put(kGame + 0xB0, kCameras), w.put(kCameras + 0x350, kFollow), w.put(kCameras + 0x348, kFollow);
     w.put(0x4024C60, kUses);
@@ -153,10 +155,39 @@ TEST(uses_are_what_the_hand_points_at_and_the_eyes_could_reach) {
     h.on = 0, game_head(&h), own_uses(); // (no headset: the game's own way)
     CHECK(own_used() == 0 && is(3) == 0x97 && is(9) == 7);
     own_uses_after();
-    // A save loaded: she is gone and there again.
-    own_view_look(), own_view_look();
+    // A save loaded: no world for seconds, then her again, as another or the same. As she has dressed she is another at once: that is none.
+    own_drawn(101), own_drawn(101.03);
     CHECK(own_loads() == loads + 1);
-    w.put(kAll + 0x108, uint32_t(0)), own_view_look(), w.put(kAll + 0x108, uint32_t(1)), own_view_look();
+    w.put(kList, kPlayer + 0x1000), own_drawn(101.06);
+    CHECK(own_loads() == loads + 1);
+    w.put(kAll + 0x108, uint32_t(0)), own_drawn(101.1), w.put(kAll + 0x108, uint32_t(1)), own_drawn(101.2);
+    CHECK(own_loads() == loads + 1);
+    w.put(kList, kPlayer), own_drawn(106);
     CHECK(own_loads() == loads + 2);
-    w.put(0x4024F60, uint64_t(0)), w.put(0x4024C60, uint64_t(0)), own_view_look();
+    own_drawn(116); // (the game was put aside: she is the same)
+    CHECK(own_loads() == loads + 2);
+    w.put(kAll + 0x108, uint32_t(0)), own_drawn(117), w.put(kAll + 0x108, uint32_t(1)), own_drawn(121);
+    CHECK(own_loads() == loads + 3);
+    w.put(0x4024F60, uint64_t(0)), w.put(0x4024C60, uint64_t(0));
+}
+
+// A script whose links are as those of the terminals': what plays the animation and moves the camera goes elsewhere, the rest stays.
+TEST(terminals_are_used_without_their_animation) {
+    std::vector<uint8_t> data(3); // (what is before need not end on four bytes; its own begin so)
+    data.resize(4);
+    auto link = [&](uint32_t from, uint32_t when, uint32_t to, uint32_t kind, uint32_t what, uint32_t script = 0x985DE9EE) {
+        const uint32_t v[8] = {script, uint32_t(data.size()), from, 77, when, to, kind, what};
+        data.resize(data.size() + 32), std::memcpy(data.data() + data.size() - 32, v, 32);
+        return data.size() - 32;
+    };
+    auto end = [&](size_t at) { std::array<uint32_t, 3> e; std::memcpy(e.data(), data.data() + at + 20, 12); return e; };
+    const size_t animation = link(0x023A6349, 0x830C2104, 0x93F931EA, 1, 2), camera = link(0x023A6349, 0x830C2104, 0x1A05FEAE, 3, 4), film = link(0x023A6349, 0x830C2104, 0x7D45F8A8, 5, 6);
+    link(0x46B702F4, 20, 0x2FDD8C40, 7, 21); // (that it is asked for is another matter)
+    const size_t flag = link(0x023A6349, 0x830C2104, 0x2FDD8C40, 7, 0xD2B3CC2B), out = link(0x46B702F4, 0xE99B26F6, 0x5316FCA4, 9, 10), stop = link(0x46B702F4, 0xE99B26F6, 0x93F931EA, 1, 11);
+    link(0x93F931EA, 12, 0x7C68AF63, 13, 14), link(0xD450D3A0, 15, 0x023A6349, 16, 0x2B1E8456);
+    const size_t other = link(0x023A6349, 0x830C2104, 0x93F931EA, 1, 2, 0x11111111);
+    CHECK(terminal_script(data.data(), data.size()) == 4);
+    using E = std::array<uint32_t, 3>;
+    CHECK((end(animation) == E{0x2FDD8C40, 7, 0xD2B3CC2B}) && (end(camera) == E{0x2FDD8C40, 7, 0xD2B3CC2B}) && (end(film) == E{0x7D45F8A8, 5, 6}) && (end(flag) == E{0x2FDD8C40, 7, 0xD2B3CC2B}));
+    CHECK((end(out) == E{0x023A6349, 16, 0x2B1E8456}) && (end(stop) == E{0x7C68AF63, 13, 14}) && (end(other) == E{0x93F931EA, 1, 2}));
 }
