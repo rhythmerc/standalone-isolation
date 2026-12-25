@@ -6,7 +6,7 @@ Or, for the headset, one of the libraries it comes with (image.py: LIBRARIES).
 
 Everything written is derived from the game: it goes to an ignored folder and stays there.
 """
-import argparse, bisect, collections, concurrent.futures, os, re, struct, subprocess, sys, time
+import argparse, bisect, collections, concurrent.futures, multiprocessing, os, re, struct, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from capstone.x86 import X86_OP_IMM
 from image import Image
@@ -57,6 +57,15 @@ def add_unlisted(lifter):
         if len(starts) == len(order): break
     return len(order)
 
+def begin(args, by_file, sizes):
+    """In each process that writes: what it works from (they are started afresh, as Windows has no other way)."""
+    global a, groups, lifter, imports, CLAMP
+    a, groups = args, by_file
+    lifter = GameLifter(Image(a.binary))
+    lifter.whole, lifter.sizes = True, sizes
+    imports = lifter.image.imports()
+    CLAMP = PRELUDE.splitlines()[-1] + '\n'
+
 def write(k):
     out = [], collections.Counter(), []
     needed = set()
@@ -69,7 +78,7 @@ def write(k):
     path = os.path.join(a.out, 'src', 'part%04d.c' % k)
     uses = any(w in t for t in out[0] for w in ('mm64[', 'sse_psadbw', 'sse_palignr', 'sse_mpsadbw'))
     text = '#include "guest.h"\n' + ('#include "mmx.h"\n' if uses else '') + CLAMP + ''.join('void M_%X(CPU*);\n' % v for v in sorted(needed)) + '\n'.join(out[0])
-    if not os.path.exists(path) or open(path).read() != text:
+    if not os.path.exists(path) or open(path).read() != text: # (else its object stands)
         with open(path, 'w') as f: f.write(text)
     return out[1]
 
@@ -79,20 +88,22 @@ def compile_one(k):
     includes = ['guest.h', 'memory.h', 'vectors.h'] + ['x87.h'] * ('X87 ' in text or 'guest_x87' in text) + ['mmx.h'] * ('"mmx.h"' in text)
     newest = max(os.path.getmtime(p) for p in [source, *(os.path.join(HERE, 'runtime', h) for h in includes)])
     if os.path.exists(to) and os.path.getmtime(to) > newest: return 0
-    print('.', end='', flush=True)
-    return subprocess.run([a.cc, *FLAGS, *(['-O2'] if 'mmx.h' in includes else []), '-I', RUNTIME, '-I', os.path.join(HERE, 'runtime'), '-c', source, '-o', to]).returncode
+    if not a.count: print('.', end='', flush=True)
+    return subprocess.run([a.cc, *TARGET, *FLAGS, *(['-O2'] if 'mmx.h' in includes else []), '-I', RUNTIME, '-I', os.path.join(HERE, 'runtime'), '-c', source, '-o', to]).returncode
 
 if __name__ == '__main__':
     ap = argparse.ArgumentParser()
     ap.add_argument('binary'); ap.add_argument('out')
     ap.add_argument('--jobs', type=int, default=10); ap.add_argument('--cc', default='clang')
+    ap.add_argument('--target', help='what the compiler is to build for, where its name does not say')
+    ap.add_argument('--count', action='store_true', help='say how many files are done, on a line of its own each time')
     ap.add_argument('--only-files', type=int, help='stop after so many files, to time them')
     a = ap.parse_args()
-    arm64 = 'aarch64' in os.path.basename(a.cc) # for the headset: its CPU has cheap ordered reads and writes, and atomics
+    TARGET = ['--target=' + a.target] if a.target else []
+    arm64 = 'aarch64' in (a.target or os.path.basename(a.cc)) # for the headset: its CPU has cheap ordered reads and writes, and atomics
     if arm64: FLAGS += ['-march=armv8.4-a']
     began = time.time()
     for d in ('src', 'obj'): os.makedirs(os.path.join(a.out, d), exist_ok=True)
-    CLAMP = PRELUDE.splitlines()[-1] + '\n'
     lifter = GameLifter(Image(a.binary))
     lifter.whole = True
     imports = lifter.image.imports()
@@ -104,8 +115,12 @@ if __name__ == '__main__':
     files = [k for k, g in enumerate(groups) if g][:a.only_files]
     largest = sorted(files, key=lambda k: -max(lifter.sizes[v] for v in groups[k])) # (these first: the others fill in beside them)
     print('%d functions (%d not in the unwind tables), %d files, %.0f s' % (len(order), extra, len(files), time.time() - began), flush=True)
-    import multiprocessing
-    with multiprocessing.get_context('fork').Pool(a.jobs) as pool: traps = sum(pool.map(write, largest, chunksize=1), collections.Counter())
+    def counted(results, what):
+        for n, one in enumerate(results, 1):
+            if a.count: print('%s %d %d' % (what, n, len(files)), flush=True)
+            yield one
+    with multiprocessing.get_context('spawn').Pool(a.jobs, begin, (a, groups, lifter.sizes)) as pool:
+        traps = sum(counted(pool.imap_unordered(write, largest), 'lifted'), collections.Counter())
     print('lifted, %.0f s; not translated (each traps if it is reached): %s' % (time.time() - began, dict(traps.most_common())), flush=True)
     table = os.path.join(a.out, 'src', 'table.c')
     with open(table, 'w') as f:
@@ -118,10 +133,10 @@ if __name__ == '__main__':
     with open(table, 'a') as f: # (how runtime/quest.c finds it, in this library or another)
         f.write('typedef struct { uint32_t count; const uint32_t* at; void (*const* lifted)(); const uint64_t *text, *plt; } GuestImage;\n'
                 '__attribute__((visibility("default"))) const GuestImage guest_image = {%d, guest_at, guest_lifted, guest_text, guest_plt};\n' % len(order))
-    with concurrent.futures.ThreadPoolExecutor(a.jobs) as pool: failed = sum(1 for r in pool.map(compile_one, largest) if r)
+    with concurrent.futures.ThreadPoolExecutor(a.jobs) as pool: failed = sum(1 for r in counted(pool.map(compile_one, largest), 'compiled') if r)
     print('compiled, %.0f s; %d files failed' % (time.time() - began, failed), flush=True)
     if failed or a.only_files: sys.exit(failed != 0)
-    objects = [os.path.join(a.out, 'obj', 'part%04d.o' % k) for k in files]
+    objects = ['"%s"' % os.path.join(a.out, 'obj', 'part%04d.o' % k).replace(os.sep, '/') for k in files] # (as compilers read such a list, spaces and all)
     with open(os.path.join(a.out, 'objects'), 'w') as f: f.write('\n'.join(objects))
     if arm64: sys.exit() # (runtime/quest.c is linked with them by itself)
     subprocess.run([a.cc, *FLAGS, '-g', '-shared', '-I', RUNTIME, '-I', os.path.join(HERE, 'runtime'), table, os.path.join(HERE, 'runtime', 'pc.c'),

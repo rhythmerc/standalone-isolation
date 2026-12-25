@@ -101,7 +101,22 @@ static int flags(int v) { // these four have other numbers on ARM
 }
 static int files_named;
 static void (*player_opened)(const char*);
-static void name_file(const char* path) { if (player_opened) player_opened(path); if (files_named) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); SAY("%ld.%ld opens %s\n", (long)t.tv_sec % 10000, t.tv_nsec / 100000000, path); } }
+// ISO_ONLY: not all of its levels are there (tools/setup). As it goes on to one that is not, it ends.
+static char folder[400], game[400];
+static void level_there(void) {
+    static int only = -1;
+    static char was[128];
+    if (only < 0) only = getenv("ISO_ONLY") != NULL;
+    const char* const level = (const char*)(uintptr_t)0x402CCE0; // (docs/SCENE.md)
+    if (!only || !*level || !strncmp(was, level, sizeof was - 1)) return;
+    snprintf(was, sizeof was, "%s", level);
+    char path[600];
+    const size_t start = (size_t)snprintf(path, sizeof path, "%s/share/data/", game);
+    snprintf(path + start, sizeof path - start, "%s", was);
+    for (char* c = path + start; *c; c++) *c = *c == '\\' ? '/' : (char)tolower(*c);
+    if (access(path, F_OK)) SAY("%s is not here: the end\n", was), _exit(0);
+}
+static void name_file(const char* path) { level_there(); if (player_opened) player_opened(path); if (files_named) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); SAY("%ld.%ld opens %s\n", (long)t.tv_sec % 10000, t.tv_nsec / 100000000, path); } }
 // The companies' films at the start, which the game has no way past: once a button is pressed in one, the picture it is at becomes its
 // last, and the game goes on as it does after that. (Its own scenes have a way: A, held.)
 static unsigned (*player_presses)(void);
@@ -323,7 +338,6 @@ static void* my_rawmemchr(const void* from, int c) { return memchr(from, c, SIZE
 static int my_ftime(struct { time_t t; uint16_t ms; int16_t zone, dst; }* to) { struct timespec n; clock_gettime(CLOCK_REALTIME, &n); to->t = n.tv_sec, to->ms = (uint16_t)(n.tv_nsec / 1000000), to->zone = to->dst = 0; return 0; }
 static char* my_gcvt(double v, int digits, char* to) { sprintf(to, "%.*g", digits, v); return to; }
 static int my_popcount(uint64_t v) { return __builtin_popcountll(v); }
-static char folder[400], game[400];
 static void* my_dlopen(const char* name, int how) { // Steam's: the stand-in for it (tools/steam/standin.c)
     char path[512];
     snprintf(path, sizeof path, "%s/libsteam_api.so", folder);

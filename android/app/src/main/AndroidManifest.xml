@@ -32,7 +32,7 @@
     </queries>
 
     <application
-        android:label="@string/app_name"
+        android:label="${label}"
         android:allowBackup="false"
         android:allowNativeHeapPointerTagging="false"
         android:hardwareAccelerated="true"
@@ -47,7 +47,7 @@
         <!-- The viewer -->
         <activity
             android:name="org.standaloneisolation.app.ViewerActivity"
-            android:label="@string/app_name"
+            android:label="${label}"
             android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
             android:alwaysRetainTaskState="true"
             android:launchMode="singleTask"

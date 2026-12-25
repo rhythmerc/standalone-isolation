@@ -1165,6 +1165,8 @@ int main(int argc, char** argv) try {
     std::filesystem::current_path(files);
     std::vector<std::string> lines{"viewer", "--xr"};
     for (const std::string& option : Display{}.options()) lines.push_back(option);
+    std::ifstream bundled(std::filesystem::path(SDL_GetAndroidInternalStoragePath()) / "bundled.txt"); // (a game in the app itself: Bundle.java)
+    for (std::string line; std::getline(bundled, line);) if (!line.empty()) lines.push_back(line);
     std::ifstream kept(kKept); // what the debug panel was left at (args.txt's own come after and win)
     for (std::string line; std::getline(kept, line);) if (!line.empty()) lines.push_back(line);
     std::ifstream args(files / "args.txt");

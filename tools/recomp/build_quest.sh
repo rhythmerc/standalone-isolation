@@ -19,7 +19,7 @@ done
 "$cc" -march=armv8.4-a -O2 -fPIE -pie -rdynamic -fvisibility=hidden "$here/runtime/quest_run.c" "$here/runtime/scene.c" "$here/runtime/own_view.c" "$here/runtime/terminal.c" "$here/runtime/steps.c" -ldl -lm -o "$out/quest_run"
 "$cc" -march=armv8.4-a -O2 -fPIC -shared -DISO_LIBRARY -Wl,-Bsymbolic -Wl,-soname,libgame.so -fvisibility=hidden "$here/runtime/quest_run.c" "$here/runtime/scene.c" "$here/runtime/own_view.c" "$here/runtime/terminal.c" "$here/runtime/steps.c" -ldl -lm -o "$out/libgame.so"
 # What stands in for SDL, curl, Fontconfig and OpenGL, for Steam's library, and the open libraries the game was linked with.
-"$cc" -march=armv8.4-a -O2 -fPIC -shared -Wl,-Bsymbolic -Wl,-soname,libplayer.so "$here/runtime/quest_sdl.c" "$here/runtime/quest_ui.c" -lEGL -lGLESv3 -landroid -lm -o "$out/libplayer.so"
+"$cc" -march=armv8.4-a -O2 -fPIC -shared -Wl,-Bsymbolic -Wl,-soname,libplayer.so "$here/runtime/quest_sdl.c" "$here/runtime/quest_ui.c" -lEGL -lGLESv3 -landroid -laaudio -llog -lm -o "$out/libplayer.so"
 "$cc" -O2 -fPIC -shared -Wl,-soname,libsteam_api.so "$here/../steam/standin.c" -lm -o "$out/libsteam_api.so"
 JOBS=$jobs "$here/libraries.sh" "$(cd "$(dirname "$cc")/../../../../.." && pwd)" "$out/open"
 cp "$out/open/libopen.so" "$out/"

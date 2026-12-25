@@ -1,5 +1,6 @@
 // libsteam_api.so for where there is no Steam (the headset). It answers what the game asks from the record made by
-// `iso_steam owned` (signed in to the player's own account) or by owned.c (with Steam running). Without a record it says that Steam is not there, and the game leaves by itself.
+// the PC's setup (tools/setup, from the player's own copy), by
+// `iso_steam owned` (signed in to their own account) or by owned.c (with Steam running). Without a record it says that Steam is not there, and the game leaves by itself.
 // It is offline: no friends, leaderboards or achievements, and what the game saves to the cloud is kept in a folder: ISO_SAVES,
 // else <XDG_DATA_HOME, or ~/.local/share>/standalone-isolation/saves. Only the calls the game looks up are here.
 // The record: ISO_OWNED, else owned.txt beside this library. ISO_STEAM_LOG=1 prints each call that has no answer here.
@@ -39,7 +40,7 @@ static void look(void) {
         snprintf(path, sizeof path, "%.*sowned.txt", slash ? (int)(slash + 1 - me.dli_fname) : 0, me.dli_fname);
     }
     FILE* f = fopen(path, "r");
-    if (!f) { fprintf(stderr, "steam stand-in: no record of ownership (%s): make one with iso_steam owned\n", path); return; }
+    if (!f) { fprintf(stderr, "steam stand-in: no record of ownership (%s)\n", path); return; }
     char line[128];
     while (fgets(line, sizeof line, f)) {
         unsigned n;

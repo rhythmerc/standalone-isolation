@@ -62,6 +62,17 @@ files. They must be there, not on shared storage.
   What is shown is 28 ms behind the controller's reading on average, 31 at most (32 and 57 before).
 - The game's own drawing is left out (`tools/recomp/runtime/steps.c`): `ISO_STEPS=1` measures its steps, `ISO_LEAVE_OUT=none` does all.
 
+### The first level as an app
+
+`tools/setup` makes it from the player's own copy (docs/SETUP.md). The app has the game's files in it: it is for the player's own headset, not
+to be given to anybody. It is an app of its own (`org.standaloneisolation.level1`), with saves of its own, beside the other.
+
+- It takes the opening films, the main menu, `BSP_Torrens` and what they need: 2991 files, 2.7 GB. The sounds are those the level's banks
+  name; of the 47 films behind the menu there are 6, by all the names. No DLC.
+- `Bundle.java` puts them into the app's own folder at the first start, in some 10 seconds.
+- It turns by steps of 30 degrees; the rest is as ever. What the debug panel is set to comes after that and is kept.
+- `ISO_ONLY`: as the game goes on to a level that is not there, it ends.
+
 ### Controllers
 
 The Touch controllers are the gamepad the game expects (`src/viewer/touch_pad.h`), with its own default scheme (`input.xml`):

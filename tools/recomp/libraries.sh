@@ -17,7 +17,7 @@ source "$(dirname "$(readlink -f "$0")")/libraries.txt"
 build() { # <name> [options]
     local name=$1; shift
     cmake -S "$out/src/$name" -B "$out/build/$name" -G "Unix Makefiles" -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 \
-        -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS="-march=armv8.4-a -fPIC" -DBUILD_SHARED_LIBS=OFF -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_INSTALL_PREFIX="$out/usr" -DCMAKE_FIND_ROOT_PATH="$out/usr" -Wno-dev "$@" > "$out/$name.log" 2>&1 &&
+        -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS="-march=armv8.4-a -fPIC -ffile-prefix-map=$out/=" -DBUILD_SHARED_LIBS=OFF -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_INSTALL_PREFIX="$out/usr" -DCMAKE_FIND_ROOT_PATH="$out/usr" -Wno-dev "$@" > "$out/$name.log" 2>&1 &&
     cmake --build "$out/build/$name" -j "$jobs" >> "$out/$name.log" 2>&1 && cmake --install "$out/build/$name" >> "$out/$name.log" 2>&1 || { tail -15 "$out/$name.log"; return 1; }
 }
 sed -i '/CMAKE_POLICY(SET CMP0026 OLD)/Id' "$out/src/pcre/CMakeLists.txt" # (newer CMakes refuse it; only its tests need it)

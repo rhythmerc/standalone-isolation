@@ -1,6 +1,10 @@
 package org.standaloneisolation.app;
 
+import android.util.Log;
+
 import org.libsdl.app.SDLActivity;
+
+import java.io.File;
 
 /** Hosts the viewer (libmain.so, SDL linked into it). Its options: args.txt in the app's files (docs/QUEST.md). */
 public class ViewerActivity extends SDLActivity {
@@ -30,7 +34,14 @@ public class ViewerActivity extends SDLActivity {
     }
 
     @Override
-    protected void main() {
+    protected void main() { // (a thread of its own)
+        try {
+            Bundle.unpack(new File(getPackageCodePath()), getFilesDir(), getExternalFilesDir(null));
+        } catch (Exception e) {
+            Log.e("standalone-isolation", "the game in this app could not be unpacked", e);
+            finish();
+            return;
+        }
         super.main();
         if (isFinishing() || isDestroyed()) android.os.Process.killProcess(android.os.Process.myPid());
     }

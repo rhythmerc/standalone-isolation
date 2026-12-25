@@ -12,7 +12,9 @@ android {
     compileSdk 35
     ndkVersion '27.0.12077973'
     defaultConfig {
-        applicationId 'org.standaloneisolation.app'
+        // -Pbundle: the app that tools/setup puts the first level in, beside the other
+        applicationId project.hasProperty('bundle') ? 'org.standaloneisolation.level1' : 'org.standaloneisolation.app'
+        manifestPlaceholders = [label: project.hasProperty('bundle') ? 'Isolation: first level' : '@string/app_name']
         minSdk 29
         targetSdk 32
         versionCode 1
