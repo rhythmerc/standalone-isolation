@@ -8,6 +8,7 @@
 #include "viewer/game_host.h"
 #include "viewer/screen_place.h"
 #include "viewer/first_person.h"
+#include "viewer/moments.h"
 #include "viewer/touch_pad.h"
 #if GT3R_XR
 #include "xr/xr_session.h"
@@ -32,7 +33,7 @@ using namespace iso;
 namespace {
 constexpr const char* kKept = "display.txt"; // (the Quest app's, in its files)
 
-struct Options { std::filesystem::path level; std::string shot, live, game, player; std::vector<std::string> game_settings; std::string press, go, orders; int live_at = 0, live_run = 0; bool movers = true; gr::Vec3 at; float heading = 0, pitch = 0; int width = 1600, height = 900, msaa = 4, frames = 0, foveation = 0; float eye_scale = 1; int check = 0; bool xr = false, half_rate = true; bool taa = false, space_warp = false, check_shimmer = false, panel = false, check_display = false, dynamic = false, check_dynamic = false, made_head = false; bool upscale = false; float dynamic_least = 0.5f, part = 0; Sharpening sharpening = Sharpening::Off; float rcas = 0.5f; bool qsr_quality = true; std::string trace; Comfort comfort; TemporalOptions temporal; Culling culling; int bounce_parts = 8; Look look; ShadowOptions shadows; bool torch = false; int refresh = 72; };
+struct Options { std::filesystem::path level; std::string shot, live, game, player; std::vector<std::string> game_settings; std::string press, go, orders, try_hands; int live_at = 0, live_run = 0; bool movers = true; gr::Vec3 at; float heading = 0, pitch = 0; int width = 1600, height = 900, msaa = 4, frames = 0, foveation = 0; float eye_scale = 1; int check = 0; bool xr = false, half_rate = true; bool taa = false, space_warp = false, check_shimmer = false, panel = false, check_display = false, dynamic = false, check_dynamic = false, made_head = false; bool upscale = false; float dynamic_least = 0.5f, part = 0; Sharpening sharpening = Sharpening::Off; float rcas = 0.5f; bool qsr_quality = true; std::string trace; Comfort comfort; TemporalOptions temporal; Culling culling; int bounce_parts = 8; Look look; ShadowOptions shadows; bool torch = false; int refresh = 72; };
 
 Options read_options(int argc, char** argv) {
     Options o;
@@ -110,6 +111,13 @@ Options read_options(int argc, char** argv) {
         else if (a == "--refresh") o.refresh = std::atoi(next());
         else if (a == "--body") o.comfort.body = true;
         else if (a == "--no-body") o.comfort.body = false;
+        else if (a == "--hands") o.comfort.hands = true;
+        else if (a == "--no-hands") o.comfort.hands = false;
+        else if (a == "--blink") o.comfort.blink = true;
+        else if (a == "--no-blink") o.comfort.blink = false;
+        else if (a == "--cards") o.comfort.cards = true;
+        else if (a == "--no-cards") o.comfort.cards = false;
+        else if (a == "--try-hands") o.try_hands = next(); // (without a headset: the left and the right hand before the eyes, their fingers bent so far, and a card in the right, so opaque: "0,1,0.4")
         else if (a == "--albedo") o.look.albedo = true;
         else if (a == "--bounce") o.look.bounce = std::strtof(next(), nullptr);
         else if (a == "--bounce-ambient") o.look.bounce_ambient = std::strtof(next(), nullptr);
@@ -360,6 +368,7 @@ int run_headset(Options& o) {
     int scenes = 0;
     double follow_ms = 0;
     FirstPerson person;
+    Moments moments;
     std::FILE* const trace = o.trace.empty() ? nullptr : std::fopen(o.trace.c_str(), "w");
     FirstPerson::Head scripted; // where the head was as the game's own camera took over: that looks from there
     // Everything is drawn through this, with its blending or not: space warp and the sharpening come from it too.
@@ -473,6 +482,7 @@ int run_headset(Options& o) {
                 Options as = read_options(int(given.size()), given.data());
                 wanted = display_of(as);
             }
+            else if (line == "card") moments.try_card();
             else if (line.starts_with("press ")) ordered = Presses(line.substr(6)), ordered_since = now;
             std::printf("--orders: %s\n", line.c_str());
         } catch (const std::exception& error) { std::printf("--orders: %s\n", error.what()); }
@@ -555,6 +565,8 @@ int run_headset(Options& o) {
                 all.axes[2] = all.axes[3] = 0;
             }
             if (person.on() && way_at < way.size() && seconds > stay_until) all.axes[1] = -32767; // (--go: the game waits to see the stick pushed)
+            for (int h = 0; h < 2; h++) if (moments.busy(h)) all.buttons &= ~(1u << (9 + h)); // (a grip that takes hold of something of ours)
+            if (moments.presses()) all.buttons |= 1;
             game->pad(panel_open ? Pad{} : all);
         }
         const float turn = game ? 0 : stick(SDL_GAMEPAD_AXIS_RIGHTX);
@@ -577,10 +589,11 @@ int run_headset(Options& o) {
             else turning = std::clamp(off * 2, -1.0f, 1.0f), walk[1] = std::abs(off) < 0.15f ? 1.0f : 0.0f;
         }
         if (game) for (GameHost::Scene& s : game->take()) {
-            const bool own = s.frame.flags & LIVE_FIRST_PERSON;
+            const bool hers = s.frame.flags & LIVE_FIRST_PERSON, own = hers || (moments.stays() && person.on());
+            moments.scene(s.frame, s.lists(), display.comfort);
             if (own && !person.on()) person.begin(s.frame.body[3] + scripted.left, at_head), own_since = double(SDL_GetTicksNS()) / 1e9;
             if (!own && (person.on() || !scenes || SDL_GetTicksNS() - last_scene > 500'000'000)) person.end(), scripted = at_head;
-            if (own) person.scene(s.frame.body, s.frame.eye[1] - s.frame.body[1], s.frame.went);
+            if (hers) person.scene(s.frame.body, s.frame.eye[1] - s.frame.body[1], s.frame.went);
             if (s.frame.heard > 0) { const double age = double(SDL_GetTicksNS()) / 1e9 - s.frame.heard; heard_age += age, heard_most = std::max(heard_most, age), heard_scenes++; }
             live = s.frame, scenes++, last_scene = SDL_GetTicksNS();
             if (live_level != live.level) { // (another level: what it holds is all told again, each object with its new parts)
@@ -610,18 +623,22 @@ int run_headset(Options& o) {
             } else hand_left = at_head.left;
             const FirstPerson::Head by{at_head.x, at_head.y, at_head.z, hand_left};
             const float ahead = person.heading(by), s = std::sin(ahead), c = std::cos(ahead);
+            if (moments.stays()) walk[0] = walk[1] = 0;
             person.wish((c * walk[0] + s * walk[1]) * live.pace, (-s * walk[0] + c * walk[1]) * live.pace);
-            if (person.frame(turning, display.comfort, at_head, dt)) temporal->restart();
-            game->head({1, person.heading(at_head), look_up < 5 ? look_up : head_up, {person.went()[0], person.went()[1]}, double(SDL_GetTicksNS()) / 1e9});
-        } else if (game) game->head({0, 0, 0, {person.went()[0], person.went()[1]}, double(SDL_GetTicksNS()) / 1e9});
+            const bool carries = (live.flags & LIVE_FIRST_PERSON) && !(live.flags & LIVE_PAUSED) && !moments.stays() && (live.doing == 0x10 || live.doing == 0x2E); // (else the game drops a step: own_view.c)
+            if (person.frame(turning, display.comfort, at_head, dt, carries)) temporal->restart();
+            game->head({1, person.heading(at_head), look_up < 5 ? look_up : head_up, {person.went()[0], person.went()[1]}, double(SDL_GetTicksNS()) / 1e9, moments.clock()});
+        } else if (game) game->head({0, 0, 0, {person.went()[0], person.went()[1]}, double(SDL_GetTicksNS()) / 1e9, moments.clock()});
+        if (game && moments.frame(dt, live.flags & LIVE_FIRST_PERSON)) temporal->restart();
+        if (moments.came_back() && person.on()) person.stay();
         if (level) level->own_body = display.comfort.body;
         // A film or a wait: the game draws no world, and neither do we.
-        const bool interface = game && game->interface_shown(), dark = game && interface && SDL_GetTicksNS() - last_scene > 500'000'000;
+        const bool interface = game && game->interface_shown(), film = game && interface && SDL_GetTicksNS() - last_scene > 500'000'000, dark = film || moments.dark();
         if (interface && screen >= 0) {
             const gt3r::xr::Pose at = session->head();
             const gr::Mat4 m = at.matrix();
-            place.frame(std::atan2(m.at(0, 2), m.at(2, 2)), at.pos.x, at.pos.y, at.pos.z, dt, dark != was_dark);
-            was_dark = dark;
+            place.frame(std::atan2(m.at(0, 2), m.at(2, 2)), at.pos.x, at.pos.y, at.pos.z, dt, film != was_dark);
+            was_dark = film;
             constexpr float kAhead = 2.4f, kWidth = 2.9f; // (62 degrees across: whole at a glance, and as sharp as its pixels allow)
             gt3r::xr::Pose pose;
             pose.pos = {place.x(kAhead), place.y(), place.z(kAhead)};
@@ -679,6 +696,14 @@ int run_headset(Options& o) {
                                 to_game.at(2, 0) * p.x + to_game.at(2, 1) * p.y + to_game.at(2, 2) * p.z + to_game.at(2, 3)};
             }
             if (level) {
+                Moments::Hand held[2];
+                for (int h = 0; h < 2; h++) if (gt3r::xr::Pose at; session->hand(h, at)) {
+                    const gr::Mat4 m = to_game * at.matrix();
+                    const auto axis = [&](int c) { return gr::normalize(gr::Vec3{m.at(0, c), m.at(1, c), m.at(2, c)}); };
+                    held[h] = {true, {{m.at(0, 3), m.at(1, 3), m.at(2, 3)}, axis(0), axis(1), axis(2)}, session->trigger(h), session->grip(h)};
+                }
+                const Moments::Buzz buzz = moments.hands(*level, dt, held, (views.eye[0] + views.eye[1]) * 0.5f, person.on() && !moments.stays() && !(live.flags & LIVE_PAUSED) && !panel_open, person.on() && !(live.flags & LIVE_PAUSED), display.comfort);
+                if (buzz.hand >= 0) session->vibrate(buzz.hand, buzz.strength, 0, buzz.seconds);
                 gt3r::xr::Pose hand;
                 if (level->torch_held.is = display.torch && session->aim(1, hand)) {
                     const gr::Mat4 m = to_game * hand.matrix();
@@ -687,6 +712,8 @@ int run_headset(Options& o) {
                     level->torch_held.axes[0] = axis(0, 1), level->torch_held.axes[1] = axis(1, 1), level->torch_held.axes[2] = axis(2, -1);
                 }
             }
+            Look seen = o.look;
+            seen.exposure *= moments.light();
             const Uint64 began = SDL_GetTicksNS();
             auto pass_into = [&](SDL_GPUCommandBuffer* cmd, const Views& drawn_views, SDL_GPUTexture* into) {
                 SDL_GPUColorTargetInfo c{};
@@ -711,7 +738,7 @@ int run_headset(Options& o) {
                 const SDL_GPUViewport view{float(at.x), float(at.y), float(at.w), float(at.h), 0, 1};
                 SDL_SetGPUViewport(pass, &view);
                 SDL_SetGPUScissor(pass, &at);
-                const DrawStats stats = level && !dark ? level->draw(cmd, pass, drawn_views, o.look) : DrawStats{};
+                const DrawStats stats = level && !dark ? level->draw(cmd, pass, drawn_views, seen) : DrawStats{};
                 draws += stats.batches; triangles += stats.triangles; cull_ms += stats.cull_ms;
                 SDL_EndGPURenderPass(pass);
             };
@@ -1103,6 +1130,26 @@ int main(int argc, char** argv) try {
             size_to(o.width, o.height);
             DrawStats stats;
             Views views = view_from(o.at, o.heading, o.pitch, float(o.width) / float(o.height));
+            if (!o.try_hands.empty()) {
+                float bent[2] = {}, card = 0, thumb_out = 0;
+                std::sscanf(o.try_hands.c_str(), "%f,%f,%f,%f", &bent[0], &bent[1], &card, &thumb_out); // (the last: turned about, degrees)
+                const float h = o.heading * 0.0174533f, t = thumb_out * 0.0174533f;
+                const gr::Vec3 ahead{std::sin(h), 0, std::cos(h)}, right{ahead.z, 0, -ahead.x}, up{0, 1, 0};
+                for (int k = 0; k < 2; k++) {
+                    HandPose& to = level.hands[k];
+                    to = {true, o.at + ahead * 0.42f + right * (k ? 0.13f : -0.13f) - up * 0.1f, ahead, up * std::cos(t) + right * std::sin(t) * (k ? 1.0f : -1.0f), {}};
+                    for (float& b : to.bent) b = bent[k];
+                }
+                if (card > 0) for (const auto& slot : level.card_slots()) {
+                    CardReader reader;
+                    reader.slot({slot.at, slot.up, slot.left, slot.into});
+                    const HandPose& r = level.hands[1];
+                    const Stand hand{r.at, gr::cross(r.ahead, r.thumb), r.ahead * -1.0f, r.thumb * -1.0f};
+                    const Stand c = card >= 2 ? reader.in_hand(hand, 1) : card > 1 ? reader.on_line(card - 1) : reader.place(); // (2: in the hand) // (1.05: on the slot's line, 5 cm in)
+                    for (const int place : slot.cards) level.elsewhere.push_back({place, {c.x.x, c.y.x, c.z.x, c.at.x, c.x.y, c.y.y, c.z.y, c.at.y, c.x.z, c.y.z, c.z.z, c.at.z}, std::min(card, 1.0f)});
+                    std::printf("%s's slot at %.3f %.3f %.3f, %zu parts of a card\n", slot.phone ? "a phone" : "a console", double(slot.at.x), double(slot.at.y), double(slot.at.z), slot.cards.size());
+                }
+            }
             if (!o.live.empty()) {
                 Recording r(o.live);
                 double spent = 0;

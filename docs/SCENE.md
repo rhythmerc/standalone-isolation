@@ -118,3 +118,8 @@ its three monitors. The other levels' monitors are made the same way; none has b
 
 1. Characters: the game's own rules for skin, hair and eyes; the four parts that are not drawn (skin occlusion); morph targets.
 2. Objects that are no placement of the level (5 in the first one, beside characters), particles, and the menus.
+
+## The clock
+
+The game's time goes 0x40254C0 (a double) times as fast as real time while the byte at 0x40254D0 is set; two functions its scripts have for
+slowed time set both (0x108c650, 0x108c670). `own_view.c` uses it to get through a scene while the player's eyes are shut.

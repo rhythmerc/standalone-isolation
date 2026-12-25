@@ -69,6 +69,15 @@ and parameters: `kFamilies` in `level_renderer.cpp`. Beside that:
 Not there: light through skin, hair's own highlight, second layers, the eye's depth, wrinkles.
 A part is culled by a sphere about where its character stands.
 
+### Hands
+
+The player's hands are the game's mesh of them (`FP_ARMS` of whatever she wears), bent by us instead of by its animation
+(`render/hand_rig.cpp`). Bones of her skeleton, the left hand's (the right's are 23 further on): 5 to 7 the arm, 8 the wrist, 9 the
+palm; from 10 the index finger, 13 the middle, 16 the little, 19 the ring, 22 the thumb, three each from the root. A joint is where the
+vertices are that two bones share. The arms are cut
+straight across 12.5 cm behind the grip as the level loads, and the cut is closed with black, lit by nothing: one looks into a void, as VR's
+hands usually have it.
+
 ## Lights
 
 A light is a placement drawn with family 27; `formats/lights.h` has its constants.

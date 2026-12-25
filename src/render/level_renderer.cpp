@@ -419,6 +419,17 @@ LevelRenderer::LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& f
         });
     for (auto& t : threads) t.join();
 
+    if (live) { // her hands: their joints, and her arms cut behind the wrist
+        auto hers = [&](size_t i) { return !meshes[i].positions.empty() && level.submeshes[i].model.find("_FP\\") != std::string::npos; };
+        const size_t count = meshes.size();
+        for (size_t i = 0; i < count && !rig_.ready(); i++) if (hers(i) && HandRig::of_hands(meshes[i])) rig_.measure(meshes[i]);
+        for (size_t i = 0; i < count && rig_.ready(); i++) if (hers(i) && HandRig::of_arms(meshes[i])) {
+            Mesh closing, cut = rig_.cut(meshes[i], closing);
+            if (cut.indices.empty() || closing.indices.empty()) continue;
+            cut_of_[int(i)] = {int(meshes.size()), int(meshes.size() + 1)};
+            meshes.push_back(std::move(cut)), meshes.push_back(std::move(closing));
+        }
+    }
     std::vector<Vertex> vertices;
     std::vector<Uint32> indices;
     std::vector<Skin> skins;
@@ -454,6 +465,9 @@ LevelRenderer::LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& f
         if (bent) for (size_t v = 0; v < m.bones.size(); v++) skins.push_back({m.bones[v], m.weights[v]});
         indices.insert(indices.end(), m.indices.begin(), m.indices.end());
         g.skinned = bent;
+        if (bent && HandRig::of_hands(m)) {
+            of_hands_.resize(geometry_.size()), of_hands_[i] = 1;
+        }
         g.center = (low + high) * 0.5f;
         g.half = (high - low) * 0.5f;
         g.radius = gr::length(g.half);
@@ -511,6 +525,12 @@ LevelRenderer::LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& f
     if (live) {
         figure_surfaces_.assign(level.renderables.size(), -1);
         if (skin_) for (const int k : skinned) if (const Renderable& x = level.renderables[size_t(k)]; geometry_[size_t(x.model)].skinned) figure_surfaces_[size_t(k)] = surface(up, x.material);
+        if (const auto any = std::find_if(figure_surfaces_.begin(), figure_surfaces_.end(), [](int s) { return s >= 0; }); any != figure_surfaces_.end() && !cut_of_.empty()) {
+            Surface black = surfaces_[size_t(*any)];
+            std::fill_n(black.tint, 3, 0.0f), std::fill_n(black.shine, 4, 0.0f), std::fill_n(black.emission, 4, 0.0f), std::fill_n(black.flags, 4, 0u);
+            black.kind = Solid, black.two_sided = true;
+            black_ = int(surfaces_.size()), surfaces_.push_back(black);
+        }
     }
     if (parts_.empty()) throw std::runtime_error("a level with nothing to draw");
     if (bounce_) for (Place& p : places_) { // what is in no lightmap: one texel for all its parts
@@ -567,6 +587,7 @@ LevelRenderer::LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& f
     std::snprintf(text, sizeof text, "%zu parts in %zu batches, %zu surfaces, %zu textures, %.1fM vertices, %.1fM triangles", parts_.size(), batches_.size(), surfaces_.size(),
                   textures_.size(), double(vertices.size()) / 1e6, double(indices.size()) / 3e6);
     summary_ = text + summary_ + "; " + std::to_string(occluders_.size()) + " occluder triangles, " + std::to_string(groups_.size()) + " models with LODs; " + std::to_string(blocks_) + " of " + std::to_string(textures_.size()) + " textures in blocks" + (bounce_ ? "; " + bounce_->summary() : "");
+    find_card_slots(level);
     if (!live) return;
     for (size_t i = 0; i < mats.materials.size(); i++) material_at_.try_emplace(key(uint32_t(mats.materials[i].shader), mats.materials[i].at.data()), int(i));
     summary_ += ", " + std::to_string(skinned.size()) + " skinned parts of " + std::to_string(skins.size() / 1000) + "k vertices";
@@ -621,6 +642,31 @@ void LevelRenderer::swap_parts(const LivePart* parts, uint32_t count) {
     live_stats_.swapped = others_.size();
 }
 
+// The emergency phones' slot is where their mesh has it; a card by none of them is in a console's, as the game puts it there.
+void LevelRenderer::find_card_slots(const Level& level) {
+    struct One { int place; gr::Vec3 x, y, z, at; };
+    std::vector<One> phones, cards;
+    for (size_t i = 0; i < level.placements.size(); i++) {
+        const Placement& p = level.placements[i];
+        if (p.count <= 0 || level.renderables[size_t(p.first)].model < 0 || places_[i].parts.empty()) continue;
+        const std::string& name = level.submeshes[size_t(level.renderables[size_t(p.first)].model)].model;
+        const bool phone = p.count == 12 && name.find("SAVEGAME_ASSET") != std::string::npos;
+        if (!phone && name.find("DATA_CARD\\BASE") == std::string::npos) continue;
+        const auto& t = p.transform;
+        (phone ? phones : cards).push_back({int(i), {t[0], t[1], t[2]}, {t[4], t[5], t[6]}, {t[8], t[9], t[10]}, {t[12], t[13], t[14]}});
+    }
+    auto point = [](const One& o, float x, float y, float z) { return o.at + o.x * x + o.y * y + o.z * z; };
+    for (const One& p : phones) card_slots_.push_back({{}, point(p, 1.5985f, -0.0225f, -0.085f), p.x, p.y, p.z, true});
+    for (const One& c : cards) {
+        const gr::Vec3 mouth = point(c, -0.002f, 0.042f, -0.025f); // (its blade is a little above the slot there, unseen)
+        CardSlot* of = nullptr;
+        for (CardSlot& s : card_slots_) if (gr::length(s.at - mouth) < 0.3f) of = &s;
+        if (!of) card_slots_.push_back({{}, mouth, c.z, c.x, c.y, false}), of = &card_slots_.back();
+        of->cards.push_back(c.place);
+    }
+    std::erase_if(card_slots_, [](const CardSlot& s) { return s.cards.empty(); });
+}
+
 void LevelRenderer::film(int source, int index, int width, int height, const uint8_t* rgba) {
     const TexturePack& pack = source ? shared_ : own_;
     if (index < 0 || size_t(index) >= pack.textures.size()) return;
@@ -655,8 +701,9 @@ void LevelRenderer::follow(const LiveFrame& frame, const LiveLists& lists) {
     const auto [changed, removed, bones, parts] = lists;
     if (frame.parts) swap_parts(parts, frame.parts);
     posed_.assign(bones, bones + size_t(std::min(frame.bones, kMostBones)) * 12);
+    game_bones_ = posed_.size();
     auto stir = [&](const Place& p) { if (p.shown && !(p.cull & 1)) for (const int k : p.parts) if (const Part& q = parts_[size_t(k)]; surfaces_[size_t(batch_surface_[size_t(k)])].kind != Blended) stirred_.push_back({q.center.x, q.center.y, q.center.z, q.radius}); };
-    auto stir_figure = [&](const Figure& f) { if (!(f.object.hidden & ~LIVE_OWN)) stirred_.push_back({f.object.rows[3], f.object.rows[7], f.object.rows[11], f.reach}); };
+    auto stir_figure = [&](const Figure& f) { if (!(f.object.hidden & ~LIVE_OWN) && (own_body || !f.own)) stirred_.push_back({f.object.rows[3], f.object.rows[7], f.object.rows[11], f.reach}); };
     auto leave = [&](uint64_t id) {
         live_lights_.erase(id);
         if (const auto f = figures_.find(id); f != figures_.end()) { stir_figure(f->second); figures_.erase(f); live_stats_.figures--; return; }
@@ -681,9 +728,16 @@ void LevelRenderer::follow(const LiveFrame& frame, const LiveLists& lists) {
         }
         if (o.type == 4) { // a character's part
             const auto was = figures_.find(o.id);
-            if (was != figures_.end() && was->second.object.first == o.first && was->second.object.count == o.count) { stir_figure(was->second), was->second.object = o; continue; }
+            if (was != figures_.end() && was->second.object.first == o.first && was->second.object.count == o.count) { stir_figure(was->second), was->second.object = o, was->second.own |= (o.hidden & LIVE_OWN) != 0; continue; }
             leave(o.id);
             Figure figure{o, {}};
+            bool hers = o.hidden & LIVE_OWN;
+            if (o.first < level_.renderables.size() && level_.renderables[o.first].model >= 0) {
+                const size_t model = size_t(level_.renderables[o.first].model);
+                figure.hands = model < of_hands_.size() && of_hands_[model];
+                hers |= level_.submeshes[model].model.find("_FP\\") != std::string::npos; // (as it is before the game says whose it is, too)
+            }
+            figure.own = hers;
             if (o.first < figure_surfaces_.size() && o.count <= figure_surfaces_.size() - o.first)
                 for (const Chosen& c : chain(level_, int(o.first), o.count, [&](int k) { return figure_surfaces_[size_t(k)] >= 0; }).parts) {
                     const int model = level_.renderables[size_t(c.renderable)].model;
@@ -1126,11 +1180,14 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
         moved_.push_back({geometry, skinned});
         return &movers[moved_.size() - 1];
     };
+    for (const int k : taken_) places_[size_t(k)].taken = false;
+    taken_.clear();
+    for (const Elsewhere& e : elsewhere) if (e.place >= 0) places_[size_t(e.place)].taken = true, taken_.push_back(e.place);
     Uint32 at = 0;
     // Its instance written, and how it moved, when it is in view.
     auto put_out = [&](size_t i, bool blended, float& nearest) {
         const Part& p = parts_[i];
-        if (live_ && !places_[size_t(p.place)].shown) return false;
+        if ((live_ && !places_[size_t(p.place)].shown) || places_[size_t(p.place)].taken) return false;
         if (p.cell >= 0 && !cell_seen_[size_t(p.cell)]) return false;
         if (p.group >= 0 && (away_[size_t(p.group)] < p.from || away_[size_t(p.group)] >= p.to)) return false;
         const float away = gr::length(p.center - views.eye[0]) - p.radius;
@@ -1159,34 +1216,76 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
         float nearest = 1e9f;
         if (put_out(size_t(i), blended, nearest)) drawn_.push_back({p.geometry, p.other, at - 1, 1, blended ? gr::length(p.center - eye) : nearest});
     }
+    std::map<int, std::array<float, 12>> went;
+    for (const Elsewhere& e : elsewhere) if (e.place >= 0 && e.opacity > 0) {
+        const auto was = elsewhere_before_.find(e.place);
+        std::copy_n(e.rows, 12, went[e.place].begin());
+        for (const int k : places_[size_t(e.place)].parts) {
+            Part p = parts_[size_t(k)];
+            std::copy_n(e.rows, 12, p.instance.rows);
+            put(p);
+            if (!in_view(p.center, p.half, p.radius)) continue;
+            int as = p.other >= 0 ? p.other : batch_surface_[size_t(k)];
+            if (e.opacity < 1 && surfaces_[size_t(as)].kind != Blended) {
+                const auto [clear, fresh] = clear_of_.try_emplace(as, int(surfaces_.size()));
+                if (fresh) {
+                    Surface s = surfaces_[size_t(as)];
+                    s.kind = Blended, s.flags[0] |= IsBlended;
+                    surfaces_.push_back(s);
+                }
+                as = clear->second;
+            }
+            const bool blended = surfaces_[size_t(as)].kind == Blended;
+            p.instance.diffuse_scale[3] *= e.opacity;
+            out[at] = p.instance;
+            if (was != elsewhere_before_.end() && was->second != went[e.place])
+                if (Mover* m = mover(p.geometry, false)) std::copy_n(e.rows, 12, m->now), std::copy_n(was->second.data(), 12, m->was), m->through = blended;
+            drawn_.push_back({p.geometry, as, at++, 1, gr::length(p.center - eye)});
+        }
+    }
+    elsewhere_before_ = std::move(went);
     const Uint32 figures_from = at;
+    // Her hands: the bones for them after the game's own. Of the two sets the game has of them, the one it would show.
+    posed_.resize(game_bones_);
+    const Uint32 hand_bones = Uint32(game_bones_ / 12);
+    const bool holds = own_hands && rig_.ready() && (hands[0].is || hands[1].is) && hand_bones + HandRig::kBones <= kMostBones;
+    if (holds) posed_.resize(game_bones_ + HandRig::kBones * 12), rig_.pose(hands, posed_.data() + game_bones_);
+    std::vector<uint64_t> hand_parts;
+    for (const auto& [id, f] : figures_) if (f.own && f.hands && !(f.object.hidden & ~LIVE_OWN)) hand_parts.push_back(id);
+    if (!hand_parts.empty()) hand_parts_ = hand_parts;
     std::unordered_map<uint64_t, Uint32> poses;
     for (const auto& [id, f] : figures_) {
         const LiveObject& o = f.object;
-        if ((o.hidden & ~LIVE_OWN) || (o.hidden && !own_body) || !o.bones || size_t(o.pose + o.bones) * 12 > posed_.size()) continue;
-        const gr::Vec3 center{o.rows[3], o.rows[7], o.rows[11]};
+        const bool hand = own_hands && f.own && f.hands;
+        if (hand ? !holds || o.bones != HandRig::kBones || std::find(hand_parts_.begin(), hand_parts_.end(), id) == hand_parts_.end()
+                 : (o.hidden & ~LIVE_OWN) || (f.own && !own_body) || !o.bones || size_t(o.pose + o.bones) * 12 > game_bones_) continue;
+        const Uint32 first_bone = hand ? hand_bones : o.pose;
+        const gr::Vec3 center = hand ? hands[hands[0].is ? 0 : 1].at : gr::Vec3{o.rows[3], o.rows[7], o.rows[11]};
         const float distance = gr::length(center - eye);
         const float away = culling.lods ? distance * culling.lod_scale : 0;
         const auto before = pose_before_.find(id);
-        const float* const pose = posed_.data() + size_t(o.pose) * 12;
+        const float* const pose = posed_.data() + size_t(first_bone) * 12;
         const float* const then = before != pose_before_.end() && size_t(before->second + o.bones) * 12 <= posed_before_.size() ? posed_before_.data() + size_t(before->second) * 12 : nullptr;
         const bool moves = then && std::memcmp(pose, then, size_t(o.bones) * 48) != 0 && std::hypot(pose[3] - then[3], pose[7] - then[7], pose[11] - then[11]) < 1; // (else put elsewhere)
-        poses.emplace(id, o.pose);
-        const std::array<float, 4> around = bounce_ ? bounce_->follow(id << 1, {center.x, center.y + 1, center.z}, true) : std::array<float, 4>{0, 0, -1, -1};
+        poses.emplace(id, first_bone);
+        const std::array<float, 4> around = bounce_ ? bounce_->follow(id << 1, {center.x, center.y + (hand ? 0.0f : 1.0f), center.z}, true) : std::array<float, 4>{0, 0, -1, -1};
         for (const FigurePart& p : f.parts) {
             if (away < p.from || away >= p.to || at - figures_from >= kMostFigureParts || p.reach < 0.002f * (distance - p.reach)) continue;
             const gr::Vec3 half[3] = {{p.reach, 0, 0}, {0, p.reach, 0}, {0, 0, p.reach}};
-            if (!in_view(center, half, p.reach)) continue;
+            if (!hand && !in_view(center, half, p.reach)) continue;
             Instance& i = out[at];
             std::memset(i.rows, 0, sizeof i.rows);
-            i.rows[0] = float(o.pose);
+            i.rows[0] = float(first_bone);
             i.room = -1;
             i.lightmap = around;
             set_constants(i, o.constants);
             const int surface = figure_surfaces_[size_t(p.renderable)];
-            drawn_.push_back({p.geometry, surface, at++, 1, distance, true});
+            const auto cut = hand ? cut_of_.find(p.geometry) : cut_of_.end();
+            const int geometry = cut == cut_of_.end() ? p.geometry : cut->second[0];
+            if (cut != cut_of_.end()) drawn_.push_back({cut->second[1], black_, at, 1, distance, true});
+            drawn_.push_back({geometry, surface, at++, 1, distance, true});
             if (moves)
-                if (Mover* m = mover(p.geometry, true)) *m = {{float(o.pose)}, {float(kMostBones + before->second)}, surfaces_[size_t(surface)].kind == Blended ? 1.0f : 0.0f};
+                if (Mover* m = mover(geometry, true)) *m = {{float(first_bone)}, {float(kMostBones + before->second)}, surfaces_[size_t(surface)].kind == Blended ? 1.0f : 0.0f};
         }
     }
     SDL_UnmapGPUTransferBuffer(gpu_.device(), staging_);

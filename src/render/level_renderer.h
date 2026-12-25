@@ -9,6 +9,7 @@
 #include "formats/rooms.h"
 #include "render/bounce_light.h"
 #include "render/gpu_context.h"
+#include "render/hand_rig.h"
 #include "render/math3d.h"
 #include "render/occlusion.h"
 #include "render/shadow_maps.h"
@@ -66,6 +67,17 @@ public:
     bool try_torch = false; // the player's torch lit, for a look at it (of a running game's level): as it is held, or else at the eye
     struct Held { bool is = false; gr::Vec3 at, axes[3]; } torch_held; // in the game's world; the way it lights is the third
     int bounce_parts = 8; // the light that goes round is worked out in so many frames; 0: left as it is
+    // The player's hands where the controllers are, in place of the game's own arms; none of them there: not drawn.
+    HandPose hands[2];
+    const HandRig& hand_rig() const { return rig_; }
+    bool own_hands = true; // else the hands the game itself shows of her are drawn with own_body
+    // A thing of the level's drawn elsewhere than the game has it, and how opaque (0: not at all); by its placement. The game's is not shown.
+    struct Elsewhere { int place = -1; float rows[12]; float opacity = 1; };
+    std::vector<Elsewhere> elsewhere;
+    // The slots for the player's card (viewer/card.h): the placements of the card there, and the slot's own space (the middle of its
+    // mouth; up, left, into it). phone: an emergency phone's, else a console's, where the game's card is in it.
+    struct CardSlot { std::vector<int> cards; gr::Vec3 at, up, left, into; bool phone; };
+    const std::vector<CardSlot>& card_slots() const { return card_slots_; }
     bool own_body = true; // the running game's player: her own body drawn, too
 
 private:
@@ -79,9 +91,9 @@ private:
 
     struct Mover { float now[12], was[12], through; };                          // through: 1 if seen through; rows (a character's: first bones)
     struct Moved { int geometry; bool skinned; };                               // of movers_, one each
-    struct Place { int first, count; float rows[12]; uint64_t owner = 0; bool shown = true; std::vector<int> parts, groups; bool loose = false; uint8_t cull = 0; }; // a placement of the level; loose: some of it is in no lightmap
+    struct Place { int first, count; float rows[12]; uint64_t owner = 0; bool shown = true; std::vector<int> parts, groups; bool loose = false; uint8_t cull = 0; bool taken = false; }; // a placement of the level; loose: some of it is in no lightmap
     struct FigurePart { int geometry, renderable; float from, to, reach; }; // reach: how far from the character's own place it may be
-    struct Figure { LiveObject object; std::vector<FigurePart> parts; float reach = 0; };  // one of the running game's characters' parts
+    struct Figure { LiveObject object; std::vector<FigurePart> parts; float reach = 0; bool hands = false, own = false; };  // hands: of nothing else; own: hers. One of the running game's characters' parts
     void put(Part& part) const; // its bounds, from where its instance is
     void make_mover_pipelines(int views);
     void make_pipelines(SDL_GPUTextureFormat color, SDL_GPUTextureFormat depth, SDL_GPUSampleCount samples, int views, bool foveated);
@@ -142,6 +154,17 @@ private:
     std::unordered_map<uint64_t, int> owned_; // the game's object -> its place, or below 0: none, -1 - its type
     std::unordered_map<uint64_t, Lit> live_lights_; // those that are lit
     Level level_;                       // (live alone, without the meshes' own bytes)
+    HandRig rig_;
+    std::map<int, std::array<int, 2>> cut_of_; // her arms' geometry -> the same cut behind the wrist, and what closes that
+    int black_ = -1;                    // a surface with no light on it
+    std::vector<char> of_hands_;        // by submesh: a character's hands, or what is on them
+    std::vector<CardSlot> card_slots_;
+    std::map<int, int> clear_of_;       // a surface -> the same, seen through
+    std::map<int, std::array<float, 12>> elsewhere_before_; // where those were drawn last
+    size_t game_bones_ = 0;             // the numbers of posed_ that are the game's
+    void find_card_slots(const Level& level);
+    std::vector<uint64_t> hand_parts_;  // of figures_: the hands that are drawn
+    std::vector<int> taken_;            // of places_: elsewhere's
     std::vector<int> figure_surfaces_;  // by renderable: a character's surface, or -1
     std::unordered_map<uint64_t, Figure> figures_;
     std::vector<float> posed_, posed_before_; // the frame's bones, 12 numbers each; the last one's drawn

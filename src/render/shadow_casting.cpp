@@ -24,7 +24,7 @@ void LevelRenderer::plan_shadows(gr::Vec3 eye, const float (&planes)[2][4][4], i
     for (const auto& [id, f] : figures_) {
         const LiveObject& o = f.object;
         const auto before = pose_before_.find(id);
-        if ((o.hidden & ~LIVE_OWN) || !o.bones || size_t(o.pose + o.bones) * 12 > posed_.size()) continue;
+        if ((o.hidden & ~LIVE_OWN) || (f.own && !own_body) || !o.bones || size_t(o.pose + o.bones) * 12 > posed_.size()) continue;
         if (before == pose_before_.end() || size_t(before->second + o.bones) * 12 > posed_before_.size() || std::memcmp(posed_.data() + size_t(o.pose) * 12, posed_before_.data() + size_t(before->second) * 12, size_t(o.bones) * 48) != 0)
             stirred_.push_back({o.rows[3], o.rows[7], o.rows[11], f.reach});
     }
@@ -61,7 +61,7 @@ void LevelRenderer::gather_casters() {
         auto casts = [&](size_t i) {
             const Part& p = parts_[i];
             const Place& place = places_[size_t(p.place)];
-            if (!place.shown || place.cull & never || !beam.touches(p.center, p.radius)) return false;
+            if (!place.shown || place.taken || place.cull & never || !beam.touches(p.center, p.radius)) return false;
             if (p.radius < 0.5f * texel * gr::length(p.center - beam.at)) return false; // under a texel
             const float away = p.group < 0 ? 0 : gr::length(groups_[size_t(p.group)] - beam.at); // (its shape there: the lamp's distance, so that a map stays right as one walks)
             if (p.group >= 0 && (away < p.from || away >= p.to)) return false;
@@ -84,7 +84,7 @@ void LevelRenderer::gather_casters() {
         }
         for (const auto& [id, f] : figures_) {
             const LiveObject& o = f.object;
-            if ((o.hidden & ~LIVE_OWN) || (o.hidden && (torch || !own_body)) || !o.bones || size_t(o.pose + o.bones) * 12 > posed_.size()) continue; // (her own hands hold the torch)
+            if ((o.hidden & ~LIVE_OWN) || (f.own && (torch || !own_body)) || !o.bones || size_t(o.pose + o.bones) * 12 > posed_.size()) continue; // (her own hands hold the torch)
             const gr::Vec3 at{o.rows[3], o.rows[7], o.rows[11]};
             if (!beam.touches(at, f.reach)) continue;
             const float away = gr::length(at - beam.at);

@@ -77,8 +77,23 @@ static void look(const LiveHead* h, uint64_t player) {
         AT(float, behavior + 0x238) = AT(float, behavior + 0x23C) = remainderf(h->yaw, 6.2831853f); // (as she walks, her heading is taken from here)
     }
 }
+// The game has a clock of its own for scripts that slow time: 0x40254D0 says that it is on, 0x40254C0 is how fast it goes. Set to
+// go faster while a scene plays with the player's eyes shut; and given back as it is found when a script has it.
+static void clock_goes(float by) {
+    static int ours;
+    if (by > 1.01f) {
+        if (!ours && AT(uint8_t, 0x40254D0)) return;
+        AT(double, 0x40254C0) = by, AT(uint8_t, 0x40254D0) = 1, ours = 1;
+    } else if (ours) AT(double, 0x40254C0) = 1, AT(uint8_t, 0x40254D0) = 0, ours = 0;
+}
+uint32_t own_doing(void) {
+    const uint64_t player = own_player(), doing = player ? AT(uint64_t, player + 0x380) : 0;
+    return doing ? AT(uint8_t, doing + 0x32) : 0;
+}
+
 void own_view_look(void) {
     const LiveHead h = now_given();
+    clock_goes(h.clock);
     if (h.on && own_first_person() && !own_paused()) look(&h, own_player());
 }
 

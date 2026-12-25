@@ -238,3 +238,73 @@ TEST(first_person_walks_straight_when_the_stick_nearly_is) {
         before[0] = w[0], before[1] = w[1];
     }
 }
+
+TEST(first_person_stays_where_the_eyes_are_as_she_is_moved) {
+    FirstPerson p;
+    p.begin(0, {});
+    const float feet[3] = {2.67f, 7.6f, 9.63f}, put[3] = {2.34f, 7.6f, 9.94f};
+    p.scene(feet, 1.57f, p.went());
+    for (int i = 0; i < 40; i++) p.frame(0, {}, {}, kFrame);
+    const Eyes before = eyes(p, {});
+    p.scene(put, 1.57f, p.went()), p.stay();
+    CHECK(about(float(p.went()[0]), 0.33f) && about(float(p.went()[1]), -0.31f)); // (as she is told to go)
+    for (int i = 0; i < 6; i++) { p.frame(0, {}, {}, kFrame); const Eyes e = eyes(p, {}); CHECK(about(e.x, before.x) && about(e.z, before.z)); }
+    p.scene(feet, 1.57f, p.went());
+    for (int i = 0; i < 40; i++) p.frame(0, {}, {}, kFrame);
+    const Eyes after = eyes(p, {});
+    CHECK(about(after.x, before.x) && about(after.z, before.z));
+}
+
+// Steps in the room: the eyes go where the head goes, and she comes along.
+TEST(first_person_she_follows_the_steps_of_the_one_who_wears_it) {
+    FirstPerson p;
+    p.begin(0.7f, {});
+    float body[3] = {5, 0, 5};
+    double told[2] = {};
+    FirstPerson::Head head;
+    auto frame = [&](bool carries, bool wall) {
+        const float e[2] = {p.across(head.x, head.z), p.along(head.x, head.z)};
+        (void)e;
+        p.frame(0, {}, head, kFrame, carries);
+        const double by[2] = {p.went()[0] - told[0], p.went()[1] - told[1]};
+        CHECK(std::hypot(by[0], by[1]) < 0.12); // (never a step the game would leave out)
+        told[0] = p.went()[0], told[1] = p.went()[1];
+        if (!wall) body[0] += float(by[0]), body[2] += float(by[1]);
+        p.scene(body, 1.57f, told);
+    };
+    p.scene(body, 1.57f, told);
+    frame(true, false);
+    const Eyes start = eyes(p, head);
+    for (int i = 0; i < 100; i++) { // two metres aside at a walk: the eyes go just as far, and she is never far from under them
+        head.x += 0.02f, head.z -= 0.01f, frame(true, false);
+        const Eyes e = eyes(p, head);
+        CHECK(std::hypot(e.x - body[0], e.z - body[2]) < FirstPerson::kLean + 0.03f);
+        CHECK(std::abs(std::hypot(e.x - start.x, e.z - start.z) - std::hypot(head.x, head.z)) < 0.01f);
+    }
+    for (int i = 0; i < 60; i++) p.wish(0.5f, 0), frame(true, false); // the stick brings her wholly under them
+    CHECK(p.leans(head) < 0.01f);
+    p.wish(0, 0);
+    for (int i = 0; i < 20; i++) head.x += 0.02f, frame(false, false); // where she cannot be walked she waits, and catches up after
+    CHECK(p.leans(head) > 0.35f);
+    for (int i = 0; i < 20; i++) frame(true, false);
+    CHECK(p.leans(head) < FirstPerson::kLean + 0.001f);
+    for (int i = 0; i < 80; i++) head.x += 0.02f, frame(true, true); // a wall: the eyes stay by her
+    for (int i = 0; i < 40; i++) frame(true, true);
+    const Eyes e = eyes(p, head);
+    CHECK(std::hypot(e.x - body[0], e.z - body[2]) < FirstPerson::kLean + 0.03f);
+}
+
+TEST(first_person_recentring_moves_nothing) {
+    FirstPerson p;
+    p.begin(0.3f, {});
+    const float feet[3] = {1, 0, 2};
+    p.scene(feet, 1.57f, p.went());
+    FirstPerson::Head head{0.1f, 0, 0.05f, 0.4f};
+    for (int i = 0; i < 40; i++) p.frame(0, {}, head, kFrame);
+    const Eyes before = eyes(p, head);
+    const float looks = p.heading(head);
+    head = {-1.2f, 0, 0.8f, -1.1f};
+    for (int i = 0; i < 40; i++) p.frame(0, {}, head, kFrame);
+    const Eyes after = eyes(p, head);
+    CHECK(about(after.x, before.x) && about(after.z, before.z) && about(p.heading(head), looks));
+}

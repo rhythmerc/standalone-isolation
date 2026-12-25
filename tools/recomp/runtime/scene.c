@@ -145,6 +145,7 @@ int scene_read(LiveFrame* f, LiveLists* lists) {
         memcpy(f->body, (const void*)(uintptr_t)(player + 0x70), 12);
         f->body[3] = AT(float, player + 0x174);
         f->pace = own_pace();
+        f->doing = own_doing();
         own_went(f->went);
         f->heard = own_heard();
         f->flags = (own_first_person() ? LIVE_FIRST_PERSON : 0) | (own_paused() ? LIVE_PAUSED : 0);

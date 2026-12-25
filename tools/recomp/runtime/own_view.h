@@ -3,6 +3,7 @@
 // The player's view and walk, ours instead of the game's: docs/SCENE.md ("The player").
 uint64_t own_player(void);   // her object in the game; 0: there is none
 int own_first_person(void);  // she looks out of her own eyes (no film, no scripted camera)
+uint32_t own_doing(void);    // LiveFrame::doing
 float own_pace(void);        // m/s, pushed all the way
 int own_paused(void);        // time stands still
 void own_view_look(void);    // before the game's camera steps: where she looks

@@ -19,7 +19,8 @@ typedef struct LiveFrame {
     uint32_t magic, number, objects, changed, removed; // (LiveLists; in a recording they follow, in its order)
     float field;    // the camera's height over depth: 2 tan(half)
     uint32_t bones, flags;
-    uint32_t parts, spare;
+    uint32_t parts;
+    uint32_t doing; // what the player does, by the game's number (0x10 stands, 0x2E walks, 0x12 is moved by a scene)
     double seconds;
     float view[16], projection[16]; // rows, for row vectors: the world to the camera's space, and that to clip space
     float eye[4];
@@ -52,4 +53,5 @@ typedef struct LiveHead {
     float yaw, pitch; // radians: to the right from z, and up
     double went[2];   // how far the eyes have walked so far, over the world's x and z: she is moved by what is new of it
     double at;        // seconds: when this was said
+    float clock;      // how many times as fast the game's time goes (0, 1: as ever)
 } LiveHead;
