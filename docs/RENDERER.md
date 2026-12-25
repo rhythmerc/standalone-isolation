@@ -142,6 +142,23 @@ Patches farther than the lights' grid stay as they were. Not done: the game's bl
 Quest 3 at 1.5, all of the frame at 640 MHz, million cycles: the corridor 15.0 to 15.6, the hub 22.5 to 23.8 (0.5 and 0.7 of that the
 surfaces', the rest the steps). In the running game's first room: 36 frames/s at 1.3, 83% busy.
 
+## Particles
+
+`render/particles.cpp`. The systems that the game's own vertex shader moves (the shower's water, its splashes and drips): one mesh of a thousand cards, each with a random
+number, from which and the time all of a particle's way follows: where it starts, how it is thrown, its weight and drag, its turning, its pictures one after
+another, and how it fades. Nothing is kept from frame to frame. Its lamps are summed at each corner, without their shadows or pictures; how much of that light it takes
+(`kLight`) was set by eye against the original.
+
+They are kept out of the temporal smoothing, which turned falling water to haze. Drawn onto the finished picture they were far too dear on the Quest: always as
+large as what is shown, so that dynamic resolution fell to its least and gained nothing by it. So they have a picture of their own (`TemporalOptions::particles`, of
+the size shown, a side; the panel's "Water"), whose depths are first filled from the frame's, so that what is hidden is not shaded; the smoothing's
+shader adds it to what is shown and not to the history. The original draws these small as well (its shaders' LowRes), and looks as coarse. At 1 they go right onto the picture.
+
+On the Quest, the shower from a fixed place (`--still`), million cycles a frame over the same without water: whole 7.9; half 3.0 (3.7 with the picture added by a draw
+of its own); 40% 2.6. With dynamic resolution, from within the water: whole 50% at 32 frames/s, half about 110% at 36.
+
+Left out: what bends the light behind it, and the systems that the processor moves (of the shower's, one distortion and five splashes).
+
 ## Shadows
 
 Only spots cast them, those the level says do (light feature 4): 25 of the first level's lamps, 28 of tech_hub's, and the player's
@@ -287,6 +304,15 @@ gets less foveation. What is shown and the history are at the top left, as the c
 Drawing a part adds next to nothing of its own: `--part 0.7` in a whole picture against a plain 0.7 one differs by 0.03 of
 255 on average, a few edge pixels by up to 45 (`--made-head`, the simulated headset, which caps the eyes at 100%).
 `iso_tests` has the controller's tests.
+
+## Quality
+
+What was made cheaper for the Quest is to be a setting, so that a PC need not have it: `viewer/quality.h` has where each begins on either, `--quality quest` or `pc`
+chooses the other's. There now: the particles' picture (half; whole) and anisotropy (4; 16).
+
+Settings of their own already, not yet in there: the eyes' size, dynamic resolution, upscaling, foveation, space warp, MSAA, bounce light, reflections, shadows and the
+torch's map. Built in still: 48 lamps in a cell of the grid, the lamps' shadow maps of 512, the upscaler's five samples, the
+size under which a thing is not drawn, movement pictures at half size.
 
 ## Temporal upscaling
 

@@ -5,6 +5,7 @@
 int terminal_script(uint8_t* data, size_t size); // a level's script as it was read (world/commands.bin's data): their use without its animation and camera; how many links were changed
 void terminal_begin(uint64_t (*call)(uint64_t to, const uint64_t with[8])); // how the game's functions are called
 void terminal_press(const LiveHead* h); // before what can be used is looked at: a finger has touched one that is off
+int by_touch(uint64_t record); // of what can be used (docs/SCENE.md): a button that only a finger on it works
 void terminal_step(const LiveHead* hand, const float eye[3]); // once a frame of the game, eye: where she looks from (NULL: not out of her own eyes)
 void terminal_roll(void), terminal_rolled(void); // around the game's step of its picture (0xd000c0)
 const LiveTerminal* terminal_now(void);

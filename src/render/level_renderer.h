@@ -59,6 +59,14 @@ public:
     static constexpr SDL_GPUTextureFormat kMoved = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, kMovedDepth = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
     size_t movers() const { return moved_.size(); }
     void draw_movers(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Views& now, const Views& last);
+    // What the smoothing over time would only make a haze of (falling drops), drawn onto what it has made, if draw() was to leave the depth
+    // in the frame's alpha. part, size: movers.frag's; history: the format of a second target, which gets nothing.
+    struct Over { SDL_GPUTextureFormat format, history; bool srgb; SDL_GPUTexture* frame; SDL_GPUSampler* point; float part[4], size[4]; };
+    void draw_over(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Views& views, const Over& on);
+    // The same into a small picture of its own: `depth` holds the frame's depths already (kSmallDepth, a fresh kSmall).
+    static constexpr SDL_GPUTextureFormat kSmall = SDL_GPU_TEXTUREFORMAT_R11G11B10_UFLOAT, kSmallDepth = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+    bool has_over() const { return !shown_particles_.empty() && !look_.albedo; }
+    void draw_small(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Views& views);
     // Another number of samples for the passes from here on (none being drawn): the pipelines made again.
     void set_samples(SDL_GPUSampleCount samples);
     std::string summary() const { return summary_; }
@@ -97,12 +105,17 @@ public:
     std::pair<int, int> screen_film(const Screen& s) const;
     struct ScreenTriangle { std::array<gr::Vec3, 3> at; std::array<std::array<float, 2>, 3> uv; }; // in the world; 0..1 from the picture's left and top
     void screen_triangles(const Screen& s, std::vector<ScreenTriangle>& out) const;
+    // The buttons that a finger presses (viewer/touch_button.h): their front's middle, the way that faces and its size; how far in each is
+    // now, in metres, and how much it shines green.
+    struct Button { int place; gr::Vec3 at, out; float radius; float in = 0, glow = 0; };
+    std::vector<Button>& buttons() { return buttons_; }
+    double try_particles = 0; // (of a level that is not live: its systems of particles, as they are so many seconds after their start; 0: none)
     bool own_body = true; // the running game's player: her own body drawn, too
 
 private:
     enum Kind { Solid, Cutout, Blended, Kinds };
     struct Instance { float rows[12], vertex_scale[4], diffuse_scale[4], atlas[4]; Sint32 room = -1; std::array<float, 4> lightmap{0, 0, -1, -1}; }; // room: whose cube it reflects (-1: its material's own); lightmap: BounceLight::place
-    struct Part { Instance instance; gr::Vec3 center, half[3]; float radius, from, to; int group, cell, geometry, place, renderable, other = -1; }; // drawn from .. to metres from its LOD group (-1: always); other: the surface a script gave it
+    struct Part { Instance instance; gr::Vec3 center, half[3]; float radius, from, to; int group, cell, geometry, place, renderable, other = -1, button = -1; }; // drawn from .. to metres from its LOD group (-1: always); other: the surface a script gave it
     struct Geometry { Uint32 first_index = 0, index_count = 0; Sint32 vertex = 0; gr::Vec3 center, half; float radius = 0; bool ready = false, skinned = false; };
     struct Surface { float tint[4], shine[4], numbers[4], emission[4], glass[4], dirt[4], shade[4]; Uint32 flags[4]; SDL_GPUTexture* textures[6]; Kind kind; bool two_sided; }; // (the shader's Material first)
     struct Batch { int geometry, surface; size_t first, count; };              // of parts_
@@ -135,6 +148,24 @@ private:
     void load_cubes(gr::Uploader& up, const Rooms& rooms);
     int surface(gr::Uploader& up, int material); // made the first time it is asked for
     void swap_parts(const LivePart* parts, uint32_t count);
+
+    // A system of particles (particles.cpp): what its shaders are told (particles.glsl), and one of them in the level.
+    struct ParticleSystem { float rows[12], time[4], life[4], size[4], shape[4], area[4], launch[4], fall[4], turn[4], near[4], frames[4], wind[4], middle[4], across[4], upward[4], grid[4]; Sint32 cells[4]; float look[4], flow[4]; };
+    struct Particles { ParticleSystem is; SDL_GPUTexture *picture, *flow; Uint32 count; };
+    struct Emitter { int renderable; float rows[12], numbers[24]; };
+    void find_particles(gr::Uploader& up, const Level& level);
+    bool follow_particles(const LiveObject& object);
+    void make_particle_pipeline(int over, SDL_GPUTextureFormat color, SDL_GPUTextureFormat depth, SDL_GPUSampleCount samples, int views, bool foveated);
+    void gather_particles(const Views& views);
+    void draw_particles(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Views& views, int over, DrawStats* stats);
+    std::vector<std::pair<const Particles*, ParticleSystem>> shown_particles_; // this frame's
+    Look look_;                             // the last drawn with
+    std::vector<Button> buttons_;
+    std::map<int, Particles> particles_;    // by renderable: those that can be drawn
+    std::map<uint64_t, Emitter> emitters_;  // those that are on, by the game's object
+    SDL_GPUBuffer* seeds_ = nullptr;        // each particle's own number, the same for all systems
+    SDL_GPUGraphicsPipeline* particle_pipelines_[4] = {}; // by make_particle_pipeline's `over`
+    double clock_ = 0;                      // the game's
 
     gr::GpuContext& gpu_;
     struct { SDL_GPUTextureFormat color, depth; int views; bool foveated; } made_{}; // what the pipelines are for

@@ -12,6 +12,9 @@ layout(set = 2, binding = 0) uniform highp sampler2DArray u_color;   // linear; 
 layout(set = 2, binding = 1) uniform highp sampler2DArray u_history; // square roots; alpha: its depth
 layout(set = 2, binding = 2) uniform highp sampler2DArray u_movers;  // what moved by itself (movers.frag)
 layout(set = 2, binding = 3) uniform highp sampler2DArray u_left;    // and in the last frame
+#ifdef ADDED // particles, drawn small (particles.cpp): onto what is shown, not into the history. Here, as adding them over the whole picture in a draw of its own cost the Quest twice as much
+layout(set = 2, binding = 4) uniform mediump sampler2DArray u_added;
+#endif
 #include "movers.glsl"
 
 layout(set = 3, binding = 0) uniform Temporal {
@@ -27,6 +30,7 @@ layout(set = 3, binding = 0) uniform Temporal {
     vec4 up;                 // UPSCALE: the jitter, the frame's pixels; how fast a sample's weight falls; and the new frame's share
     vec4 movers;             // the size of u_movers and one over it; 0: nothing moved
     vec4 left;               // u_left's
+    vec4 added;              // ADDED: the part of u_added that is used
 };
 #ifdef HISTORY_ALONE // (temporal_sharpen.frag then writes the target)
 layout(location = 0) out highp vec4 o_history;
@@ -132,7 +136,11 @@ void main() {
         }
     }
 #ifndef HISTORY_ALONE
-    o_color = vec4(share.w > 0.5 ? c * c : pow(c, vec3(2.0 / 2.2)), 1.0);
+    mediump vec3 light = c * c;
+#ifdef ADDED
+    light += textureLod(u_added, vec3(gl_FragCoord.xy * size.zw * added.xy, float(v_layer)), 0.0).rgb;
+#endif
+    o_color = vec4(share.w > 0.5 ? light : pow(light, vec3(1.0 / 2.2)), 1.0);
 #endif
     o_history = vec4(c, depth);
 }

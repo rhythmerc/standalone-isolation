@@ -7,7 +7,7 @@
 #include <string.h>
 #include <time.h>
 
-enum { WORLD = 0x4468320, VIEWS = WORLD + 0xF2B0, PARTS = WORLD + 0x1A50, MATERIALS = WORLD + 0x1900, CONSTANTS = WORLD + 0x1888, TEXTURES = WORLD + 0x1948, DRAWN = 0x4786DE8, MOST_FILMS = 16, BUCKETS = 0x455E2C0, BUCKET_COUNT = 0x45602C0, LEVEL = 0x402CCE0, CHARACTERS = 0x4024F60, MOST_BONES = 7200, MOST_PARTS = 1 << 20 };
+enum { WORLD = 0x4468320, VIEWS = WORLD + 0xF2B0, PARTS = WORLD + 0x1A50, MATERIALS = WORLD + 0x1900, CONSTANTS = WORLD + 0x1888, TEXTURES = WORLD + 0x1948, DRAWN = 0x4786DE8, MOST_FILMS = 16, BUCKETS = 0x455E2C0, BUCKET_COUNT = 0x45602C0, LEVEL = 0x402CCE0, CHARACTERS = 0x4024F60, MOST_BONES = 7200, MOST_PARTS = 1 << 20, CLOCK = 0x40254A0 };
 #define AT(type, address) (*(const type*)(uintptr_t)(address))
 
 typedef struct { LiveObject last; uint32_t seen; } Known;
@@ -133,6 +133,7 @@ int scene_read(LiveFrame* f, LiveLists* lists) {
     memcpy(f->projection, (const void*)(uintptr_t)(view + 0x40), 64);
     memcpy(f->eye, (const void*)(uintptr_t)(view + 0xC0), 12);
     f->field = 2 / f->projection[5];
+    f->clock = AT(double, CLOCK);
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     f->seconds = (double)t.tv_sec + (double)t.tv_nsec * 1e-9;
@@ -153,6 +154,7 @@ int scene_read(LiveFrame* f, LiveLists* lists) {
         own_went(f->went);
         f->heard = own_heard();
         f->dark = (uint32_t)own_dark(f->use);
+        f->button = (uint32_t)own_button(f->button_at, f->button_middle);
         f->flags = (own_first_person() ? LIVE_FIRST_PERSON : 0) | (own_paused() ? LIVE_PAUSED : 0) | own_used() << LIVE_USES;
     }
     for (uint32_t b = 0; b < AT(uint32_t, BUCKET_COUNT); b++) {
@@ -164,7 +166,7 @@ int scene_read(LiveFrame* f, LiveLists* lists) {
             const uint64_t at = AT(uint64_t, list + 8 * (uint64_t)i);
             if (!at) continue;
             const uint8_t type = AT(uint8_t, at + 0x30) & 15;
-            if (type == 1 || type == 2) continue; // particles: laid out in another way
+            if (type == 2) continue; // (particles, as its processor has laid them out)
             const uint64_t red = AT(uint64_t, at + 0x38);
             if (red < parts || (red - parts) % 32 || used + 8 > size * 3 / 4) continue;
             LiveObject o;
@@ -179,7 +181,8 @@ int scene_read(LiveFrame* f, LiveLists* lists) {
                 memcpy(o.constants, (const void*)(uintptr_t)(at + 0x50), 12), memcpy(o.constants + 16, (const void*)(uintptr_t)(at + 0x60), 12);
                 o.pose = AT(uint32_t, at + 0xD0) / 48, o.bones = AT(uint8_t, at + 0xD8);
                 if (o.pose - own_first < own_count) o.hidden |= LIVE_OWN;
-            } else
+            } else if (type == 1) memcpy(o.constants, (const void*)(uintptr_t)(at + 0x88), 96); // particles its GPU moves
+            else
             // (types that keep less than all of the constants have others' values after theirs: only what the type has)
             memcpy(o.constants, (const void*)(uintptr_t)(at + 0x50), type == 0 ? 112 : 80);
             Known* const k = find(at);

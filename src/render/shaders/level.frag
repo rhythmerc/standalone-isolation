@@ -60,6 +60,7 @@ layout(set = 3, binding = 0) uniform Frame {
     ivec4 grid_size; // and reflections: 0 none, 1 as if far away, 2 as if on the room's walls
     mediump vec4 look; // exposure, ambient, 1: the target encodes sRGB itself, 1: albedo alone
     mediump vec4 round; // the light that goes round: how strong (0: none, the ambient instead), the ambient beside it; how far apart a shadow's texels are asked (0: once); how much what can be used glows now
+    mediump vec4 button;  // how much a button for a finger shines now
 };
 layout(set = 3, binding = 1) uniform Material {
     vec4 tint;     // and the diffuse UV scale
@@ -300,7 +301,7 @@ void main() {
     // The room in it, from the cube taken there. As the game has it this is a part of the surface's own color: it is lit, or
     // dark, with the room (and hardly ever light by itself).
     half3 room = vec3(0.0), glow = vec3(0.0);
-    const int glows = (v_room + 32768) >> 16; // 1: to be used, 2: to be taken
+    const int glows = (v_room + 32768) >> 16; // 1: to be used, 2: to be taken, 3: to be pressed with a finger
     if ((has & MIRRORS) != 0u && grid_size.w > 0) {
         const int room_of = v_room - (glows << 16);
         const uint id = room_of >= 0 ? uint(room_of) : flags.y;
@@ -336,6 +337,7 @@ void main() {
     if ((has & EMISSIVE) != 0u) color += diffuse * emission.rgb * (alpha * look.x);
     if (glows == 2) color += vec3(0.05, 0.36, 1.0) * (round.w * cover); // (the same over all of it, as the game's selection_overlay)
     else if (glows == 1 && (has & BLENDED) == 0u) color += vec3(1.0, 0.32, 0.04) * round.w;
+    else if (glows == 3) color += vec3(0.02, 0.5, 0.075) * button.x * button.x; // (squared: its pulse is seen as even)
     color = min(color, vec3(50.0)); // (white long before; one over the curve's lower half has to be a number in half precision, too: at 100 it was 0)
     if (look.w > 0.5) color = albedo * cover;
     else color = color * (2.51 * color + 0.03) / (color * (2.43 * color + 0.59) + 0.14);

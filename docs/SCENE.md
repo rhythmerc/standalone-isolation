@@ -26,7 +26,11 @@ through pointers, so ours can go after one (`guest_after`). We read the scene af
 | An object | +0 its place, three rows of four; +0x30 its type (4 bits), bucket (9), place in it; +0x38 its first part, +0x40 how many; +0x50 its constants, as in `models.mvr` at 64 |
 
 Types: 0 lights; 3, 5, 6, 7 and 8 surfaces and what lies on them; 4 the parts of characters (below);
-1 and 2 are laid out in another way (particles; not read yet).
+1 a system of particles that the graphics card moves (below); 2 those the processor moves (another layout; not read yet).
+
+An object of type 1 has its place, first part and count as the others do, and from +0x88 24 numbers of its own: when it ends and when it began (by the game's
+clock, the double at 0x40254A0), a random number, its shape, how it fades, its sizes, how long a particle lives, its colours and the wind. One that is
+turned on ends 100,000 s from now; turned off, it ends now, and began so long ago.
 
 Of the 5,761 objects in the first level's memory 5,200 were in the very place, with the very parts, of a placement in `models.mvr`.
 
@@ -146,6 +150,13 @@ cannot be closed meanwhile, so one she walks away from is closed after that. A f
 Tried in the original game on the PC, with the same code: started by touch, her own eyes and steps kept, folders, parts, pages, a locked folder,
 a code, walked away from as it comes on and later, and used again. In three levels, eight terminals; all levels' scripts have the seven links or no terminal.
 
+## Buttons for a finger
+
+The shower's button is an `ARCHETYPES\GAMEPLAY\USE` of the bunk room's script (0x1F30303E). Every such one has the same icon (0x447656CD, a record's +0x58), so which it is
+is told by +0x5C, made of where it is among the level's scripts (`by_touch`). Two of its links are changed as a terminal's are: it throws the switch itself, not at the end of
+an animation, and the interface is not put away. `own_uses` never offers it, so it has neither a prompt nor the pad's button; `LiveFrame::button` says that it is within 3 m and
+can be pressed, and a press comes back as a terminal's touch does (`LiveHead::presses`). Tried in the original game: on at once, and off again, with her own eyes kept.
+
 ## Who hears the pad
 
 `*(*0x4088C90 + 0xE8)` gives the interface its buttons (its step: 0xCD0010). From +0x90, 0x68 bytes for each of 36 buttons: how many
@@ -157,7 +168,7 @@ Eight axes follow from +0x1200. A layer: its class's table first, +0x44 shown, +
 ## Next
 
 1. Characters: the game's own rules for skin, hair and eyes; the four parts that are not drawn (skin occlusion); morph targets.
-2. Objects that are no placement of the level (5 in the first one, beside characters), particles, and the menus.
+2. Objects that are no placement of the level (5 in the first one, beside characters), particles that the processor moves, and the menus.
 
 ## What can be used, and glows
 

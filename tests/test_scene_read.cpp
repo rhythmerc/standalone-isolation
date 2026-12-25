@@ -171,6 +171,75 @@ TEST(uses_are_what_the_hand_points_at_and_the_eyes_could_reach) {
     w.put(0x4024F60, uint64_t(0)), w.put(0x4024C60, uint64_t(0));
 }
 
+// The shower's: only a finger on it works it, so neither the hand's pointing nor the pad has it, and the viewer is told of it.
+TEST(a_button_for_a_finger_is_told_and_not_pointed_at) {
+    World& w = world();
+    if (!w.there) return;
+    constexpr uint64_t kGame = World::kHeap + 0xB0000, kAll = kGame + 0x200, kList = kGame + 0x400, kPlayer = kGame + 0x1000, kCameras = kGame + 0x3000, kFollow = kGame + 0x4000, kUses = World::kHeap + 0xC0000, kEyes = World::kHeap + 0x1000;
+    std::memset(w.at(kUses), 0, 0x2D000);
+    w.put(0x4024F60, kGame), w.put(kGame + 0x10, kAll), w.put(kAll + 0x108, uint32_t(1)), w.put(kAll + 0x100, kList), w.put(kList, kPlayer);
+    w.put(kGame + 0xB0, kCameras), w.put(kCameras + 0x350, kFollow), w.put(kCameras + 0x348, kFollow), w.put(0x4024C60, kUses);
+    const uint64_t use = kUses + 0x78 + 0xB0 * 22;
+    const float place[6] = {0, 1.2f, 2, 0, 1.1f, 2.1f}, eye[3] = {0, 1.6f, 0};
+    std::memcpy(w.at(use + 0x40), place, sizeof place), std::memcpy(w.at(kEyes + 0xC0), eye, 12);
+    w.put(use + 0xA6, uint8_t(0x87)), w.put(use + 0x58, 0x447656CDu), w.put(use + 0x5C, 0xE22CEC2Eu);
+    CHECK(by_touch(use));
+    LiveHead h{};
+    h.on = h.points = 1, h.hand[1] = 1.2f, h.along[2] = 1;
+    game_head(&h), own_uses(), w.put(kUses + 0x2C088, -1), own_uses_after();
+    CHECK(own_used() == 0);
+    LiveFrame f;
+    LiveLists lists;
+    w.put(0x40254A0, 33.5);
+    CHECK(scene_read(&f, &lists) == 1 && f.button == 23 && f.button_at[2] == 2 && f.button_middle[1] == 1.1f && f.clock == 33.5);
+    w.put(use + 0xA6, uint8_t(0x85)); // (not now)
+    CHECK(scene_read(&f, &lists) == 1 && f.button == 0);
+    w.put(use + 0xA6, uint8_t(0x87)), w.put(use + 0x48, 3.5f); // (too far)
+    CHECK(scene_read(&f, &lists) == 1 && f.button == 0);
+    w.put(use + 0x48, 2.0f), w.put(use + 0x5C, 0x12345678u); // (another button of the same kind is the pad's as ever)
+    CHECK(!by_touch(use) && scene_read(&f, &lists) == 1 && f.button == 0);
+    w.put(0x4024F60, uint64_t(0)), w.put(0x4024C60, uint64_t(0));
+}
+
+TEST(scene_read_tells_particles_with_their_time) {
+    World& w = world();
+    if (!w.there) return;
+    LiveFrame f;
+    LiveLists lists;
+    const uint64_t it = w.object(0, 2);
+    w.put(it + 0x30, uint8_t(1)), w.put(it + 0x88, 1e5f), w.put(it + 0x8C, 32.25f);
+    CHECK(scene_read(&f, &lists) == 1);
+    bool told = false;
+    for (uint32_t i = 0; i < f.changed; i++) if (lists.changed[i].id == it) {
+        float v[2];
+        std::memcpy(v, lists.changed[i].constants, 8);
+        told = lists.changed[i].type == 1 && v[0] == 1e5f && v[1] == 32.25f;
+    }
+    CHECK(told);
+    w.put(it + 0x88, 40.0f); // it is to end
+    CHECK(scene_read(&f, &lists) == 1 && f.changed == 1 && lists.changed[0].id == it);
+    w.put(it + 0x30, uint8_t(2)); // (this kind is not read)
+    CHECK(scene_read(&f, &lists) == 1 && f.removed == 1);
+    w.put(it + 0x30, uint8_t(3));
+    CHECK(scene_read(&f, &lists) == 1);
+}
+
+// The shower's: used, its button throws the switch itself, with no animation, and the interface stays.
+TEST(the_shower_is_used_without_its_animation) {
+    std::vector<uint8_t> data;
+    auto link = [&](uint32_t from, uint32_t when, uint32_t to, uint32_t what) {
+        const uint32_t v[8] = {0x1F30303E, uint32_t(data.size()), from, 77, when, to, 5, what};
+        data.resize(data.size() + 32), std::memcpy(data.data() + data.size() - 32, v, 32);
+        return data.size() - 32;
+    };
+    auto to = [&](size_t at) { std::array<uint32_t, 3> e; std::memcpy(e.data(), data.data() + at + 20, 12); return std::array<uint32_t, 2>{e[0], e[2]}; };
+    using E = std::array<uint32_t, 2>;
+    link(0x11, 0x22, 0xD8362560, 0x539D4314), link(0x33, 0x44, 0x5346BA84, 0xC9AE9127); // (what they are given instead is there)
+    const size_t moves = link(0x4183E21A, 0x06D322FB, 0xB27B202F, 1), hides = link(0x4183E21A, 0x06D322FB, 0x5346BA84, 0xED356CAC), sound = link(0x4183E21A, 0x06D322FB, 0xD65740F7, 3);
+    CHECK(terminal_script(data.data(), data.size()) == 2);
+    CHECK((to(moves) == E{0xD8362560, 0x539D4314}) && (to(hides) == E{0x5346BA84, 0xC9AE9127}) && (to(sound) == E{0xD65740F7, 3}));
+}
+
 // A script whose links are as those of the terminals': what plays the animation and moves the camera goes elsewhere, the rest stays.
 TEST(terminals_are_used_without_their_animation) {
     std::vector<uint8_t> data(3); // (what is before need not end on four bytes; its own begin so)

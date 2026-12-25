@@ -180,6 +180,20 @@ int own_dark(float at[3]) {
     return !(glows && AT(uint32_t, glows + 0xC));
 }
 static uint64_t eyes(void) { const uint64_t all = AT(uint64_t, EYES); return all ? AT(uint64_t, all + 0x10) : 0; } // the camera's place at +0xC0, the way it looks at +0xD0
+// The nearest button for a finger that is there to be pressed, in reach of a step or two.
+int own_button(float at[3], float middle[3]) {
+    const uint64_t uses = AT(uint64_t, USES), camera = eyes();
+    if (!uses || !camera || !own_first_person() || own_paused()) return 0;
+    float least = 3;
+    int which = 0;
+    for (int i = 0; i < USE_COUNT; i++) {
+        const uint64_t one = use_at(i);
+        if ((AT(uint8_t, one + 0xA6) & 0x47) != 7 || !by_touch(one)) continue;
+        const float far = apart((const float*)(uintptr_t)(one + 0x40), (const float*)(uintptr_t)(camera + 0xC0));
+        if (far < least) least = far, which = i + 1, memcpy(at, (const void*)(uintptr_t)(one + 0x40), 12), memcpy(middle, (const void*)(uintptr_t)(one + 0x4C), 12);
+    }
+    return which;
+}
 void own_uses(void) {
     const LiveHead h = now_given();
     const uint64_t uses = AT(uint64_t, USES), camera = eyes();
@@ -194,7 +208,7 @@ void own_uses(void) {
     for (int i = 0; i < USE_COUNT; i++) {
         const uint8_t is = AT(uint8_t, use_at(i) + 0xA6);
         kept[i] = is & 4 ? is & 3 : 0;
-        if ((is & 0x47) != 7) continue;
+        if ((is & 0x47) != 7 || by_touch(use_at(i))) continue;
         const float* const at = (const float*)(uintptr_t)(use_at(i) + 0x40);
         const int takes_card = h.card && apart(at, h.slot) < .9f && at[1] > h.slot[1]; // (what is below it is a cupboard)
         float off;

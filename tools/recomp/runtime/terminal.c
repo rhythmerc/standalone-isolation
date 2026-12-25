@@ -13,14 +13,17 @@ enum { LAYERS = 0x4088C90, LAYER_CALLED = 0xCAA230, LOCK = 0x9238E0, UNLOCK = 0x
 
 // ---- its script ----
 // A link in the data: the script, the link's number, from whom (and of what kind), when, to whom (and of what kind), what.
-enum { SCRIPT = 0x985DE9EE };
+enum { SCRIPT = 0x985DE9EE, SHOWER = 0x1F30303E }; // (and the bunk room with the shower: TORRENS\COMPOSITES\BUNK_ROOM)
 enum { ICON = 0x023A6349, USED = 0x830C2104, ENABLE = 0x2B1E8456, GATE = 0x46B702F4, LEFT = 0xE99B26F6, FALSE = 0xD2B3CC2B };
+enum { SHOWER_ICON = 0x4183E21A, SHOWER_USED = 0x06D322FB, SHOWER_HUD = 0x5346BA84, SHOWER_SWITCH = 0xD8362560 };
 typedef struct { uint32_t to, kind, what; } End;
-static const struct { uint32_t from, when, to; End instead; } links[] = {
+static const struct { uint32_t script, from, when, to; End instead; } links[] = {
     // As its icon is used: not the animation (an "Interaction" with its two switches, and the character's part), nor the camera, nor what follows her aim. A flag is put down once more instead.
-    {ICON, USED, 0x93F931EA, {0x2FDD8C40, 0, FALSE}}, {ICON, USED, 0x057EC4B9, {0x2FDD8C40, 0, FALSE}}, {ICON, USED, 0x1A05FEAE, {0x2FDD8C40, 0, FALSE}}, {ICON, USED, 0x5987A302, {0x2FDD8C40, 0, FALSE}},
+    {SCRIPT, ICON, USED, 0x93F931EA, {0x2FDD8C40, 0, FALSE}}, {SCRIPT, ICON, USED, 0x057EC4B9, {0x2FDD8C40, 0, FALSE}}, {SCRIPT, ICON, USED, 0x1A05FEAE, {0x2FDD8C40, 0, FALSE}}, {SCRIPT, ICON, USED, 0x5987A302, {0x2FDD8C40, 0, FALSE}},
     // As its film is over: not the animation of leaving, but what comes after it: it can be used again, and the interface is as before.
-    {GATE, LEFT, 0x5316FCA4, {ICON, 0, ENABLE}}, {GATE, LEFT, 0x93F931EA, {0x7C68AF63, 0, 0}},
+    {SCRIPT, GATE, LEFT, 0x5316FCA4, {ICON, 0, ENABLE}}, {SCRIPT, GATE, LEFT, 0x93F931EA, {0x7C68AF63, 0, 0}},
+    // The shower's button, pressed by her own finger: not the animation at whose end the switch is thrown, but the switch; and the interface is not put away.
+    {SHOWER, SHOWER_ICON, SHOWER_USED, 0xB27B202F, {SHOWER_SWITCH, 0, 0x539D4314}}, {SHOWER, SHOWER_ICON, SHOWER_USED, SHOWER_HUD, {SHOWER_HUD, 0, 0xC9AE9127}},
 };
 enum { LINKS = sizeof links / sizeof *links };
 static uint32_t word(const uint8_t* at) { uint32_t v; memcpy(&v, at, 4); return v; }
@@ -31,10 +34,12 @@ int terminal_script(uint8_t* data, size_t size) {
     // Twice: what the other ends are is in links of its own.
     for (int pass = 0; pass < 2; pass++)
         for (size_t at = 0; at + 32 <= size; at += 4) {
-            if (word(data + at) != SCRIPT) continue;
+            const uint32_t script = word(data + at);
+            if (script != SCRIPT && script != SHOWER) continue;
             uint8_t* const d = data + at;
             const uint32_t from = word(d + 8), when = word(d + 16), to = word(d + 20), kind = word(d + 24), what = word(d + 28);
             for (int i = 0; i < LINKS; i++) {
+                if (links[i].script != script) continue;
                 if (!pass && to == ends[i].to && (!ends[i].what || what == ends[i].what) && !ends[i].kind && !(from == links[i].from && when == links[i].when && to == links[i].to)) ends[i].kind = kind, ends[i].what = what;
                 if (pass && from == links[i].from && when == links[i].when && to == links[i].to && ends[i].kind) { memcpy(d + 20, &ends[i], 12), changed++; break; }
             }
@@ -274,7 +279,12 @@ static void where(const float eye[3], double seconds) {
         if ((AT(uint8_t, r + 0xA6) & 5) == 5 && far < least) least = far, memcpy(now.at, (const void*)(uintptr_t)(r + 0x40), 12);
     }
 }
-// A finger on the screen of one that is off uses it as the button would, if it can be used now.
+static int is_of(uint64_t record, uint32_t id) { return AT(uint32_t, record + 0x58) == id || AT(uint32_t, record + 0x5C) == id; }
+static int terminal_icon(uint64_t record) { return is_of(record, ICON); }
+// (Every button's icon is the same one of ARCHETYPES\GAMEPLAY\USE; what follows its id is made of where it is among the level's scripts.)
+enum { BUTTON_ICON = 0x447656CD, SHOWER_WHERE = (int)0xE22CEC2E };
+int by_touch(uint64_t record) { return AT(uint32_t, record + 0x58) == BUTTON_ICON && AT(uint32_t, record + 0x5C) == (uint32_t)SHOWER_WHERE; }
+// A finger on the screen of one that is off, or on a button of the world, uses it as the pad's button would, if it can be used now.
 void terminal_press(const LiveHead* h) {
     static uint32_t heard;
     const uint64_t uses = AT(uint64_t, USES), all = AT(uint64_t, LAYERS), player = own_player();
@@ -286,7 +296,7 @@ void terminal_press(const LiveHead* h) {
     for (int i = 0; i < 1024; i++) {
         const uint64_t r = uses + 0x78 + 0xB0 * (uint64_t)i;
         const float far = apart((const float*)(uintptr_t)(r + 0x40), h->touch);
-        if ((AT(uint8_t, r + 0xA6) & 0x47) == 7 && (AT(uint32_t, r + 0x58) == ICON || AT(uint32_t, r + 0x5C) == ICON) && far < least) least = far, one = r;
+        if ((AT(uint8_t, r + 0xA6) & 0x47) == 7 && (terminal_icon(r) || by_touch(r)) && far < least) least = far, one = r;
     }
     const uint64_t over = run(LAYER_CALLED, all, P("pickupOverlay"), 0);
     if (one && over) AT(uint8_t, over + 0x46C) = 1, run(USE, uses, player, one); // (it takes that as the button's)

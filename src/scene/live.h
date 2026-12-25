@@ -2,7 +2,7 @@
 #pragma once
 #include <stdint.h>
 
-enum { LIVE_BEFORE = 0x354F5349, LIVE_MAGIC = 0x374F5349, LIVE_CONSTANTS = 180 };
+enum { LIVE_BEFORE = 0x354F5349, LIVE_BUTTONLESS = 0x374F5349, LIVE_MAGIC = 0x394F5349, LIVE_CONSTANTS = 180 };
 enum { LIVE_GLOWS = 0x40 };       // in LiveObject::hidden too: the game has it glow, as something she can use
 enum { LIVE_OWN = 0x80 };         // in LiveObject::hidden: a part of the player's own body (the rest: the game does not show it)
 enum { LIVE_USES = 8 };            // LiveFrame::flags from this bit on: what her hand points at to use, by the game's number and 1 (0: nothing)
@@ -13,7 +13,7 @@ typedef struct LiveObject {
     uint32_t first; // its parts: this and the next count - 1 of the level's reds.bin
     uint8_t count, type, hidden, bones; // (bones: a character's, how many)
     float rows[12]; // its place: three rows of four
-    uint8_t constants[LIVE_CONSTANTS]; // as Placement::constants (formats/level.h)
+    uint8_t constants[LIVE_CONSTANTS]; // as Placement::constants (formats/level.h); of type 1, a system of particles: its first 96 bytes, with its end and its start
     uint32_t pose; // a character's first bone in the frame's
 } LiveObject;
 
@@ -45,6 +45,11 @@ typedef struct LiveFrame {
     uint32_t dark;  // 1: the game has nothing of it glow
     uint32_t loads; // how many times a level has been begun: a save loaded, or another level, or the same
     LiveTerminal terminal;
+    // (Those of LIVE_BUTTONLESS here.)
+    uint32_t button;  // the nearest button that only a finger on it works, by the game's number and 1; 0: none is near, or it cannot be pressed now
+    float button_at[3], button_middle[3]; // its icon's place, its thing's middle
+    uint32_t none;
+    double clock;     // the game's own, in seconds: what its particles' start and end are told in
 } LiveFrame;
 
 // A part of the level whose material is told: all of them at first, then those a script gave another (a screen that comes on).

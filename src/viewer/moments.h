@@ -10,6 +10,7 @@
 #include "viewer/glow.h"
 #include "viewer/screen.h"
 #include "viewer/things.h"
+#include "viewer/touch_button.h"
 
 #include <cmath>
 #include <cstdio>
@@ -29,6 +30,7 @@ public:
         const bool own = frame.flags & LIVE_FIRST_PERSON;
         const std::string level = frame.level;
         terminal_ = frame.terminal;
+        presses_ = frame.button && own, icon_ = {frame.button_at[0], frame.button_at[1], frame.button_at[2]};
         // Another level, or a save loaded: all of it anew. (Whatever is said of loads: she is in her pod only as the game begins.)
         const bool pod = !own && level.starts_with("Production/BSP_Torrens") && std::hypot(frame.eye[0] - 2.69f, frame.eye[1] - 8.02f, frame.eye[2] - 12.53f) < 0.03f;
         if (level != level_ || frame.loads != loads_ || (pod && woke_ && up_)) std::printf("moment: begun anew, load %u\n", frame.loads), begin(), level_ = level, loads_ = frame.loads;
@@ -184,6 +186,7 @@ public:
         }
         if (const int took = things(level, dt, hand, eye, free && comfort.things, comfort.hand_size); took && buzz.hand < 0) buzz = {took >> 1, 0.35f, 0.02f};
         if (const int touched = screen(level, dt, hand, eye, free && comfort.hands, comfort.hand_size); touched && buzz.hand < 0) buzz = {touched - 1, 0.5f, 0.025f};
+        if (const Buzz b = button(level, dt, hand, eye, free, comfort.hand_size); b.hand >= 0 && buzz.hand < 0) buzz = b;
         const float quick = 1 - std::exp(-dt / 0.04f);
         for (int h = 0; h < 2; h++) {
             const bool has = card_.holder() == h;
@@ -191,10 +194,10 @@ public:
             HandPose& to = level.hands[h];
             to.is = shown && comfort.hands && hand[h].is;
             to.size = comfort.hand_size;
-            to.at = at.at + (has ? gr::Vec3{} : screen_.back(h)), to.ahead = at.y * -1.0f, to.thumb = at.z * -1.0f;
+            to.at = at.at + (has ? gr::Vec3{} : screen_.back(h) + faces_ * button_.back(h)), to.ahead = at.y * -1.0f, to.thumb = at.z * -1.0f;
             const float grip = has ? 1.0f : hand[h].grip, point = has ? 1.0f : std::max(hand[h].trigger, hand[h].trigger > 0.05f ? grip : 0.0f);
             float wants[5] = {has ? 1.0f : 0.15f + 0.65f * std::max(grip, 0.5f * hand[h].trigger), 0.12f + 0.88f * point, 0.18f + 0.82f * grip, 0.22f + 0.78f * grip, 0.26f + 0.74f * grip};
-            if (const float p = has ? 0 : screen_.points(h); p > 0) { // the first finger stretched out, the others closed
+            if (const float p = has ? 0 : std::max(screen_.points(h), button_.points(h)); p > 0) { // the first finger stretched out, the others closed
                 constexpr float kPointing[5] = {0.7f, 0.0f, 0.85f, 0.9f, 0.9f};
                 for (int f = 0; f < 5; f++) wants[f] += (kPointing[f] - wants[f]) * p;
             }
@@ -212,6 +215,8 @@ public:
         return buzz;
     }
 
+    // The button for a finger that is near.
+    const TouchButton& button() const { return button_; }
     // The terminal's screen: a ray goes to that.
     const ScreenHands& screen() const { return screen_; }
     bool at_screen() const { return screen_.state() > 0 && terminal_.state; }        // its button and stick are the terminal's
@@ -280,7 +285,31 @@ private:
         if (screen_.tapped() && !terminal_.state) touched_++, touched_at_ = screen_.end(), std::printf("moment: a terminal touched\n");
         return screen_.tapped() ? screen_.tapper() + 1 : 0;
     }
+    // The button nearest to her: the game says which can be pressed, by its icon; the level has it.
+    Buzz button(LevelRenderer& level, float dt, const Hand (&hand)[2], const gr::Vec3& eye, bool free, float size) {
+        LevelRenderer::Button* best = nullptr;
+        float nearest = 0.5f;
+        for (auto& b : level.buttons()) {
+            b.in = b.glow = 0;
+            if (const float away = gr::length(b.at - icon_); away < nearest && level.place_shown(b.place)) nearest = away, best = &b;
+        }
+        if (!best) { button_.clear(); return {}; }
+        TouchButton::Hand hands[2];
+        for (int h = 0; h < 2; h++) {
+            HandPose as;
+            as.is = hand[h].is, as.at = hand[h].at.at, as.ahead = hand[h].at.y * -1.0f, as.thumb = hand[h].at.z * -1.0f, as.size = size;
+            hands[h] = {hand[h].is, things_.held(h) < 0 && card_.holder() != h, hand[h].press, hand[h].at.at, hand[h].from, hand[h].along};
+            if (hand[h].is && level.hand_rig().ready()) hands[h].tip = level.hand_rig().tip(h, as, 1);
+        }
+        faces_ = best->out;
+        button_.frame(dt, free && presses_, best->at, best->out, best->radius, eye, hands);
+        best->in = button_.in(), best->glow = button_.glow();
+        if (button_.clicked() >= 0) { touched_++, touched_at_ = icon_; std::printf("moment: a button pressed\n"); return {button_.clicked(), 0.8f, 0.03f}; }
+        if (button_.refused() >= 0) return {button_.refused(), 0.2f, 0.02f};
+        return {};
+    }
     void begin() {
+        button_.clear(), presses_ = false;
         blink_.reset(), lid_.reset(), used_.clear(), first_ = {};
         woke_ = dressing_ = dressed_ = keeps_ = stands_ = up_ = was_first_ = stays_ = scripted_ = back_ = was_own_ = here_ = false;
         screen_.clear();
@@ -387,6 +416,9 @@ private:
     Blink blink_;
     Moved lid_;
     LiveFrame first_{};
+    TouchButton button_;
+    bool presses_ = false;   // the game's button there can be pressed
+    gr::Vec3 icon_{1e9f, 0, 0}, faces_;
     ScreenHands screen_;
     std::vector<ScreenHands::Triangle> glass_;
     std::vector<LevelRenderer::ScreenTriangle> found_;

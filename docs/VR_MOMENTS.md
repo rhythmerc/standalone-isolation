@@ -11,13 +11,36 @@ together later.
 | Getting dressed | First level, the locker with her name on it in the crew's room, (31.1, 9.0) | The same: the camera is animated | Built, not yet seen working: her own eyes are kept as the locker opens, they shut once its door rests (or after 3 s), and open as she stands there dressed. Opening it by hand would go well with it |
 | What can be used | Everywhere | What the eyes look at glows, has its prompt in the middle of the picture, and gets the button | Built: the main hand (the right) points at it instead. Orange: point, and press A. Blue: take it with a grip (`viewer/glow.h`: all of its light at once, then down to half and back every 1.6 s for as long as the hand points; for orange a faint ray goes from the hand to it, a layer of its own over the eyes; blue has none, it was in the way). Our choice of it (`own_view.c`) is one the game's own rays from her eyes meet too, within its 2.5 m: nothing through a wall or from across the room, which once begun left her without hands and with the stick on the camera. What the game has nothing glow of (cupboards that can be searched, some terminals) our renderer lights (`light_up`). Run in the original game on the PC: from afar nothing is chosen, close by the cupboard is. The prompt is over that hand, her health under the other. What takes her card has neither glow, prompt nor button: the card is the only way |
 | The card | First level: the sign-in console by her locker. Every level: the emergency phones the game is saved at | A button starts an animation | Built (`viewer/card.h`), the console tried on the headset, the phones not yet: near a slot the card waits beside it, seen through; pointed at (within 18 degrees, no loose thing being straighter) it glows and a grip brings it to the hand, as with loose things; gripped it is solid, its handle in the fist wherever it was taken, and free; within 4 cm of the slot and about straight it is drawn onto the slot's line, and only what the hand does along that counts, with a light buzz; 7 cm out or 10 cm aside it is free again; let go it goes back. In whole (15 cm), the game's button is pressed for her and her own eyes are kept while its animation runs. It flies there from her chest, just behind what one sees, and back there when done or left behind. With cards by hand switched off, the button works as in the game |
-| The shower | First level, a few rooms in | The water is not drawn; a button works it | To do: the water; the button pressed with a finger, held out as the hand comes near |
+| The shower | First level, a few rooms in | The water was not drawn; a button and an animation worked it | Built: the water is drawn (docs/RENDERER.md, "Particles"), and the button is pressed with a finger ("Buttons" below) |
 | Steps in the room | Everywhere | The eyes went and her body stayed: the two drifted apart for good | She follows (`viewer/first_person.h`): a lean of 15 cm is free, beyond that she is walked after the head, and wholly under it as the stick walks her; a wall or a table stops her, and the stick, but never the head: one can lean over it, and she comes after as soon as she can. A headset recentred moves nothing |
 | Doorways | Everywhere | The eyes jolted as one crossed them: brushing the frame held her for a frame, and the eyes took that for a wall | Made gentle (`viewer/first_person.h`; at worst 3 cm between two frames where it was 11). On the headset, eight times through the first door: never over 1.2 cm. To be felt by someone |
 | Her hands | Everywhere | None were shown | The game's own, to a little behind the wrist, where the controllers are; trigger and grip bend the fingers (`render/hand_rig.h`). Hidden while a scene has her, as in the pod |
 | Walking | Everywhere | It went where the head looks | The debug panel's Moving tab: towards the head, the off hand or the primary one. A stick pushed within 15 degrees of straight goes straight (a bow-tie dead zone; the same tab) |
 | Into the second level | The end of the first | It freezes as it loads | Known, later |
 | Terminals with text | Every level | An animation takes her to the screen and a camera holds her there; the pad steps through the folders, B leaves | Built: no animation, her own eyes, and she can walk. Touch the screen or press A to start it. The first finger points at whatever hand is at the screen; beyond 12 cm a faint green ray and a cursor of blocks on the film show where, and both go as the hand comes near. A (X for the left hand) or a tap clicks; what the ray is at shines or has a frame; a finger lights nothing but the key it presses. The right stick scrolls a page the hand is at, or it is dragged. 2.1 m away it goes out by itself. From 80 cm before the screen the eyes come down level with it, as in a crouch, and go up again 90 cm away; and where the game's walls stop her, within 1.5 m of it, the stick takes the eyes on, to 38 cm from it (`FirstPerson::screen`). The game's bar of buttons is hidden; its "Access terminal" stays, at the hand (`viewer/screen.h`, `terminal.c`) |
+
+## What shines, and what it asks for
+
+| Colour | What to do |
+|---|---|
+| Orange | Point at it and press A |
+| Blue | Take hold of it with the grip |
+| Green, a slow pulse | Touch it yourself. There is no other way: no A, and no prompt |
+
+Blue is enough for a card reader: it is the card that shines. The pulse is there so that green need not be told from orange by its colour.
+
+## Buttons
+
+`viewer/touch_button.h`. From 1.1 m, or pointed at from 3 m, the button pulses, once in 2.4 s. A finger's tip within 15 cm of it: the first finger is
+stretched out and the light holds still. The button goes in with the fingertip, clicks at 7 of its 9 mm (a short buzz; the light goes out for 3 s) and
+comes back by itself; it has to be let out before it clicks again. Only what comes from its front pushes it, and the finger as drawn stops at it.
+Pointing and pressing A instead does nothing but have it shine up once, with a faint buzz.
+
+What moves is cut out of the game's own model as the level is loaded (`kButtons` in `level_renderer.cpp`: which model, where in it, how large). The game is told
+of the press as it is of a finger on a terminal that is off. A new one needs its shape there, its record in `by_touch` and, if an animation comes with it,
+its links in `terminal.c`.
+
+To see one without the headset: `viewer <level> --at ... --try-moves poke,-20 --live <a recording made there>`; `--try-button MILLIMETRES,GLOW`.
 
 ## Loose things
 

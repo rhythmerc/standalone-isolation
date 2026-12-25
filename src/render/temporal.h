@@ -24,6 +24,7 @@ struct TemporalOptions {
     float up_near = 4;    // enlarging: the new frame counts for less the farther its nearest sample is (as `fall`, the frame's pixels)
     float sharpen = 0;    // what is shown (not the history), after AMD's RCAS: its strength, 0..1
     float bias = 0;   // the pictures' mip level
+    float particles = 1;  // water and the like (LevelRenderer::draw_over): their picture's size, of what is shown, a side; 1: right onto it
     bool sharp = true;    // the history read with a Catmull-Rom filter, else bilinear
 };
 
@@ -50,7 +51,8 @@ public:
     SDL_Rect part() const { return {(w_ - part_w_) / 4 * 2, (h_ - part_h_) / 4 * 2, part_w_, part_h_}; }
     Views jittered(const Views& views, const TemporalOptions& options);
     // color() blended into the history (or, after restart(), taken as it is) and written to `target`. `views`: the frame's, without the jitter.
-    void resolve(SDL_GPUCommandBuffer* cmd, const Views& views, SDL_GPUTexture* target, const TemporalOptions& options);
+    // `level`: what of it is drawn over that (LevelRenderer::draw_over).
+    void resolve(SDL_GPUCommandBuffer* cmd, const Views& views, SDL_GPUTexture* target, const TemporalOptions& options, LevelRenderer* level = nullptr);
     // After the frame's pass, before the two below: what moved by itself since the last frame, drawn small. (Else: nothing did.)
     void movers(SDL_GPUCommandBuffer* cmd, LevelRenderer& level, const Views& views);
     // Space warp's pictures (the engine's Session::SpaceWarpTargets) from color()'s depths, before resolve(): each texel's
@@ -62,6 +64,7 @@ public:
 
 private:
     gr::GpuContext& gpu_;
+    SDL_GPUTextureFormat target_;
     bool srgb_;
     int views_, w_, h_, last_ = 0;
     int part_w_, part_h_, shown_w_, shown_h_, before_w_, before_h_; // drawn, shown, and shown by the last frame
@@ -70,6 +73,11 @@ private:
     SDL_GPUSampler *point_ = nullptr, *linear_ = nullptr;
     SDL_GPUTexture *color_ = nullptr, *history_[2] = {};
     SDL_GPUTexture *moved_[2] = {}, *moved_depth_ = nullptr;
+    // Particles drawn smaller: their picture, made when it is first wanted, what fills its depths, and what adds it to a sharpened target.
+    SDL_GPUTexture *small_ = nullptr, *small_depth_ = nullptr;
+    SDL_GPUGraphicsPipeline *small_fill_ = nullptr, *small_add_ = nullptr, *with_small_[2] = {}; // (as pipeline_, adding it)
+    int small_w_ = 0, small_h_ = 0;
+    void make_small(float share);
     float moved_size_[4] = {}; // of the part drawn, and one over all; 0: nothing moved
     float moved_before_[4] = {}; // and the last frame's
     Views before_;
