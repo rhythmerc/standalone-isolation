@@ -12,7 +12,7 @@ std::vector<std::string> Display::options() const {
     return {"--msaa", std::to_string(msaa), taa ? "--taa" : "--no-taa", upscale ? "--upscale" : "--no-upscale", "--taa-fall", std::to_string(fall), "--taa-blend", std::to_string(blend), "--eye-scale", std::to_string(scale), dynamic ? "--dynamic" : "--no-dynamic", "--dynamic-least", std::to_string(least),
             "--sharpen", sharpening == Sharpening::Rcas ? "rcas" : sharpening == Sharpening::Qsr ? "qsr" : "off", "--rcas", std::to_string(rcas), qsr_quality ? "--qsr-quality" : "--qsr-fast",
             space_warp ? "--space-warp" : "--no-space-warp", "--foveation", std::to_string(foveation), "--reflections", reflections == 0 ? "off" : reflections == 1 ? "game" : "room",
-            "--bounce", bounce ? "1" : "0", "--turn", comfort.snap ? "snap" : "smooth", "--turn-step", std::to_string(comfort.step), "--turn-speed", std::to_string(comfort.turn_speed), comfort.body ? "--body" : "--no-body", comfort.hands ? "--hands" : "--no-hands", comfort.blink ? "--blink" : "--no-blink", comfort.cards ? "--cards" : "--no-cards",
+            "--bounce", bounce ? "1" : "0", "--turn", comfort.snap ? "snap" : "smooth", "--turn-step", std::to_string(comfort.step), "--turn-speed", std::to_string(comfort.turn_speed), comfort.body ? "--body" : "--no-body", comfort.hands ? "--hands" : "--no-hands", comfort.blink ? "--blink" : "--no-blink", comfort.cards ? "--cards" : "--no-cards", comfort.things ? "--things" : "--no-things", "--hand-lean", std::to_string(comfort.hand_lean), "--hand-size", std::to_string(comfort.hand_size),
             "--refresh", std::to_string(refresh), torch ? "--torch" : "--no-torch", "--walk-straight", std::to_string(comfort.straight), "--walk-by", comfort.walk_by == 0 ? "head" : comfort.walk_by == 1 ? "off" : "primary", "--shadows", shadows.lamps ? "1" : "0", "--torch-shadows", shadows.torch ? "1" : "0", "--torch-map", std::to_string(shadows.torch_side), "--shadow-filter", shadows.filter ? "soft" : "sharp"};
 }
 
@@ -195,6 +195,11 @@ bool DebugPanel::draw(Display& d, const Facts& facts, const Pointer& pointer, in
         row("Scenes");
         ImGui::Checkbox("Told with a blink", &d.comfort.blink);
         ImGui::SameLine(0, 36), ImGui::Checkbox("Cards by hand", &d.comfort.cards);
+        ImGui::SameLine(0, 36), ImGui::Checkbox("Loose things", &d.comfort.things);
+        row("Hands tipped");
+        ImGui::SliderFloat("##lean", &d.comfort.hand_lean, -10, 60, "%.0f degrees back", ImGuiSliderFlags_AlwaysClamp);
+        row("Hand size");
+        ImGui::SliderFloat("##size", &d.comfort.hand_size, 0.8f, 1.5f, "%.2f of the game's", ImGuiSliderFlags_AlwaysClamp);
     }
     ImGui::SetCursorPosY(io.DisplaySize.y - 64); // (in one place, whatever is above)
     if (ImGui::Button("Defaults")) d = {}, scale_ = 0;

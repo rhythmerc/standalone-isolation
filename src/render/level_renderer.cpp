@@ -24,6 +24,8 @@
 #include <cstring>
 #include <fstream>
 #include <map>
+#include <set>
+#include <string_view>
 #include <thread>
 
 namespace iso {
@@ -293,6 +295,7 @@ int LevelRenderer::surface(gr::Uploader& up, int material) {
     rgb(f.glass_tint, s.glass, 1); s.glass[3] = number(f.density, 1);
     s.kind = feature(f.blended[0]) || feature(f.blended[1]) || feature(f.blended[2]) ? Blended : feature(f.cutout) || f.family == 22 ? Cutout : Solid;
     Uint32 flags = 0;
+    if (f.family == 21 && number(10, 1) < 0.25f) normal = nullptr; // (how strong it is: only on fingernails, 0.15, which have a ribbed pipe's)
     if (normal) flags |= Normal;
     if (feature(f.plastic) || !feature(f.specular) || (f.family >= 21 && f.family <= 23)) flags |= Dielectric;
     if (feature(f.metal)) flags |= MetalMask;
@@ -533,6 +536,7 @@ LevelRenderer::LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& f
         }
     }
     if (parts_.empty()) throw std::runtime_error("a level with nothing to draw");
+    keep_solid(meshes);
     if (bounce_) for (Place& p : places_) { // what is in no lightmap: one texel for all its parts
         int loose = 0;
         gr::Vec3 middle{};
@@ -588,6 +592,7 @@ LevelRenderer::LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& f
                   textures_.size(), double(vertices.size()) / 1e6, double(indices.size()) / 3e6);
     summary_ = text + summary_ + "; " + std::to_string(occluders_.size()) + " occluder triangles, " + std::to_string(groups_.size()) + " models with LODs; " + std::to_string(blocks_) + " of " + std::to_string(textures_.size()) + " textures in blocks" + (bounce_ ? "; " + bounce_->summary() : "");
     find_card_slots(level);
+    find_loose(level);
     if (!live) return;
     for (size_t i = 0; i < mats.materials.size(); i++) material_at_.try_emplace(key(uint32_t(mats.materials[i].shader), mats.materials[i].at.data()), int(i));
     summary_ += ", " + std::to_string(skinned.size()) + " skinned parts of " + std::to_string(skins.size() / 1000) + "k vertices";
@@ -667,6 +672,142 @@ void LevelRenderer::find_card_slots(const Level& level) {
     std::erase_if(card_slots_, [](const CardSlot& s) { return s.cards.empty(); });
 }
 
+// By the game's own names for its props: those it made to be loose, and what else lies about on desks. Not what has a lamp in it, and not
+// what is too large for a hand.
+void LevelRenderer::find_loose(const Level& level) {
+    static const char* const kinds[] = {"_PROPS_\\PHYSICS\\", "GENERIC\\MAG_", "GENERIC\\PDA_", "GENERIC\\CALCULATOR", "GENERIC\\CARDS_", "GENERIC\\BOX_TAPES", "HABITATION\\GAMEPAD", "HARMONICA"};
+    static const char* const never[] = {"LAMP", "CHAIR", "BIN_", "SIGN_"};
+    int before = -1;
+    for (size_t i = 0; i < level.placements.size(); i++) {
+        const Placement& p = level.placements[i];
+        if (p.count <= 0 || level.renderables[size_t(p.first)].model < 0 || places_[i].parts.empty()) continue;
+        const std::string& model = level.submeshes[size_t(level.renderables[size_t(p.first)].model)].model;
+        const auto has = [&](const char* k) { return model.find(k) != std::string::npos; };
+        if (std::none_of(std::begin(kinds), std::end(kinds), has) || std::any_of(std::begin(never), std::end(never), has)) continue;
+        const auto& t = p.transform;
+        const gr::Vec3 at{t[12], t[13], t[14]};
+        const std::string name = model.substr(0, model.rfind('\\'));
+        const bool lively = has("NODDINGBIRD");
+        // Parts of the one before: at the same place, or (the bird's body, on its stand) just over it.
+        if (before >= 0 && loose_.back().name == name) {
+            const auto& o = level.placements[size_t(before)].transform;
+            if (const float apart = gr::length(at - gr::Vec3{o[12], o[13], o[14]}); apart < 0.002f || (lively && apart < 0.25f)) { loose_.back().places.push_back(int(i)); continue; }
+        }
+        loose_.push_back({{int(i)}, name, {}, {}, lively}), before = int(i);
+    }
+    std::erase_if(loose_, [&](Loose& l) {
+        const float* r = places_[size_t(l.places[0])].rows;
+        gr::Vec3 axes[3], low{1e9f, 1e9f, 1e9f}, high{-1e9f, -1e9f, -1e9f};
+        for (int k = 0; k < 3; k++) axes[k] = gr::normalize({r[k], r[4 + k], r[8 + k]});
+        const gr::Vec3 at{r[3], r[7], r[11]};
+        for (const int place : l.places) for (const int k : places_[size_t(place)].parts) {
+            const Part& p = parts_[size_t(k)];
+            if (p.group >= 0 && p.from > 0) continue;
+            for (int c = 0; c < 8; c++) {
+                const gr::Vec3 d = p.center + p.half[0] * (c & 1 ? 1.0f : -1.0f) + p.half[1] * (c & 2 ? 1.0f : -1.0f) + p.half[2] * (c & 4 ? 1.0f : -1.0f) - at, q{gr::dot(axes[0], d), gr::dot(axes[1], d), gr::dot(axes[2], d)};
+                low = {std::min(low.x, q.x), std::min(low.y, q.y), std::min(low.z, q.z)}, high = {std::max(high.x, q.x), std::max(high.y, q.y), std::max(high.z, q.z)};
+            }
+        }
+        l.middle = (low + high) * 0.5f, l.half = (high - low) * 0.5f;
+        return !(l.half.x > 0) || std::max({l.half.x, l.half.y, l.half.z}) > 0.32f || l.half.x * l.half.y * l.half.z > 0.004f; // (32 litres)
+    });
+}
+
+void LevelRenderer::light_up(const gr::Vec3* at) {
+    const gr::Vec3 to = at ? *at : gr::Vec3{1e9f, 0, 0};
+    if (!live_ || gr::length(to - lit_at_) < 0.01f) return; // (a level by itself keeps no names)
+    lit_at_ = to;
+    for (const int i : lit_up_) places_[size_t(i)].lit = false;
+    lit_up_.clear();
+    if (!at) return;
+    // Those of the thing's own model whose place is next to its icon, and what else is right there (a cupboard's lamps); no wall, no beam, nothing that can be taken.
+    const auto name = [&](const Place& p) -> std::string_view {
+        const int m = p.count > 0 ? level_.renderables[size_t(p.first)].model : -1;
+        if (m < 0) return {};
+        const std::string_view whole = level_.submeshes[size_t(m)].model;
+        return whole.substr(0, whole.rfind('\\'));
+    };
+    const auto away = [&](const Place& p) { return gr::length(gr::Vec3{p.rows[3], p.rows[7], p.rows[11]} - to); };
+    const auto may = [&](const Place& p) {
+        const std::string_view n = name(p);
+        if (n.empty() || p.parts.empty() || !p.shown || n.starts_with("Global") || n.find("DECALS") != n.npos || n.find("LIGHT_VOLUME") != n.npos || n.find("\\WALL") != n.npos) return false;
+        return std::all_of(p.parts.begin(), p.parts.end(), [&](int k) { return parts_[size_t(k)].radius < 1.2f; });
+    };
+    std::set<std::string_view> of;
+    for (const Place& p : places_) if (away(p) < 0.3f && may(p)) of.insert(name(p));
+    for (const Loose& l : loose_) of.erase(std::string_view(l.name));
+    if (!of.empty()) for (size_t i = 0; i < places_.size(); i++) if (away(places_[i]) < 0.5f && of.contains(name(places_[i])) && may(places_[i])) places_[i].lit = true, lit_up_.push_back(int(i));
+}
+
+bool LevelRenderer::is_solid(const Part& p, size_t i) const {
+    const Surface& s = surfaces_[size_t(batch_surface_[i])];
+    return !(p.group >= 0 && p.from > 0) && (s.kind != Blended || s.flags[0] & Glass); // (its nearest shape; no print, no beam of light)
+}
+
+void LevelRenderer::keep_solid(const std::vector<Mesh>& meshes) {
+    solids_.resize(geometry_.size());
+    for (size_t i = 0; i < parts_.size(); i++) {
+        const size_t of = size_t(parts_[i].geometry);
+        const Geometry& g = geometry_[of];
+        const Mesh& m = meshes[of];
+        if (solids_[of].count || g.skinned || !is_solid(parts_[i], i)) continue;
+        solids_[of] = {Uint32(solid_points_.size()), Uint32(solid_indices_.size()), Uint32(m.indices.size())};
+        const auto to = [](float x, float middle, float half) { return half > 0 ? int16_t(std::lround(std::clamp((x - middle) / half, -1.0f, 1.0f) * 32767)) : int16_t(0); };
+        for (const auto& p : m.positions) solid_points_.push_back({to(p[0], g.center.x, g.half.x), to(p[1], g.center.y, g.half.y), to(p[2], g.center.z, g.half.z)});
+        solid_indices_.insert(solid_indices_.end(), m.indices.begin(), m.indices.end());
+    }
+    solid_points_.shrink_to_fit(), solid_indices_.shrink_to_fit();
+}
+
+std::vector<std::array<gr::Vec3, 3>> LevelRenderer::loose_solid(const Loose& thing) const {
+    std::vector<std::array<gr::Vec3, 3>> out;
+    const float* r = places_[size_t(thing.places[0])].rows;
+    gr::Vec3 axes[3];
+    for (int k = 0; k < 3; k++) axes[k] = gr::normalize({r[k], r[4 + k], r[8 + k]});
+    const gr::Vec3 at = gr::Vec3{r[3], r[7], r[11]} + axes[0] * thing.middle.x + axes[1] * thing.middle.y + axes[2] * thing.middle.z;
+    for (const int place : thing.places) for (const int k : places_[size_t(place)].parts) {
+        const Part& p = parts_[size_t(k)];
+        const Shape& s = solids_[size_t(p.geometry)];
+        if (!s.count || !is_solid(p, size_t(k))) continue;
+        for (Uint32 i = 0; i + 2 < s.count; i += 3) {
+            std::array<gr::Vec3, 3> t;
+            for (Uint32 c = 0; c < 3; c++) {
+                const auto& q = solid_points_[s.point + solid_indices_[s.index + i + c]];
+                const gr::Vec3 d = p.center + p.half[0] * (float(q[0]) / 32767) + p.half[1] * (float(q[1]) / 32767) + p.half[2] * (float(q[2]) / 32767) - at;
+                t[c] = {gr::dot(axes[0], d), gr::dot(axes[1], d), gr::dot(axes[2], d)};
+            }
+            out.push_back(t);
+        }
+    }
+    return out;
+}
+
+void LevelRenderer::solid_near(const gr::Vec3& at, float radius, std::vector<std::array<gr::Vec3, 3>>& out) const {
+    for (size_t i = 0; i < parts_.size(); i++) {
+        const Part& p = parts_[i];
+        const gr::Vec3 d = at - p.center;
+        const float reach = p.radius + radius;
+        if (gr::dot(d, d) > reach * reach) continue;
+        const Place& place = places_[size_t(p.place)];
+        const Shape& s = solids_[size_t(p.geometry)];
+        if (!s.count || place.taken || (live_ && !place.known) || !is_solid(p, i)) continue;
+        // (a room that is out of sight is still there: known, though not shown)
+        bool apart = false; // its box and the ball's, along the box's own ways
+        for (const gr::Vec3& h : p.half) if (const float l = gr::length(h); l > 0 && std::abs(gr::dot(d, h)) > (l + radius) * l) apart = true;
+        if (apart) continue;
+        const std::array<int16_t, 3>* const points = &solid_points_[s.point];
+        for (Uint32 k = 0; k + 2 < s.count; k += 3) {
+            std::array<gr::Vec3, 3> t;
+            for (Uint32 c = 0; c < 3; c++) {
+                const auto& q = points[solid_indices_[s.index + k + c]];
+                t[c] = p.center + p.half[0] * (float(q[0]) / 32767) + p.half[1] * (float(q[1]) / 32767) + p.half[2] * (float(q[2]) / 32767);
+            }
+            const auto off = [&](float gr::Vec3::*a) { return std::min({t[0].*a, t[1].*a, t[2].*a}) > at.*a + radius || std::max({t[0].*a, t[1].*a, t[2].*a}) < at.*a - radius; };
+            if (!off(&gr::Vec3::x) && !off(&gr::Vec3::y) && !off(&gr::Vec3::z)) out.push_back(t);
+        }
+    }
+}
+
 void LevelRenderer::film(int source, int index, int width, int height, const uint8_t* rgba) {
     const TexturePack& pack = source ? shared_ : own_;
     if (index < 0 || size_t(index) >= pack.textures.size()) return;
@@ -697,6 +838,9 @@ void LevelRenderer::film(int source, int index, int width, int height, const uin
     if (!rgba) films_.erase(playing);
 }
 
+constexpr Sint32 kGlows = 1 << 16; // added to an instance's room: it glows, as something to use; twice: to take (level.frag)
+static Sint32 room_of(Sint32 room) { return room - ((room + kGlows / 2) & -kGlows); }
+
 void LevelRenderer::follow(const LiveFrame& frame, const LiveLists& lists) {
     const auto [changed, removed, bones, parts] = lists;
     if (frame.parts) swap_parts(parts, frame.parts);
@@ -715,7 +859,9 @@ void LevelRenderer::follow(const LiveFrame& frame, const LiveLists& lists) {
     };
     for (uint32_t i = 0; i < frame.removed; i++) leave(removed[i]);
     for (uint32_t i = 0; i < frame.changed; i++) {
-        const LiveObject& o = changed[i];
+        LiveObject o = changed[i];
+        const bool glows = o.hidden & LIVE_GLOWS;
+        o.hidden &= uint8_t(~LIVE_GLOWS); // (what is left: whether it is shown, and whose it is)
         if (o.type == 0) { // a light
             std::array<float, 16> t{};
             for (size_t a = 0; a < 3; a++) for (size_t k = 0; k < 4; k++) t[k * 4 + a] = o.rows[a * 4 + k];
@@ -771,7 +917,7 @@ void LevelRenderer::follow(const LiveFrame& frame, const LiveLists& lists) {
         p.owner = o.id;
         const bool moved = std::memcmp(p.rows, o.rows, sizeof p.rows) != 0, turned = p.shown == bool(o.hidden);
         if (moved || turned) stir(p); // (where it was)
-        p.shown = !o.hidden;
+        p.shown = p.known = !o.hidden;
         const bool jumped = std::hypot(p.rows[3] - o.rows[3], p.rows[7] - o.rows[7], p.rows[11] - o.rows[11]) > 1;
         if (moved && seen && !jumped) for (const int k : p.parts) {
             std::array<float, 12> was;
@@ -782,6 +928,7 @@ void LevelRenderer::follow(const LiveFrame& frame, const LiveLists& lists) {
         for (const int k : p.parts) {
             Part& part = parts_[size_t(k)];
             set_constants(part.instance, o.constants);
+            part.instance.room = room_of(part.instance.room) + (glows ? kGlows : 0);
             if (moved) std::memcpy(part.instance.rows, o.rows, sizeof o.rows), put(part);
         }
         if (moved || turned) stir(p);
@@ -1145,6 +1292,24 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
             for (int k = 0; k < 3; k++) l.position[k] = to[k], l.axis[k][0] = rows[k].x, l.axis[k][1] = rows[k].y, l.axis[k][2] = rows[k].z;
             lit_.push_back({~0ull, l, true});
         }
+        for (const Elsewhere& e : elsewhere) if (e.place >= 0 && e.opacity >= 1) { // what is carried about: its shadow, and the light on it
+            const auto was = elsewhere_before_.find(e.place);
+            if (was != elsewhere_before_.end() && std::equal(e.rows, e.rows + 12, was->second.begin())) continue;
+            const Place& p = places_[size_t(e.place)];
+            for (const int k : p.parts) {
+                Part part = parts_[size_t(k)];
+                if (part.group >= 0 && part.from > 0) continue;
+                if (was != elsewhere_before_.end()) std::copy_n(was->second.data(), 12, part.instance.rows), put(part);
+                stirred_.push_back({part.center.x, part.center.y, part.center.z, part.radius});
+                std::copy_n(e.rows, 12, part.instance.rows), put(part);
+                stirred_.push_back({part.center.x, part.center.y, part.center.z, part.radius});
+            }
+            if (!bounce_ || !p.loose || p.parts.empty()) continue;
+            Part first = parts_[size_t(p.parts[0])];
+            std::copy_n(e.rows, 12, first.instance.rows), put(first);
+            const std::array<float, 4> at = bounce_->follow(uint64_t(e.place) << 1 | 1, first.center, false);
+            if (at[2] >= 0) for (const int k : p.parts) if (parts_[size_t(k)].instance.lightmap[0] == 0) parts_[size_t(k)].instance.lightmap = at;
+        }
         plan_shadows(eye, planes, views.count);
         light_around(cmd, eye);
     }
@@ -1194,6 +1359,7 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
         if (p.radius < 0.002f * away) return false; // under about a pixel or two
         if (!in_view(p.center, p.half, p.radius)) return false;
         out[at++] = p.instance;
+        if (live_ && places_[size_t(p.place)].lit) out[at - 1].room = room_of(p.instance.room) + kGlows;
         if (!rows_before_.empty())
             if (const auto was = rows_before_.find(int(i)); was != rows_before_.end())
                 if (Mover* m = mover(p.geometry, false)) std::copy_n(p.instance.rows, 12, m->now), std::copy_n(was->second.data(), 12, m->was), m->through = blended;
@@ -1222,7 +1388,9 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
         std::copy_n(e.rows, 12, went[e.place].begin());
         for (const int k : places_[size_t(e.place)].parts) {
             Part p = parts_[size_t(k)];
+            if (p.group >= 0 && p.from > 0) continue; // (its nearest shape)
             std::copy_n(e.rows, 12, p.instance.rows);
+            p.instance.room = room_of(p.instance.room) + (e.glows ? 2 * kGlows : 0);
             put(p);
             if (!in_view(p.center, p.half, p.radius)) continue;
             int as = p.other >= 0 ? p.other : batch_surface_[size_t(k)];
@@ -1238,7 +1406,7 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
             const bool blended = surfaces_[size_t(as)].kind == Blended;
             p.instance.diffuse_scale[3] *= e.opacity;
             out[at] = p.instance;
-            if (was != elsewhere_before_.end() && was->second != went[e.place])
+            if (was != elsewhere_before_.end() && (blended || was->second != went[e.place])) // (what is seen through, standing still too: as the head turns, the frame has only the depth of what is behind it)
                 if (Mover* m = mover(p.geometry, false)) std::copy_n(e.rows, 12, m->now), std::copy_n(was->second.data(), 12, m->was), m->through = blended;
             drawn_.push_back({p.geometry, as, at++, 1, gr::length(p.center - eye)});
         }
@@ -1354,7 +1522,7 @@ DrawStats LevelRenderer::draw(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass
     std::copy_n(grid_size_, 4, frame.size);
     frame.size[3] = int(look.reflections);
     frame.look[0] = look.exposure; frame.look[1] = look.ambient; frame.look[2] = look.srgb_target; frame.look[3] = look.albedo;
-    frame.round[0] = bounce_ ? look.bounce : 0; frame.round[1] = look.bounce_ambient; frame.round[2] = shadows.filter ? 1.0f : 0.0f;
+    frame.round[0] = bounce_ ? look.bounce : 0; frame.round[1] = look.bounce_ambient; frame.round[2] = shadows.filter ? 1.0f : 0.0f; frame.round[3] = look.glow;
     const gr::Mat4 matrices[2] = {views.view_proj[0], views.view_proj[views.count > 1 ? 1 : 0]};
     SDL_PushGPUVertexUniformData(cmd, 0, matrices, sizeof matrices);
     SDL_PushGPUFragmentUniformData(cmd, 0, &frame, sizeof frame);

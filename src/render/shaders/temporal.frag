@@ -35,6 +35,8 @@ layout(location = 0) out mediump vec4 o_color;
 layout(location = 1) out highp vec4 o_history;
 #endif
 
+const mediump float OWN_MOVES = 0.8; // how much of the trust below goes as a thing moves by itself, two pixels a frame: its light changes, too
+
 // Luma and two chromas: the colors around a pixel vary mostly in luma, so a box in these fits them closely.
 mediump vec3 to_ycc(mediump vec3 c) { return vec3(dot(c, vec3(0.25, 0.5, 0.25)), 0.5 * (c.r - c.b), dot(c, vec3(-0.25, 0.5, -0.25))); }
 mediump vec3 from_ycc(mediump vec3 c) {
@@ -110,14 +112,16 @@ void main() {
             const vec4 off = abs(textureGather(u_history, vec3(clamp(was * before.xy, vec2(1.0), before.xy - 1.0) * before.zw, float(v_layer)), 3) - expected);
             const mediump float apart = min(min(off.x, off.y), min(off.z, off.w)) / max(expected, 1e-5);
             mediump float same = depth > 0.0 ? 1.0 - smoothstep(0.02, 0.06, apart) : 0.0, fresh = share.y;
-            if (there != stood) same = 1.0 - smoothstep(0.004, 0.015, apart); // (what moves passes close before itself: an arm, a lapel)
-            else if (left.x > 0.0) {
+            const bool moves = there != stood;
+            if (moves) same = 1.0 - smoothstep(0.004, 0.015, apart); // (what moves passes close before itself: an arm, a lapel)
+            if (left.x > 0.0) {
                 // What a mover was in front of in the last frame: next to nothing of the history there is this surface's, though one
-                // of the four depths may be. Only by movers: elsewhere all is as it was.
+                // of the four depths may be, or all of them if the mover is seen through (the card's print over a hand). Only by movers:
+                // elsewhere all is as it was. Behind one that is still there, it goes on being seen through it.
                 const vec4 before_it = textureGather(u_left, vec3(clamp(was * left.xy, vec2(1.0), left.xy - 1.0) * left.zw, float(v_layer)), 3);
-                if (any(greaterThan(abs(before_it), vec4(1.02 * expected)))) same = 0.0, fresh = 0.8;
+                if (any(greaterThan(abs(before_it), vec4((moves ? 1.03 : 1.02) * expected)))) same = 0.0, fresh = 0.8;
             }
-            const mediump float moving = min(length((was - uv) * size.xy) * motion.y, 1.0), still = same * mix(1.0, motion.w, moving);
+            const mediump float moving = min(length((was - uv) * size.xy) * motion.y, 1.0), still = same * mix(1.0, motion.w, moving) * (moves ? 1.0 - OWN_MOVES * min(length((there.xy - stood.xy) * size.xy) * 0.25, 1.0) : 1.0);
             const mediump vec3 most = deviation * mix(reach.y, reach.x, still) + reach.z * still;
             const mediump vec3 held = clamp(to_ycc(history_at(was)), mean - most, mean + most);
             c = max(from_ycc(mix(held, y, mix(fresh, mix(share.x * counts, motion.x, moving), same))), vec3(0.0));

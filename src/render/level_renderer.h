@@ -28,7 +28,7 @@ struct Views {
 };
 
 enum class Reflections { Off, AsGame, InRoom }; // the rooms' cubes: none, as if far away (the game's way), as if on the room's walls
-struct Look { float exposure = 3, ambient = 0.02f; bool srgb_target = false, albedo = false, depth_in_alpha = false; float bias = 0; Reflections reflections = Reflections::InRoom; float bounce = 1, bounce_ambient = 0; }; // (depth_in_alpha, bias: temporal.h's; bounce: how strong the light that goes round is, 0 none; the ambient beside it)
+struct Look { float exposure = 3, ambient = 0.02f; bool srgb_target = false, albedo = false, depth_in_alpha = false; float bias = 0; Reflections reflections = Reflections::InRoom; float bounce = 1, bounce_ambient = 0, glow = 0.2f; }; // (glow: how much what is to be used or taken glows now; depth_in_alpha, bias: temporal.h's; bounce: how strong the light that goes round is, 0 none; the ambient beside it)
 
 struct Culling { bool occlusion = true, lods = true, faces = true; float lod_scale = 1; };
 
@@ -72,12 +72,23 @@ public:
     const HandRig& hand_rig() const { return rig_; }
     bool own_hands = true; // else the hands the game itself shows of her are drawn with own_body
     // A thing of the level's drawn elsewhere than the game has it, and how opaque (0: not at all); by its placement. The game's is not shown.
-    struct Elsewhere { int place = -1; float rows[12]; float opacity = 1; };
+    struct Elsewhere { int place = -1; float rows[12]; float opacity = 1; bool glows = false, carried = false; }; // (glows: blue, as something to be taken; carried: by the hand that has the torch)
     std::vector<Elsewhere> elsewhere;
+    // What can be used there glows, though the game has nothing of it do so (null: nothing): the props about that place, a cupboard, a terminal.
+    void light_up(const gr::Vec3* at);
     // The slots for the player's card (viewer/card.h): the placements of the card there, and the slot's own space (the middle of its
     // mouth; up, left, into it). phone: an emergency phone's, else a console's, where the game's card is in it.
     struct CardSlot { std::vector<int> cards; gr::Vec3 at, up, left, into; bool phone; };
     const std::vector<CardSlot>& card_slots() const { return card_slots_; }
+    // What is loose by its name and small enough for a hand: its placements (one thing may be of several), and its box in the first one's own space
+    // (axes of length 1, its middle, halves). lively: the game moves parts of it, which goes on in the hand.
+    struct Loose { std::vector<int> places; std::string name; gr::Vec3 middle, half; bool lively; };
+    const std::vector<Loose>& loose() const { return loose_; }
+    std::vector<std::array<gr::Vec3, 3>> loose_solid(const Loose& thing) const; // its own triangles, in its box's space from its middle
+    const float* place_rows(int place) const { return places_[size_t(place)].rows; } // where the level, or the game, has it
+    bool place_shown(int place) const { return places_[size_t(place)].shown; }
+    // The triangles near a place that a thing would lie on or bounce off, of the level as it is now (doors, too); not those of `elsewhere`.
+    void solid_near(const gr::Vec3& at, float radius, std::vector<std::array<gr::Vec3, 3>>& out) const;
     bool own_body = true; // the running game's player: her own body drawn, too
 
 private:
@@ -91,7 +102,7 @@ private:
 
     struct Mover { float now[12], was[12], through; };                          // through: 1 if seen through; rows (a character's: first bones)
     struct Moved { int geometry; bool skinned; };                               // of movers_, one each
-    struct Place { int first, count; float rows[12]; uint64_t owner = 0; bool shown = true; std::vector<int> parts, groups; bool loose = false; uint8_t cull = 0; bool taken = false; }; // a placement of the level; loose: some of it is in no lightmap
+    struct Place { int first, count; float rows[12]; uint64_t owner = 0; bool shown = true; std::vector<int> parts, groups; bool loose = false; uint8_t cull = 0; bool taken = false, known = false, lit = false; }; // a placement of the level; known: the game had it shown when it last spoke of it; loose: some of it is in no lightmap
     struct FigurePart { int geometry, renderable; float from, to, reach; }; // reach: how far from the character's own place it may be
     struct Figure { LiveObject object; std::vector<FigurePart> parts; float reach = 0; bool hands = false, own = false; };  // hands: of nothing else; own: hers. One of the running game's characters' parts
     void put(Part& part) const; // its bounds, from where its instance is
@@ -159,11 +170,21 @@ private:
     int black_ = -1;                    // a surface with no light on it
     std::vector<char> of_hands_;        // by submesh: a character's hands, or what is on them
     std::vector<CardSlot> card_slots_;
+    std::vector<Loose> loose_;
+    struct Shape { Uint32 point = 0, index = 0, count = 0; };
+    std::vector<Shape> solids_;         // by submesh: what of the two below is its
+    std::vector<std::array<int16_t, 3>> solid_points_; // 32767: half the submesh's box from its middle
+    std::vector<uint16_t> solid_indices_;
+    void find_loose(const Level& level);
+    void keep_solid(const std::vector<Mesh>& meshes);
+    bool is_solid(const Part& part, size_t i) const; // of parts_
     std::map<int, int> clear_of_;       // a surface -> the same, seen through
     std::map<int, std::array<float, 12>> elsewhere_before_; // where those were drawn last
     size_t game_bones_ = 0;             // the numbers of posed_ that are the game's
     void find_card_slots(const Level& level);
     std::vector<uint64_t> hand_parts_;  // of figures_: the hands that are drawn
+    std::vector<int> lit_up_;           // of places_: light_up()'s
+    gr::Vec3 lit_at_{1e9f, 0, 0};
     std::vector<int> taken_;            // of places_: elsewhere's
     std::vector<int> figure_surfaces_;  // by renderable: a character's surface, or -1
     std::unordered_map<uint64_t, Figure> figures_;

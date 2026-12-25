@@ -66,6 +66,7 @@ and parameters: `kFamilies` in `level_renderer.cpp`. Beside that:
 - **Hair** is cut out at half its alpha, both sides drawn.
 - **Skin**: the specular picture says where it shines. How much (4% reflected) is our choice, as are the eyes' 4% and gloss.
 
+Fingernails have a ribbed pipe's normal map, at 0.15 of its strength (skin's parameter 10, 1 or so elsewhere): left out, as all that weak are.
 Not there: light through skin, hair's own highlight, second layers, the eye's depth, wrinkles.
 A part is culled by a sphere about where its character stands.
 
@@ -252,14 +253,20 @@ Trails came from places where a mover's pixel did not find its motion and was ta
 - A point there is known by its depth within 3% (1% missed slanted sides: that picture is half as large and has no jitter).
 - The last frame's picture of movers is kept. Where one was in front of a pixel that stands still, the history is not this surface's: the new
   frame counts for 0.8. A mover's own history must be as deep within about 1%: an arm passes close before a coat.
+- The same where what is uncovered moves too: a palm as the fingers leave it, a hand behind the card. The card's blade is seen through and has no
+  depth of its own, so only the movers' picture tells that it was there; without that its print stayed on the hand.
+- The faster a thing moves by itself, the less its history is trusted (`OWN_MOVES`): its light changes as well.
 
-- What is seen through and moves (the nodding bird's glass, the ID card, hair) is in that picture too, its depth below 0 and behind all that is
+- What is seen through and moves (the nodding bird's glass, the ID card, hair; the card also as it waits, or it smears as the head moves) is in that picture too, its depth below 0 and behind all that is
   solid there: where nothing solid moves, the pixel moves with it. (Laid over the solid ones it dragged skin and badges along.)
 
 All of it only where something moves or just did; a still view is as before (5 of 1.2 million pixels one step of 255 off). In a made-up
 test before a wall in the first room, pixels off by more than 12 of 255 from the same moment held still: a character walking 1536 to 881,
 slowly 954 to 382, turning 2221 to 1504; the bird rocking 4573 (solid parts' motion alone) to 1111. On the Quest: 15.55 to 15.76 million cycles a
 frame where nothing moves.
+
+`--try-moves grip|wave|over` moves the hands before the eyes, and `grip,held` is how that ends, held still. Off by more than 12 in 900 x 900 when
+the two rules for movers came: fingers opening 5979 to 3944, the card taken past the other hand 22793 to 16715.
 
 ## Dynamic resolution
 
@@ -304,6 +311,9 @@ upscaled can be had, and the second is better by every figure but crawl. Nine sa
 depth. `Temporal::motion` makes both from the frame's depths in one pass over the runtime's small pictures; each texel
 takes the nearest thing within a texel around, so that what is behind an edge is stretched and not the edge. Glass moves
 with what is behind it.
+
+What is seen through and moves (the ID card's blade) has no depth in the frame: the warp is given it with that of the picture of what moved, as
+if it were solid. With the depth of what is behind, that was smeared along.
 
 ## Not done yet
 

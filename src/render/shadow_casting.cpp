@@ -82,6 +82,15 @@ void LevelRenderer::gather_casters() {
             const Uint32 first = Uint32(casters_.size());
             if (surfaces_[size_t(p.other)].kind != Blended && casts(size_t(i))) add(p.geometry, p.other, first, false);
         }
+        for (const Elsewhere& e : elsewhere) if (e.place >= 0 && e.opacity >= 1 && !(torch && e.carried)) for (const int k : places_[size_t(e.place)].parts) {
+            Part p = parts_[size_t(k)];
+            const int surface = p.other >= 0 ? p.other : batch_surface_[size_t(k)];
+            if ((p.group >= 0 && p.from > 0) || surfaces_[size_t(surface)].kind == Blended) continue;
+            std::copy_n(e.rows, 12, p.instance.rows), put(p);
+            if (!beam.touches(p.center, p.radius)) continue;
+            const Uint32 first = Uint32(casters_.size());
+            casters_.push_back(p.instance), add(p.geometry, surface, first, false);
+        }
         for (const auto& [id, f] : figures_) {
             const LiveObject& o = f.object;
             if ((o.hidden & ~LIVE_OWN) || (f.own && (torch || !own_body)) || !o.bones || size_t(o.pose + o.bones) * 12 > posed_.size()) continue; // (her own hands hold the torch)

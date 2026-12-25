@@ -13,11 +13,15 @@ namespace iso {
 namespace gr = gt3r::render;
 
 // Where a hand is to be, in the game's world: its middle (the grip of a controller in it), the way its knuckles point, the
-// thumb's side; and how far each finger is bent, 0..1: thumb, index, middle, ring, little.
+// thumb's side; and how far each finger is bent, each of its joints from the root, 0..1 (a fist): thumb, index, middle, ring, little. across: how
+// far the thumb is swung before the palm, 0..1.
 struct HandPose {
     bool is = false;
     gr::Vec3 at, ahead, thumb;
-    float bent[5] = {};
+    float bent[5][3] = {};
+    float across = 0;
+    float size = 1; // times the mesh's own, about `at`
+    void bend(int finger, float by) { for (float& b : bent[finger]) b = by; }
 };
 
 class HandRig {
@@ -44,8 +48,15 @@ public:
         gr::Vec3 middle, ahead, thumb, palm; // at rest: where a grip is held, and three ways at right angles; palm: out of it
         gr::Vec3 joints[5][3];               // a finger's, from its root: thumb, index, middle, ring, little
         gr::Vec3 tips[5];
+        float flesh[5][3];                   // how thick each finger is about its bones there: a radius
+        float skin;                          // how far out of the palm, from `middle`, its skin is (below 0: behind it)
     };
     const Hand& at_rest(int hand) const { return hands_[hand]; }
+
+    // Where the joints and the tips are with the fingers bent so, the hand itself at rest.
+    struct Fingers { gr::Vec3 at[5][4]; };
+    static constexpr float kMostBent = 1.5f; // of the root joints: a hand can close them farther than a fist does
+    Fingers fingers(int hand, const float (&bent)[5][3], float across) const;
 
 private:
     Hand hands_[2];

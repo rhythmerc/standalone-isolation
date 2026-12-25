@@ -70,6 +70,8 @@ static ANativeWindow* window; // from the app, before the game starts
 static EGLDisplay display;
 static EGLSurface surface;
 static int state; // 0 not tried, 1 there, -1 not to be had
+enum { PICTURE = 1080 }; // rows of the game's window. A surface with more has the same strip over and under it (viewer.cpp): what is shown at her hands
+static int strip;
 static int width, height, draws, last_draws, begun, into; // into: draws into textures
 static unsigned shown; // frames with something on them
 static GLuint block_buffer[BLOCKS];
@@ -98,6 +100,7 @@ static int ready(void) {
     if (context == EGL_NO_CONTEXT || surface == EGL_NO_SURFACE || !eglMakeCurrent(display, surface, surface, context)) { SAY("no surface to draw on (%#x)\n", eglGetError()); return 0; }
     eglSwapInterval(display, 0); // the game has its own pace
     eglQuerySurface(display, surface, EGL_WIDTH, &width), eglQuerySurface(display, surface, EGL_HEIGHT, &height);
+    strip = height > PICTURE ? (height - PICTURE) / 2 : 0;
     glGetIntegerv(GL_MAX_UNIFORM_BLOCK_SIZE, &block_most);
     glGenBuffers(BLOCKS, block_buffer);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
@@ -540,6 +543,38 @@ static int shows_ours(void) {
     return 0;
 }
 
+// What of the interface is shown at her hands: drawn into the strips instead of where the game has it, by its own means, so that it fades as
+// ever. Known by its texture's size, and by a corner of it being where it is known to be: containers' rows are as large as the health.
+typedef struct { int wide, high, left, top, to; } AtHand; // left, top: in the game's window; to: where in the strip
+static const AtHand at_hands[] = {{736, 64, 658, 642, 0}, {480, 64, 138, 959, 960}}; // the prompt with its button; the health
+// Whether it covers their corner is asked of each draw anew: the game has its small textures from a pool, so one that held the health holds
+// something else in the next frame. All that is drawn from one is a square of 1, placed by two rows of the shader's constants: the third and
+// fourth of the six that the first vertex's second attribute counts.
+static int covers(const Program* p, const AtHand* a) {
+    const Attribute* const which = attribute_of(1);
+    for (int i = 0; i < p->block_count; i++) if (!strcmp(p->blocks[i], "cb_vs0") && blocks[p->block_at[i]].buffer) {
+        const uint32_t six = which->on && which->buffer ? *((const uint8_t*)gl_memory(which->buffer, which->at + 4) + which->at) : 0;
+        const uint64_t at = blocks[p->block_at[i]].at + (six * 6 + 2) * 16;
+        const float* const row = (const float*)(const void*)((const uint8_t*)gl_memory(blocks[p->block_at[i]].buffer, at + 32) + at);
+        const float x = (row[3] + 1) / 2 * viewport[2] + viewport[0], y = (1 - row[7]) / 2 * viewport[3] + viewport[1], wide = row[0] / 2 * viewport[2], high = -row[5] / 2 * viewport[3];
+        static float said[2][2];
+        static int times;
+        float* const last = said[a != at_hands];
+        if ((last[0] != x || last[1] != y) && times++ < 40) last[0] = x, last[1] = y, SAY("%dx%d drawn at %.1f %.1f, %.1f x %.1f\n", a->wide, a->high, (double)x, (double)y, (double)wide, (double)high);
+        return x < (float)a->left + 6 && x + wide > (float)a->left + 2 && y < (float)a->top + 6 && y + high > (float)a->top + 2;
+    }
+    return 0;
+}
+static const AtHand* at_hand(void) {
+    const Program* const p = program_of(program);
+    if (strip) for (int i = 0; i < p->uniform_count; i++) if (p->uniforms[i].set == 1 && p->uniforms[i].whole >= 0 && p->uniforms[i].whole < UNITS && bound_texture[p->uniforms[i].whole]) {
+        const Texture* t = texture_of(bound_texture[p->uniforms[i].whole]);
+        if (t->of) t = texture_of(t->of);
+        for (unsigned k = 0; t->target && k < sizeof at_hands / sizeof *at_hands; k++) if (t->width == at_hands[k].wide && t->height == at_hands[k].high) return covers(p, &at_hands[k]) ? &at_hands[k] : NULL;
+    }
+    return NULL;
+}
+
 static void draw(uint32_t mode, int32_t count, uint32_t type, const void* indices, int32_t instances, int32_t base) {
     if (count <= 0 || (type && type != GL_UNSIGNED_SHORT && type != GL_UNSIGNED_INT)) return; // (type 0: without indices, from vertex `base`)
     if (!type && drawn_to[slot(draw_buffer)].colour == final_picture && !shows_ours()) return;
@@ -591,8 +626,8 @@ static void draw(uint32_t mode, int32_t count, uint32_t type, const void* indice
     }
     // The game counts rows from the top, and so does what it draws: its clip space's top is this surface's.
     // (A texture's rows are as the game has them.)
-    glViewport((GLint)viewport[0], inside ? (GLint)viewport[1] : height - (GLint)(viewport[1] + viewport[3]), (GLsizei)viewport[2], (GLsizei)viewport[3]);
-    glScissor(scissor[0], inside ? scissor[1] : height - scissor[1] - scissor[3], scissor[2], scissor[3]);
+    glViewport((GLint)viewport[0], inside ? (GLint)viewport[1] : height - strip - (GLint)(viewport[1] + viewport[3]), (GLsizei)viewport[2], (GLsizei)viewport[3]);
+    glScissor(scissor[0], inside ? scissor[1] : height - strip - scissor[1] - scissor[3], scissor[2], scissor[3]);
     if (telling) {
         dprintf(2, "interface: draw %d%s: program %u, %d indices, %d instances, base %d; view %g %g %g %g, cut %d (%d %d %d %d); blend %d %#x %#x, stencil %d %#x %u op %#x, mask %d%d%d%d\n", inside ? into : draws, inside ? " into a texture" : "", program, count, instances, base, (double)viewport[0], (double)viewport[1],
                 (double)viewport[2], (double)viewport[3], on.scissor, scissor[0], scissor[1], scissor[2], scissor[3], on.blend, blend[0], blend[1], on.stencil, stencil_func[0][0], stencil_func[0][1], stencil_op[0][2], colour_mask[0], colour_mask[1], colour_mask[2], colour_mask[3]);
@@ -602,6 +637,20 @@ static void draw(uint32_t mode, int32_t count, uint32_t type, const void* indice
         const Attribute* const a = &attributes[p->uniform_count == 3 ? 1 : 0];
         const float* const v = (const float*)(const void*)((const uint8_t*)gl_memory(a->buffer, a->at + 64) + a->at);
         if (a->type == GL_FLOAT) dprintf(2, "interface:   first %g %g\n", (double)v[0], (double)v[1]);
+    }
+    if (!type && !inside) {
+        const AtHand* const a = at_hand();
+        if (a) {
+            glEnable(GL_SCISSOR_TEST);
+            for (int k = 0; k < 2; k++) { // (both the same way up: whichever end the headset counts the rows from)
+                const int foot = k ? height - strip : 0;
+                glScissor(a->to, foot, a->wide, strip < a->high ? strip : a->high);
+                glViewport((GLint)viewport[0] + a->to - a->left, foot + a->top + a->high - (GLint)(viewport[1] + viewport[3]), (GLsizei)viewport[2], (GLsizei)viewport[3]);
+                glDrawArrays(mode, 0, count);
+            }
+            draws++;
+            return;
+        }
     }
     if (!type) { if (instances > 1) glDrawArraysInstanced(mode, 0, count, instances); else glDrawArrays(mode, 0, count); }
     else if (instances > 1) glDrawElementsInstanced(mode, count, type, list, instances); else glDrawElements(mode, count, type, list);

@@ -20,6 +20,9 @@ struct Comfort {
     bool hands = true;       // her hands, where the controllers are
     bool blink = true;       // the scenes that move her head by themselves told with a blink (viewer/moments.h), else as the game plays them
     bool cards = true;       // cards put in by hand
+    bool things = true;      // loose things taken in the hand, and thrown
+    float hand_size = 1.2f;  // times the game's own mesh of them: its cups and cans are 1.3 times life size, her hands are not
+    float hand_lean = 25;    // degrees that her hands are tipped back about the controllers' grips, as a hand round a handle is
     bool operator==(const Comfort&) const = default;
 };
 
@@ -45,6 +48,8 @@ public:
         const float d[3] = {body[0] - last_[0], body[1] - last_[1], body[2] - last_[2]};
         const bool near = seen_ && std::hypot(d[0], d[1], d[2]) < 0.75f;
         const float told[2] = {float(moved[0] - moved_[0]), float(moved[1] - moved_[1])}, far = std::hypot(told[0], told[1]);
+        // Moved by something else (a lift, a push)? What she was told, or what a wall leaves of it, lies in the ball over that way.
+        if (near && std::hypot(d[0] - told[0] / 2, d[2] - told[1] / 2) > far / 2 + (far < 0.001f ? 0.0005f : 0.004f)) carried_ = 0;
         // Did she go as she was told? If not it is a wall, and she slides along it or stands. Believed over a few of the game's
         // frames: a door's frame brushed holds her for one, and is not to be felt.
         if (near && far > 0.001f) {
@@ -109,14 +114,18 @@ public:
         // is there anything to make up for, and that is drawn in as by a spring, which starts and ends gently.
         for (int k = 0; k < 2; k++) went_[k] += double(wish_[k] * dt);
         // And as one goes by one's own feet: a lean is one's own, further than that she is walked after the head, and wholly under it while
-        // the stick walks her. The eyes do not feel it, but where she cannot go they do not either.
+        // the stick walks her. The eyes never feel it: what stops her (a table leant over) does not stop a head. What she could not follow of it
+        // stays a lean, and she comes after as soon as she can.
         float off[2] = {across(head.x - from_[0], head.z - from_[2]), along(head.x - from_[0], head.z - from_[2])};
         if (const float far = std::hypot(off[0], off[1]); carries && seen_ && far > 0.001f) {
             const float share = std::max(1 - kLean / far, wish_[0] != 0 || wish_[1] != 0 ? 1 - std::exp(-dt / 0.3f) : 0.0f);
             const float go = std::min(share, 3.5f * std::min(dt, 0.1f) / far);
             if (go > 0) {
                 const float by[2] = {off[0] * go, off[1] * go}, stopped = into_wall(by);
-                for (int k = 0; k < 2; k++) went_[k] += double(by[k]), at_[k * 2] += by[k] - wall_[k] * stopped, off[k] -= by[k];
+                const float goes[2] = {by[0] - wall_[0] * stopped, by[1] - wall_[1] * stopped};
+                // (into what stops her she is told to go only so far as to find whether it still does: else she would leap once it does not)
+                const float tries = std::min(1.0f, stopped > 0 ? (0.006f + 0.15f * std::hypot(goes[0] + wish_[0] * dt, goes[1] + wish_[1] * dt)) / stopped : 1.0f);
+                for (int k = 0; k < 2; k++) went_[k] += double(goes[k] + wall_[k] * stopped * tries), at_[k * 2] += goes[k], off[k] -= goes[k];
                 head_is_off(head, off);
             }
         }
@@ -130,6 +139,14 @@ public:
             led[k] = (off + push) * less - off; // (the spring's exact course over the frame, however long)
             pull_[k] = (pull_[k] - kSpring * push) * less;
             at_[k * 2] += led[k];
+        }
+        // Without the stick, and nothing else moving her, she is where the head's own steps took her, or a wall let her: the eyes stay.
+        since_stick_ = step > 0 ? 0 : since_stick_ + dt;
+        carried_ += dt;
+        if (carries && since_stick_ > 0.5f && carried_ > 1) {
+            float off[2] = {across(head.x - from_[0], head.z - from_[2]), along(head.x - from_[0], head.z - from_[2])};
+            for (int k = 0; k < 2; k++) off[k] -= led[k], led[k] = 0;
+            head_is_off(head, off);
         }
         const float one = std::hypot(led[0], led[1]);
         led_ += one, walked_ += step, most_ = std::max(most_, one);
@@ -163,6 +180,7 @@ private:
     float facing_ = 0, height_ = 0;
     float from_[3] = {}, at_[3] = {}, last_[3] = {}, wish_[2] = {};
     double went_[2] = {}, moved_[2] = {}; // metres: the eyes', and hers of them
+    float since_stick_ = 1, carried_ = 2; // seconds: since the stick walked her, or something else moved her
     float walked_ = 0, led_ = 0, idle_ = 0, most_ = 0;
     float into_wall(const float v[2]) const { const float w = std::hypot(wall_[0], wall_[1]); return w > 0.001f ? std::max((v[0] * wall_[0] + v[1] * wall_[1]) / w, 0.0f) : 0; }
 

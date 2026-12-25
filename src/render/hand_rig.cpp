@@ -32,7 +32,34 @@ struct Map {
     }
 };
 
+// Each joint's bend in turn, from the root: what a finger's bones go through, on top of where the hand has them.
+template <typename Each> void curl(const HandRig::Hand& rest, const float (&bent)[5][3], float across, const Map& whole, Each each) {
+    constexpr float kMost[2][3] = {{0.35f, 0.6f, 0.8f}, {1.15f, 1.45f, 0.8f}}, kAcross = 0.9f; // radians, a joint: the thumb's, the others'
+    for (int f = 0; f < 5; f++) {
+        Map at = whole;
+        // The way it bends: into the palm; the thumb across it.
+        const gr::Vec3 into = f ? rest.palm : gr::normalize(rest.palm * 0.7f - rest.thumb * 0.7f);
+        if (const float a = across * kAcross; !f && a != 0) at = at.after({gr::normalize(gr::cross(rest.thumb, rest.palm)), rest.joints[0][0], std::cos(a), std::sin(a)});
+        for (int k = 0; k < 3; k++) {
+            const gr::Vec3 along = (k < 2 ? rest.joints[f][k + 1] : rest.tips[f]) - rest.joints[f][k];
+            const float angle = std::clamp(bent[f][k], -0.3f, k ? 1.0f : HandRig::kMostBent) * kMost[f ? 1 : 0][k];
+            at = at.after({gr::normalize(gr::cross(gr::normalize(along), into)), rest.joints[f][k], std::cos(angle), std::sin(angle)});
+            each(f, k, at);
+        }
+    }
+}
+
 } // namespace
+
+HandRig::Fingers HandRig::fingers(int hand, const float (&bent)[5][3], float across) const {
+    const Hand& rest = hands_[hand];
+    Fingers out;
+    curl(rest, bent, across, Map{}, [&](int f, int k, const Map& at) {
+        if (!k) out.at[f][0] = rest.joints[f][0];
+        out.at[f][k + 1] = at.point(k < 2 ? rest.joints[f][k + 1] : rest.tips[f]);
+    });
+    return out;
+}
 
 bool HandRig::of_hands(const Mesh& mesh) {
     if (mesh.bones.empty()) return false;
@@ -157,6 +184,24 @@ bool HandRig::measure(const Mesh& mesh) {
         // (the game's world is left-handed: this sign, and the same in pose())
         hand.palm = gr::cross(hand.ahead, hand.thumb) * (h ? 1.0f : -1.0f);
         hand.middle = wrist * 0.3f + knuckles * 0.7f + hand.palm * 0.028f; // (what is held lies on the palm, not in it)
+        // How thick it all is: the vertices of each bone, about it.
+        std::vector<float> palm;
+        for (int f = 0; f < 5; f++) for (int k = 0; k < 3; k++) {
+            const gr::Vec3 a = hand.joints[f][k], b = (k < 2 ? hand.joints[f][k + 1] : hand.tips[f]) - a;
+            float sum = 0, count = 0;
+            for (size_t v = 0; v < mesh.bones.size(); v++) for (size_t i = 0; i < 4; i++) if (mesh.bones[v][i] == kFingers[f] + k + by && mesh.weights[v][i] > 150) {
+                const gr::Vec3 p = gr::Vec3{mesh.positions[v][0], mesh.positions[v][1], mesh.positions[v][2]} - a;
+                const float t = std::clamp(gr::dot(p, b) / std::max(gr::dot(b, b), 1e-9f), 0.0f, 1.0f);
+                sum += gr::length(p - b * t), count++;
+            }
+            hand.flesh[f][k] = count ? std::clamp(sum / count, 0.004f, 0.016f) : 0.008f;
+        }
+        for (size_t v = 0; v < mesh.bones.size(); v++) if (mesh.weights[v][0] > 100 && (mesh.bones[v][0] == kPalm + by || mesh.bones[v][0] == kWrist + by)) {
+            const gr::Vec3 p = gr::Vec3{mesh.positions[v][0], mesh.positions[v][1], mesh.positions[v][2]} - hand.middle;
+            if (std::abs(gr::dot(p, hand.ahead)) < 0.02f && std::abs(gr::dot(p, hand.thumb)) < 0.025f) palm.push_back(gr::dot(p, hand.palm));
+        }
+        std::sort(palm.begin(), palm.end());
+        hand.skin = palm.empty() ? -0.013f : std::clamp(palm[palm.size() * 9 / 10], -0.025f, 0.0f);
     }
     return ready_ = true;
 }
@@ -176,20 +221,10 @@ void HandRig::pose(const HandPose (&hands)[2], float* out) const {
         Map whole;
         auto carried = [&](const gr::Vec3& v) { return ahead * gr::dot(rest.ahead, v) + thumb * gr::dot(rest.thumb, v) + palm * gr::dot(rest.palm, v); };
         whole.x = carried({1, 0, 0}), whole.y = carried({0, 1, 0}), whole.z = carried({0, 0, 1});
+        whole.x = whole.x * to.size, whole.y = whole.y * to.size, whole.z = whole.z * to.size;
         whole.at = to.at - whole.way(rest.middle);
         for (int b = kForearm; b <= kPalm; b++) whole.put(out + (b + by) * 12);
-        for (int f = 0; f < 5; f++) {
-            Map at = whole;
-            constexpr float kMost[2][3] = {{0.35f, 0.6f, 0.8f}, {1.15f, 1.45f, 0.8f}}; // radians, a joint: the thumb's, the others'
-            // The way it bends: into the palm; the thumb across it.
-            const gr::Vec3 into = f ? rest.palm : gr::normalize(rest.palm * 0.7f - rest.thumb * 0.7f);
-            for (int k = 0; k < 3; k++) {
-                const gr::Vec3 along = (k < 2 ? rest.joints[f][k + 1] : rest.tips[f]) - rest.joints[f][k];
-                const float angle = std::clamp(to.bent[f], -0.2f, 1.0f) * kMost[f ? 1 : 0][k];
-                at = at.after({gr::normalize(gr::cross(gr::normalize(along), into)), rest.joints[f][k], std::cos(angle), std::sin(angle)});
-                at.put(out + (kFingers[f] + k + by) * 12);
-            }
-        }
+        curl(rest, to.bent, to.across, whole, [&](int f, int k, const Map& at) { at.put(out + (kFingers[f] + k + by) * 12); });
     }
 }
 

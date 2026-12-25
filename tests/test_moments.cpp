@@ -2,8 +2,11 @@
 #include "test_framework.h"
 
 #include "render/hand_rig.h"
+#include "viewer/grips.h"
 #include "viewer/blink.h"
 #include "viewer/card.h"
+#include "viewer/glow.h"
+#include "viewer/moments.h"
 
 using namespace iso;
 
@@ -113,6 +116,11 @@ TEST(card_let_go_goes_back_and_pulled_away_is_free) {
     hands[0] = {true, hand_for(r.card()), 1};
     r.frame(kFrame, true, hands);
     CHECK(r.holder() == 0);
+    for (const float out : {0.09f, 0.045f}) { // (not from too far out)
+        hands[0].at = hand_for(r.on_line(-out));
+        r.frame(kFrame, true, hands);
+        CHECK(r.state() == CardReader::Free);
+    }
     hands[0].at = hand_for(r.on_line(0.02f));
     r.frame(kFrame, true, hands);
     CHECK(r.state() == CardReader::Sliding);
@@ -123,7 +131,10 @@ TEST(card_let_go_goes_back_and_pulled_away_is_free) {
     for (int i = 0; i < 12; i++) r.frame(kFrame, true, hands);
     CHECK(r.state() == CardReader::Free && near(r.card().point({0, CardReader::kBar, CardReader::kBarAcross}), hands[0].at.at, 0.01f));
     hands[0].grip = 0;
-    for (int i = 0; i < 36; i++) r.frame(kFrame, true, hands);
+    for (int i = 0; i < 72; i++) { // (solid until it is back)
+        r.frame(kFrame, true, hands);
+        CHECK(r.state() == CardReader::Ready && (r.shown() == 1 || near(r.card().at, r.place().at, 0.0101f)));
+    }
     CHECK(r.state() == CardReader::Ready && near(r.card().at, r.place().at, 0.002f) && about(r.shown(), CardReader::kGhost));
     // A hand that was closed as it came takes nothing.
     hands[0] = {true, {{9, 9, 9}}, 1};
@@ -168,7 +179,7 @@ TEST(hand_rig_puts_the_palm_where_it_is_held_and_bends_into_it) {
     for (int h = 0; h < 2; h++) CHECK(near(moved(9 + 23 * h, rig.at_rest(h).middle), hands[h].at));
     const gr::Vec3 open = moved(12, rig.at_rest(0).tips[1]), knuckle = moved(9, rig.at_rest(0).joints[1][0]);
     CHECK(gr::dot(gr::normalize(open - knuckle), {0, 0, 1}) > 0.99f);
-    for (float& b : hands[0].bent) b = 1;
+    for (int f = 0; f < 5; f++) hands[0].bend(f, 1);
     rig.pose(hands, bones.data());
     // The left palm of a hand held out, thumb up, looks to the right (+x); closed, the tip is back over it.
     const gr::Vec3 closed = moved(12, rig.at_rest(0).tips[1]);
@@ -177,6 +188,92 @@ TEST(hand_rig_puts_the_palm_where_it_is_held_and_bends_into_it) {
     hands[1].is = false;
     rig.pose(hands, bones.data());
     CHECK(near(moved(32, {1, 2, 3}), moved(42, {3, 2, 1})));
+
+    // A larger hand grows about what it holds.
+    HandPose large = hands[0];
+    large.size = 1.5f, hands[0] = large;
+    rig.pose(hands, bones.data());
+    CHECK(near(moved(9, rig.at_rest(0).middle), hands[0].at));
+    CHECK(std::abs(gr::length(moved(9, rig.at_rest(0).joints[1][0]) - moved(9, rig.at_rest(0).joints[4][0])) - 1.5f * gr::length(rig.at_rest(0).joints[1][0] - rig.at_rest(0).joints[4][0])) < 1e-3f);
+    hands[0].size = 1;
+
+    // Where the fingers are said to be is where they are drawn.
+    HandPose bent = hands[0];
+    for (int f = 0; f < 5; f++) for (int k = 0; k < 3; k++) bent.bent[f][k] = 0.2f + 0.1f * float(f) + 0.05f * float(k);
+    bent.across = 0.7f, hands[0] = bent;
+    rig.pose(hands, bones.data());
+    const HandRig::Fingers at = rig.fingers(0, bent.bent, bent.across);
+    for (int f = 0; f < 5; f++) for (int g = 0; g < 5; g++)
+        CHECK(std::abs(gr::length(at.at[f][3] - at.at[g][3]) - gr::length(moved(fingers[f] + 2, rig.at_rest(0).tips[f]) - moved(fingers[g] + 2, rig.at_rest(0).tips[g]))) < 1e-3f);
+}
+
+namespace {
+// A hand of the usual size, and a tube along y with both ends shut.
+HandRig a_hand() {
+    Mesh m;
+    const int fingers[5] = {22, 10, 13, 19, 16};
+    auto add = [&](gr::Vec3 p, int a, int b) {
+        m.positions.push_back({p.x, p.y, p.z}), m.bones.push_back({uint8_t(a), uint8_t(b), 0, 0});
+        m.weights.push_back(a == b ? std::array<uint8_t, 4>{255, 0, 0, 0} : std::array<uint8_t, 4>{128, 127, 0, 0});
+    };
+    for (int h = 0; h < 2; h++) {
+        const float s = h ? -1.0f : 1.0f;
+        const int by = h * 23;
+        add({s * 0.5f, 1, 0}, 8 + by, 8 + by), add({s * 0.5f, 0.95f, 0}, 9 + by, 9 + by);
+        for (int f = 0; f < 5; f++) {
+            const float z = f ? -0.03f + 0.02f * float(f - 1) : -0.035f, top = f ? 0.9f : 0.97f, bone = f ? 0.032f : 0.036f;
+            add({s * 0.5f, top, z}, 9 + by, fingers[f] + by);
+            for (int k = 0; k < 3; k++) {
+                add({s * 0.5f, top - bone * (float(k) + 0.9f), z}, fingers[f] + k + by, fingers[f] + k + by);
+                if (k) add({s * 0.5f, top - bone * float(k), z}, fingers[f] + k - 1 + by, fingers[f] + k + by);
+            }
+        }
+    }
+    HandRig rig;
+    CHECK(rig.measure(m));
+    return rig;
+}
+std::vector<Grips::Triangle> tube(float r, float half) {
+    std::vector<Grips::Triangle> out;
+    for (int i = 0; i < 16; i++) {
+        const float a = 6.2831853f * float(i) / 16, b = 6.2831853f * float(i + 1) / 16;
+        const gr::Vec3 p{r * std::cos(a), -half, r * std::sin(a)}, q{r * std::cos(b), -half, r * std::sin(b)}, up{0, 2 * half, 0};
+        out.push_back({p, q, q + up}), out.push_back({p, q + up, p + up}), out.push_back({p, q, gr::Vec3{0, -half, 0}}), out.push_back({p + up, q + up, gr::Vec3{0, half, 0}});
+    }
+    return out;
+}
+} // namespace
+
+TEST(a_bottle_is_held_in_the_fist_by_either_hand) {
+    const HandRig rig = a_hand();
+    const float r = 0.024f;
+    for (int h = 0; h < 2; h++) {
+        const auto grips = Grips::find(rig, h, tube(r, 0.1f), {r, 0.1f, r}, false);
+        CHECK(!grips.empty());
+        if (grips.empty()) continue;
+        const Grip& g = grips[0];
+        CHECK(!std::strcmp(g.way, "wrap") && std::abs(g.in.y.z) > 0.9f); // (it lies as the thumb points)
+        CHECK(g.in.y.z < -0.9f && std::abs(g.in.at.z) < 0.05f); // (upright, and by its middle)
+        // The fingers are shut round it and not in it.
+        const HandRig::Hand& rest = rig.at_rest(h);
+        const HandRig::Fingers at = rig.fingers(h, g.bent, g.across);
+        Stand hold;
+        hold.at = rest.middle, hold.y = rest.ahead * -1.0f, hold.z = rest.thumb * -1.0f, hold.x = gr::cross(hold.y, hold.z) * -1.0f;
+        const Stand thing = hold * g.in;
+        int touch = 0;
+        for (int f = 1; f < 5; f++) for (int k = 1; k < 4; k++) {
+            const gr::Vec3 p = at.at[f][k] - thing.at;
+            const float away = gr::length(p - thing.y * gr::dot(p, thing.y));
+            CHECK(away > r);
+            if (k > 1 && away < r + 0.016f) touch++;
+        }
+        CHECK(touch >= 3);
+        // A hand twice the size holds a thing twice the size the same way.
+        const auto twice = Grips::find(rig, h, tube(2 * r, 0.2f), {2 * r, 0.2f, 2 * r}, false, {}, 2);
+        CHECK(!twice.empty() && gr::length(twice[0].in.at - g.in.at * 2) < 1e-3f && std::abs(twice[0].bent[1][1] - g.bent[1][1]) < 1e-3f);
+        // Never upside down; and from however the hand comes, one of them is nearest.
+        for (const Grip& o : grips) CHECK(o.in.y.z < 0.5f && Grips::nearest(grips, o.in));
+    }
 }
 
 // However it is taken, the handle is in the fist and the blade ahead of the knuckles.
@@ -194,5 +291,110 @@ TEST(card_taken_crooked_is_held_by_its_handle) {
         CHECK(r.holder() == h && gr::dot(r.card().y, at.y) < -0.999f && gr::dot(r.card().z, at.z) < -0.999f);
         CHECK(near(r.card().point({0, CardReader::kBar, CardReader::kBarAcross}), at.at, 0.01f) && near(r.holding().at, at.at, 0.001f));
         CHECK(gr::dot(gr::cross(r.card().y, r.card().z), r.card().x) * gr::dot(gr::cross(r.place().y, r.place().z), r.place().x) > 0); // (not its mirror image)
+    }
+}
+
+TEST(blink_opens_early_where_she_will_stand_is_known) {
+    Blink b;
+    b.hold(), b.early(true), b.close();
+    int unseen = 0;
+    while (b.state() != Blink::Open) { b.frame(kFrame, false); unseen++; }
+    CHECK(unseen * kFrame < 0.6f && b.hurries() && b.clock() > 1); // (half a second, and the game is still at it)
+    b.frame(kFrame, true);
+    CHECK(!b.hurries() && b.clock() == 1 && b.light() == 1);
+}
+
+TEST(card_comes_from_her_and_goes_back) {
+    CardReader r;
+    r.slot(kSlot);
+    const gr::Vec3 chest{1.2f, 0.9f, 2.3f};
+    r.chest(chest);
+    CardReader::Hand hands[2];
+    r.frame(kFrame, false, hands);
+    CHECK(r.shown() == 0);
+    r.frame(kFrame, true, hands);
+    CHECK(near(r.card().at, chest, 0.05f));
+    float away = gr::length(r.card().at - r.place().at);
+    for (int i = 0; i < 36; i++) { r.frame(kFrame, true, hands); const float now = gr::length(r.card().at - r.place().at); CHECK(now <= away + 0.001f); away = now; }
+    CHECK(away < 0.002f && about(r.shown(), CardReader::kGhost));
+    r.frame(kFrame, false, hands); // she walks off
+    CHECK(r.flies());
+    for (int i = 0; i < 30; i++) r.frame(kFrame, false, hands);
+    CHECK(!r.flies() && r.shown() == 0 && near(r.card().at, chest, 0.05f));
+    // Used: out of the slot straight, then to her.
+    for (int i = 0; i < 40; i++) r.frame(kFrame, true, hands);
+    hands[1] = {true, hand_for(r.card()), 1};
+    r.frame(kFrame, true, hands);
+    for (int i = 0; i <= 40; i++) hands[1].at = hand_for(r.on_line(-0.03f + 0.005f * float(i))), r.frame(kFrame, true, hands);
+    CHECK(r.state() == CardReader::In);
+    hands[1].grip = 0;
+    r.done();
+    r.frame(kFrame, false, hands);
+    const gr::Vec3 in = kSlot.inverse().point(r.card().point({0, CardReader::kBlade, CardReader::kAcross}));
+    CHECK(r.flies() && std::hypot(in.x, in.y) < 0.002f && in.z > 0.05f);
+    for (int i = 0; i < 40; i++) r.frame(kFrame, false, hands);
+    CHECK(!r.flies() && r.shown() == 0);
+}
+
+TEST(glow_begins_at_once_and_goes_between_all_and_half) {
+    Glow g;
+    g.frame(kFrame, -1);
+    CHECK(g.now() == 0);
+    float least = 1, most = 0, before = 1;
+    int bright = 0;
+    for (int i = 0; i < int(10 / kFrame); i++) {
+        g.frame(kFrame, 7);
+        if (i * kFrame <= Glow::kIn + kFrame) continue;
+        least = std::min(least, g.now()), most = std::max(most, g.now()), bright += g.now() > 0.75f;
+        CHECK(std::abs(g.now() - before) < 0.08f || before == 1); // (never at a jump)
+        before = g.now();
+    }
+    CHECK(least >= 0.5f && least < 0.51f && most > 0.99f && std::abs(bright * kFrame - 5) < 0.5f);
+    g.frame(kFrame, 8);
+    CHECK(g.now() == 0); // (another: anew)
+    for (int i = 0; i < int(Glow::kIn / kFrame) + 1; i++) g.frame(kFrame, 8);
+    CHECK(g.now() > 0.98f);
+    g.frame(kFrame, -1);
+    CHECK(g.now() == 0);
+}
+
+TEST(use_ray_is_faint_and_never_sweeps_across) {
+    UseRay r;
+    const float a[3] = {1, 2, 3}, b[3] = {4, 5, 6}, none[3] = {};
+    r.frame(kFrame, -1, none);
+    CHECK(r.alpha() == 0);
+    for (int i = 0; i < 20; i++) r.frame(kFrame, 5, a);
+    CHECK(r.alpha() == UseRay::kAlpha && r.at()[2] == 3);
+    r.frame(kFrame, 6, b);
+    CHECK(r.alpha() < UseRay::kAlpha * 0.5f && r.at()[2] == 6);
+    for (int i = 0; i < 20; i++) r.frame(kFrame, 6, b);
+    r.frame(kFrame, -1, none);
+    CHECK(r.alpha() > 0 && r.alpha() < UseRay::kAlpha && r.at()[2] == 6); // (it goes out where it was)
+    for (int i = 0; i < 20; i++) r.frame(kFrame, -1, none);
+    CHECK(r.alpha() == 0);
+}
+
+// She wakes as the game begins; and again when it is begun again from its first save, though the level is the same one.
+TEST(waking_is_told_again_after_a_reload) {
+    Moments m;
+    LiveFrame f{};
+    Comfort comfort;
+    std::snprintf(f.level, sizeof f.level, "Production/BSP_Torrens/");
+    auto at = [&](bool own, float x, float y, float z, int frames) {
+        for (int i = 0; i < frames; i++) {
+            f.flags = own ? LIVE_FIRST_PERSON : 0, f.eye[0] = x, f.eye[1] = y, f.eye[2] = z;
+            m.scene(f, {}, comfort), m.frame(kFrame, own);
+        }
+    };
+    for (const bool said : {true, false, true}) { // (whether the game's side has told of the load or not)
+        f.loads += said;
+        at(true, 4.27f, 9.2f, 10.5f, 20);
+        CHECK(!m.holds());
+        at(false, 2.69f, 8.02f, 12.53f, 40);
+        CHECK(m.holds() && f.eye[0] == 2.69f);
+        at(false, 3.2f, 8.6f, 11.8f, 60); // (she climbs out: not seen)
+        CHECK(m.dark() || m.stays() || !m.holds());
+        at(true, 3.49f, 9.25f, 10.93f, 200);
+        CHECK(!m.holds() && !m.stays() && m.light() == 1);
     }
 }

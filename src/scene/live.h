@@ -2,8 +2,10 @@
 #pragma once
 #include <stdint.h>
 
-enum { LIVE_MAGIC = 0x354F5349, LIVE_CONSTANTS = 180 };
+enum { LIVE_BEFORE = 0x354F5349, LIVE_MAGIC = 0x364F5349, LIVE_CONSTANTS = 180 };
+enum { LIVE_GLOWS = 0x40 };       // in LiveObject::hidden too: the game has it glow, as something she can use
 enum { LIVE_OWN = 0x80 };         // in LiveObject::hidden: a part of the player's own body (the rest: the game does not show it)
+enum { LIVE_USES = 8 };            // LiveFrame::flags from this bit on: what her hand points at to use, by the game's number and 1 (0: nothing)
 enum { LIVE_FIRST_PERSON = 1, LIVE_PAUSED = 2 }; // in LiveFrame::flags: the player looks out of her own eyes (no film, no scripted camera); time stands still
 
 typedef struct LiveObject {
@@ -29,6 +31,11 @@ typedef struct LiveFrame {
     float body[4];  // where the player stands, and the way she faces (radians, to the right from z)
     double went[2]; // LiveHead::went as she had been moved by it
     double heard;   // LiveHead::at of the newest that this frame knew
+    // (Recordings of LIVE_BEFORE end here.)
+    float use[3];   // where what her hand points at to use is (LIVE_USES)
+    uint32_t dark;  // 1: the game has nothing of it glow
+    uint32_t loads; // how many times a level has been begun: a save loaded, or another level, or the same
+    uint32_t none;
 } LiveFrame;
 
 // A part of the level whose material is told: all of them at first, then those a script gave another (a screen that comes on).
@@ -54,4 +61,8 @@ typedef struct LiveHead {
     double went[2];   // how far the eyes have walked so far, over the world's x and z: she is moved by what is new of it
     double at;        // seconds: when this was said
     float clock;      // how many times as fast the game's time goes (0, 1: as ever)
+    uint32_t points;  // what she uses is what her hand points at, not what she looks at:
+    float hand[3], along[3]; // where that is, in the game's world, and the way it points (length 1)
+    uint32_t card;    // 1: what is used at `slot` takes her card, and nothing else; 2: the card is in it, so it is what is used now
+    float slot[3];
 } LiveHead;

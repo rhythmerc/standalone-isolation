@@ -288,10 +288,15 @@ TEST(first_person_she_follows_the_steps_of_the_one_who_wears_it) {
     CHECK(p.leans(head) > 0.35f);
     for (int i = 0; i < 20; i++) frame(true, false);
     CHECK(p.leans(head) < FirstPerson::kLean + 0.001f);
-    for (int i = 0; i < 80; i++) head.x += 0.02f, frame(true, true); // a wall: the eyes stay by her
-    for (int i = 0; i < 40; i++) frame(true, true);
-    const Eyes e = eyes(p, head);
-    CHECK(std::hypot(e.x - body[0], e.z - body[2]) < FirstPerson::kLean + 0.03f);
+    Eyes last = eyes(p, head);
+    for (int i = 0; i < 80; i++) { // something in her way: the eyes go on with the head
+        head.x += i < 40 ? 0.02f : 0, frame(true, true);
+        const Eyes e = eyes(p, head);
+        CHECK(about(std::hypot(e.x - last.x, e.z - last.z), i < 40 ? 0.02f : 0, 1e-3f));
+        last = e;
+    }
+    for (int i = 0; i < 40; i++) frame(true, false); // out of it: she comes after, unfelt
+    CHECK(p.leans(head) < FirstPerson::kLean + 0.001f && about(eyes(p, head).x, last.x, 2e-3f) && about(eyes(p, head).z, last.z, 2e-3f));
 }
 
 TEST(first_person_recentring_moves_nothing) {
@@ -307,4 +312,51 @@ TEST(first_person_recentring_moves_nothing) {
     for (int i = 0; i < 40; i++) p.frame(0, {}, head, kFrame);
     const Eyes after = eyes(p, head);
     CHECK(about(after.x, before.x) && about(after.z, before.z) && about(p.heading(head), looks));
+}
+
+// Up to a table by the stick, and over it by leaning: the game holds her at its edge, and hears and answers late.
+TEST(first_person_leans_over_what_stops_her) {
+    for (int late = 0; late < 4; late++) {
+        FirstPerson p;
+        p.begin(0, {});
+        Game g;
+        g.late = late, g.wall = 1;
+        FirstPerson::Head head;
+        auto frame = [&] { g.frame(p), p.frame(0, {}, head, kFrame); };
+        for (int i = 0; i < 10; i++) frame();
+        p.wish(0, 1.8f);
+        for (int i = 0; i < 60; i++) frame();
+        CHECK(about(eyes(p, head).z, 1, 0.01f)); // (the stick stops there)
+        p.wish(0, 0);
+        for (int i = 0; i < 30; i++) frame();
+        const float edge = eyes(p, head).z;
+        float worst = 0;
+        for (int i = 0; i < 200; i++) { // 60 cm out over it, a while there, back again
+            if (i < 40) head.z -= 0.015f;
+            else if (i >= 140 && i < 180) head.z += 0.015f;
+            frame();
+            worst = std::max(worst, std::abs(eyes(p, head).z - edge + head.z));
+        }
+        CHECK(worst < 0.002f);
+        CHECK(g.feet[2] <= 1);
+        // Leaning still, the stick pushed at it again and again brings nobody through, and along it she goes.
+        for (int i = 0; i < 40; i++) head.z -= 0.01f, frame();
+        const float out = eyes(p, head).z;
+        for (int tap = 0; tap < 20; tap++) { for (int i = 0; i < 40; i++) p.wish(0, i < 10 ? 1.8f : 0), frame(); }
+        CHECK(eyes(p, head).z < out + 0.1f);
+        const float x = eyes(p, head).x;
+        p.wish(1.8f, 0);
+        for (int i = 0; i < 36; i++) frame();
+        CHECK(about(eyes(p, head).x - x, 1.8f, 0.03f) && std::abs(eyes(p, head).z - out) < 0.12f);
+        p.wish(0, 0), g.wall = 1e9f; // (past its end)
+        const float stands = eyes(p, head).z;
+        float felt = 0, step = 0, before = stands;
+        for (int i = 0; i < 60; i++) {
+            frame();
+            const float z = eyes(p, head).z;
+            felt = std::max(felt, std::abs(z - stands)), step = std::max(step, std::abs(z - before)), before = z;
+        }
+        CHECK(felt < 0.07f && step < 0.012f); // (the stick only just let go: drawn along a little, gently)
+        CHECK(std::hypot(eyes(p, head).x - g.feet[0], stands - g.feet[2]) < FirstPerson::kLean + 0.02f);
+    }
 }

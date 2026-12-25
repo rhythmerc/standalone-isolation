@@ -119,6 +119,21 @@ its three monitors. The other levels' monitors are made the same way; none has b
 1. Characters: the game's own rules for skin, hair and eyes; the four parts that are not drawn (skin occlusion); morph targets.
 2. Objects that are no placement of the level (5 in the first one, beside characters), particles, and the menus.
 
+## What can be used, and glows
+
+One table (0x4024C60) has all that can be used: 1024 records of 0xB0 bytes from +0x78. In each, +0x40 is its icon's place and +0xA6 has bits:
+4 taken, 1 shown, 2 to be used (of the whole level's: it says nothing of how near); +0xA7 bit 0x10: it glows then, if its list at +0x78 has any objects
+(+0xC of that: how many; cupboards have none, so `LiveFrame::use` says where they are and the renderer lights them). Each frame 0xC25EE0 (called directly, so `guest_around` does not see it: the step 0xC269F0 that calls it is what we go around) takes the one nearest to the middle of the
+picture that the eyes' ray meets (+0x2C088: which that is; not asked when +0x2C098 is set), prompts for it and gives it the button. The rays are 2.5 m
+long, go the way the camera in use looks (its +0xC0 and +0xD0) and are answered some frames later. `own_uses` (`own_view.c`) hides all but one from the
+game meanwhile, what the hand points at (`LiveHead::hand`, 20 degrees to either side), and turns that way to it for the step; only once the rays have met
+it is it chosen. (Without them things behind walls could be begun, and the game was left between two cameras.) What takes her card
+is left out until the card is in it. Which one it is comes back in LiveFrame::flags, from bit LIVE_USES on.
+LiveFrame::loads counts the times she came to be: a save loaded begins the moments anew, though the level is the same.
+
+What glows the game draws once more over itself (`selection_overlay`, 0x125cb40): the objects with bit 0x100 of the 16 bits at +0x34, told as
+LIVE_GLOWS. One color all over, added. The game's own course of it is a power of a sine; its numbers were not found. Ours is `viewer/glow.h`.
+
 ## The clock
 
 The game's time goes 0x40254C0 (a double) times as fast as real time while the byte at 0x40254D0 is set; two functions its scripts have for

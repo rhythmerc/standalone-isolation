@@ -32,6 +32,11 @@ void main() {
         for (int y = -1; y <= 1 && there == still; ++y)
             for (int x = -1; x <= 1 && there == still; ++x)
                 there = moved_from(u_movers, movers, uv + vec2(x, y) * texel.xy * 0.75, float(v_layer), now, still);
+    // What is seen through moves in front with a depth of its own, which the frame has not: the warp takes it as solid, or it smears what is behind.
+    if (movers.x > 0.0) {
+        const vec4 front = texelFetch(u_movers, ivec3(clamp(uv * movers.xy, vec2(0.0), movers.xy - 1.0), v_layer), 0);
+        if (-front.w > depth) depth = -front.w, there = now - front.xyz;
+    }
     o_motion = vec4(now - there, 0.0);
     gl_FragDepth = depth;
 }

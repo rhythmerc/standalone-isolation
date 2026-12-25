@@ -20,10 +20,20 @@ void game_head(const LiveHead* head) {
     pthread_cond_signal(&came);
     pthread_mutex_unlock(&lock);
 }
+// A save that is loaded, or a level: she is gone for a while, or is another. Asked as a frame begins and before the camera steps.
+static uint32_t loads;
+uint32_t own_loads(void) { return loads; }
+static void look_for_loads(void) {
+    static uint64_t was;
+    const uint64_t player = own_player();
+    if (player && player != was) loads++;
+    was = player;
+}
 // The game begins a frame as the headset has something new to say, so that it is acted on at once and shown in the headset's
 // next frame. Without a headset that speaks (it is off, or a level loads) the game goes on by itself, slower.
 void own_wait(void) {
     static int ready;
+    look_for_loads();
     if (!ready) {
         pthread_condattr_t a;
         pthread_condattr_init(&a), pthread_condattr_setclock(&a, CLOCK_MONOTONIC);
@@ -92,6 +102,7 @@ uint32_t own_doing(void) {
 }
 
 void own_view_look(void) {
+    look_for_loads();
     const LiveHead h = now_given();
     clock_goes(h.clock);
     if (h.on && own_first_person() && !own_paused()) look(&h, own_player());
@@ -129,4 +140,98 @@ void own_view_step(void) {
         if (!(AT(uint8_t, doing + 0x30) & 0x20)) AT(float, doing + 0x44) = 0;
         AT(uint8_t, doing + 0x30) = (uint8_t)((AT(uint8_t, doing + 0x30) & ~0x40) | 0x20);
     }
+}
+
+// What can be used is in one table (0x4024C60): 1024 records of 0xB0 bytes from +0x78, each with its icon's place at +0x40, its thing's at +0x4C, and at
+// +0xA6 whether it is taken (4), shown (1) and to be used (2): these say nothing of how far off it is. Each frame the game (0xC25EE0) sends rays from the
+// eyes, 2.5 m along the picture's middle; the record whose thing they meet (+0x2C088, some frames later) glows, if it may (+0xA7: 0x10) and has something to, is
+// prompted for and gets the button. It is told of one alone, what the hand points at, and the rays go there instead: so walls hide it and it is within
+// reach, as ever. A thing that takes the card is never that, until the card is in it.
+enum { USES = 0x4024C60, USE_COUNT = 1024, USE_SIZE = 0xB0, EYES = 0x4468320 + 0xF2B0 };
+static const float kKeeps = .25f, kTurn = .1f, kMissed = .8f; // seconds
+static uint8_t kept[USE_COUNT];
+static double missed[USE_COUNT]; // when the rays had not found it
+static int asked = -1, chosen = -1, hiding; // asked: where the rays go; chosen: what they have met
+static int turn;           // where at it they go,
+static double since, last; // since when; when they last met it, or were first sent
+static uint8_t ray_kept, glow_kept;
+static float far_kept, along_kept[3];
+uint32_t own_used(void) { return (uint32_t)(chosen + 1); }
+static double clock_now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (double)t.tv_sec + (double)t.tv_nsec * 1e-9; }
+static float apart(const float* a, const float* b) { return sqrtf((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2])); }
+// How far off the hand's line a thing is, 0 right on it; below 0: it is not pointed at.
+static float off_line(const LiveHead* h, const float* at) {
+    const float far = apart(at, h->hand);
+    if (far < .3f) return 0;
+    const float ahead = (at[0] - h->hand[0]) * h->along[0] + (at[1] - h->hand[1]) * h->along[1] + (at[2] - h->hand[2]) * h->along[2];
+    const float aside = sqrtf(fmaxf(far * far - ahead * ahead, 0));
+    return ahead > 0 && (aside < .3f || aside < .36f * ahead) ? aside / far : -1; // (20 degrees; an icon need not be at its thing's middle)
+}
+static uint64_t use_at(int i) { return AT(uint64_t, USES) + 0x78 + USE_SIZE * (uint64_t)i; }
+int own_dark(float at[3]) {
+    if (chosen < 0 || !AT(uint64_t, USES)) return 0;
+    const uint64_t one = use_at(chosen), glows = AT(uint64_t, one + 0x78);
+    if (!(AT(uint8_t, one + 0xA6) & 4)) return 0;
+    memcpy(at, (const void*)(uintptr_t)(one + 0x40), 12);
+    return !(glows && AT(uint32_t, glows + 0xC));
+}
+static uint64_t eyes(void) { const uint64_t all = AT(uint64_t, EYES); return all ? AT(uint64_t, all + 0x10) : 0; } // the camera's place at +0xC0, the way it looks at +0xD0
+void own_uses(void) {
+    const LiveHead h = now_given();
+    const uint64_t uses = AT(uint64_t, USES), camera = eyes();
+    const double t = clock_now();
+    hiding = 0;
+    if (!uses || !camera || !h.on || !h.points || !own_first_person() || own_paused()) { chosen = asked = -1; return; }
+    const float* const eye = (const float*)(uintptr_t)(camera + 0xC0);
+    int best = -1;
+    float least = 1e9f;
+    for (int i = 0; i < USE_COUNT; i++) {
+        const uint8_t is = AT(uint8_t, use_at(i) + 0xA6);
+        kept[i] = is & 4 ? is & 3 : 0;
+        if ((is & 0x47) != 7) continue;
+        const float* const at = (const float*)(uintptr_t)(use_at(i) + 0x40);
+        const int takes_card = h.card && apart(at, h.slot) < .9f && at[1] > h.slot[1]; // (what is below it is a cupboard)
+        float off;
+        if (h.card == 2) off = takes_card ? apart(at, h.slot) : -1;
+        else if (takes_card || apart(at, eye) > 3 || t - missed[i] < kMissed) off = -1;
+        else off = off_line(&h, at);
+        if (off < 0) continue;
+        if (i == asked) off *= .7f; // (not to and fro between two)
+        else if (chosen >= 0 && (AT(uint8_t, use_at(chosen) + 0xA6) & 0x47) == 7 && apart(at, (const float*)(uintptr_t)(use_at(chosen) + 0x40)) < .15f) continue; // (some are there twice)
+        if (off < least) least = off, best = i;
+    }
+    if (best != asked) asked = best, chosen = -1, turn = 0, since = last = t;
+    hiding = 1;
+    for (int i = 0; i < USE_COUNT; i++) if (kept[i] && i != asked) AT(uint8_t, use_at(i) + 0xA6) &= (uint8_t)~3;
+    if (asked < 0) return;
+    const uint64_t one = use_at(asked);
+    ray_kept = AT(uint8_t, uses + 0x2C098), far_kept = AT(float, one + 0x9C), glow_kept = AT(uint8_t, one + 0xA7) & 0x10;
+    memcpy(along_kept, (const void*)(uintptr_t)(camera + 0xD0), 12);
+    AT(float, one + 0x9C) = 100; // (it glows wherever she looks)
+    if (h.card == 2) AT(uint8_t, uses + 0x2C098) = 1, chosen = asked; // (what the card is in needs no looking for)
+    AT(uint8_t, one + 0xA7) = (uint8_t)((AT(uint8_t, one + 0xA7) & ~0x10) | (chosen == asked ? 0x10 : 0)); // (what can be searched, too, which the game does not have glow)
+    // To its icon, its thing's middle, or where at it the hand points.
+    float to[3];
+    memcpy(to, (const void*)(uintptr_t)(one + (turn == 1 ? 0x4C : 0x40)), 12);
+    if (turn == 2) { const float far = apart(to, h.hand); for (int k = 0; k < 3; k++) to[k] = h.hand[k] + h.along[k] * far; }
+    const float far = apart(to, eye);
+    if (far > .01f) for (int k = 0; k < 3; k++) AT(float, camera + 0xD0 + 4 * (uint64_t)k) = (to[k] - eye[k]) / far;
+}
+void own_uses_after(void) {
+    const uint64_t uses = AT(uint64_t, USES);
+    if (!hiding || !uses) return;
+    hiding = 0;
+    for (int i = 0; i < USE_COUNT; i++) if (kept[i] && i != asked && (AT(uint8_t, use_at(i) + 0xA6) & 4)) AT(uint8_t, use_at(i) + 0xA6) |= kept[i];
+    if (asked < 0) return;
+    const uint64_t one = use_at(asked);
+    memcpy((void*)(uintptr_t)(eyes() + 0xD0), along_kept, 12);
+    AT(float, one + 0x9C) = far_kept, AT(uint8_t, one + 0xA7) = (uint8_t)((AT(uint8_t, one + 0xA7) & ~0x10) | glow_kept);
+    const int without = AT(uint8_t, uses + 0x2C098) != ray_kept;
+    AT(uint8_t, uses + 0x2C098) = ray_kept;
+    if (without) return;
+    const double t = clock_now();
+    if (AT(int32_t, uses + 0x2C088) == asked) { chosen = asked, since = last = t; return; }
+    if (t - last > kKeeps) chosen = -1;
+    if (t - since > kTurn) turn = (turn + 1) % 3, since = t;
+    if (t - last > 3 * kTurn + kKeeps) missed[asked] = t, asked = chosen = -1; // (behind something, or too far)
 }

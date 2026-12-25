@@ -10,37 +10,43 @@ namespace iso {
 class Blink {
 public:
     enum State { Open, Held, Closing, Dark, Opening };
-    static constexpr float kClose = 0.18f, kOpen = 0.35f, kFast = 8; // seconds; how many times as fast the game goes in the dark
+    static constexpr float kClose = 0.13f, kBlack = 0.07f, kOpen = 0.3f, kFast = 8; // seconds; how many times as fast the game goes from the dark until it is done
     static constexpr float kMost = 15;                               // seconds in the dark: then the eyes open on whatever there is
 
     // The film's first look has come.
     void hold() { if (state_ == Open) state_ = Held, since_ = 0; }
     // What it was kept for is done.
     void close() { if (state_ == Held) state_ = Closing, since_ = 0; }
+    // The eyes may open before the game is done, as where she will be is known (else when it is).
+    void early(bool is) { early_ = is; }
     // Once a frame; `own`: the player looks out of her own eyes again. True: the look changed at once (as nothing was to be seen).
     bool frame(float dt, bool own) {
         since_ += dt;
         const State before = state_;
+        if (state_ == Dark || hurries_) hurried_ += dt;
+        if (own || hurried_ > kMost) hurries_ = false;
         if (own && state_ != Open && state_ != Opening) { // (control has come: in the dark, or with no blink before it)
-            if (state_ == Dark) state_ = Opening, since_ = 0;
-            else if (state_ == Held) state_ = Open;
+            if (state_ == Held) state_ = Open;
         }
-        if (state_ == Closing && since_ >= kClose) state_ = Dark, since_ = 0;
-        else if (state_ == Dark && since_ >= kMost) state_ = Opening, since_ = 0;
+        if (state_ == Closing && since_ >= kClose) state_ = Dark, since_ = 0, hurries_ = !own, hurried_ = 0;
+        else if (state_ == Dark && since_ >= (early_ || !hurries_ ? kBlack : kMost)) state_ = Opening, since_ = 0;
         else if (state_ == Opening && since_ >= kOpen) state_ = Open;
         return state_ != before && (state_ == Opening || (before == Held && state_ == Open));
     }
-    void reset() { state_ = Open; }
+    void reset() { state_ = Open, hurries_ = early_ = false; }
 
     State state() const { return state_; }
     bool holds() const { return state_ == Held || state_ == Closing; }
     // How much is seen: 1, less as the lids go.
     float light() const { return state_ == Closing ? std::max(1 - since_ / kClose, 0.0f) : state_ == Dark ? 0 : state_ == Opening ? std::min(since_ / kOpen, 1.0f) : 1; }
-    float clock() const { return state_ == Dark ? kFast : 1; }
+    float clock() const { return hurries_ ? kFast : 1; }
+    float hurried() const { return hurried_; } // seconds that took
+    bool hurries() const { return hurries_; } // the game is still at it, though the eyes may be open
 
 private:
     State state_ = Open;
-    float since_ = 0;
+    float since_ = 0, hurried_ = 0;
+    bool hurries_ = false, early_ = false;
 };
 
 // Something the game moves (a lid): has it moved, and come to rest?

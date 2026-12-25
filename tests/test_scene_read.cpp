@@ -3,9 +3,13 @@
 
 extern "C" {
 #include "../tools/recomp/runtime/scene.h"
+#include "../tools/recomp/runtime/own_view.h"
 }
 
+#include <chrono>
+#include <cmath>
 #include <cstring>
+#include <thread>
 #include <vector>
 #include <sys/mman.h>
 
@@ -86,4 +90,73 @@ TEST(scene_read_tells_the_parts_materials_and_then_what_a_script_changes) {
     round(); CHECK(told.size() == 1 && told[0].part == 7 && told[0].shader == 502 && told[0].at[1] == 1032);
     w.put(kParts + 7 * 32 + 8, kMaterials + 401); // (no material: left alone)
     round(); CHECK(told.empty());
+}
+
+// The game is told of one thing alone that can be used, the one the hand points at, and its rays go there; it is chosen once they meet it. All is as it was
+// when the game has chosen.
+TEST(uses_are_what_the_hand_points_at_and_the_eyes_could_reach) {
+    World& w = world();
+    if (!w.there) return;
+    constexpr uint64_t kGame = World::kHeap + 0xB0000, kAll = kGame + 0x200, kList = kGame + 0x400, kPlayer = kGame + 0x1000, kCameras = kGame + 0x3000, kFollow = kGame + 0x4000, kUses = World::kHeap + 0xC0000;
+    constexpr uint64_t kEyes = World::kHeap + 0x1000, kGlows = kGame + 0x5000;
+    const uint32_t loads = own_loads();
+    own_view_look();
+    w.put(0x4024F60, kGame), w.put(kGame + 0x10, kAll), w.put(kAll + 0x108, uint32_t(1)), w.put(kAll + 0x100, kList), w.put(kList, kPlayer);
+    w.put(0x4024F40, kGame + 0x6000), w.put(kGame + 0xB0, kCameras), w.put(kCameras + 0x350, kFollow), w.put(kCameras + 0x348, kFollow);
+    w.put(0x4024C60, kUses);
+    auto use = [&](int i) { return kUses + 0x78 + 0xB0 * uint64_t(i); };
+    auto is = [&](int i) { return *w.at(use(i) + 0xA6); };
+    auto place = [&](int i, float x, float y, float z, uint8_t how) { w.put(use(i) + 0x40, x), w.put(use(i) + 0x44, y), w.put(use(i) + 0x48, z), w.put(use(i) + 0xA6, how); };
+    // 9 has something that glows and may; 700 is not to be used now; 40 is in the hand's line, but too far.
+    place(3, 0, 1.2f, 2, 0x97), place(9, 1.5f, 1.2f, 1.9f, 7), place(700, -1.5f, 1.2f, 2, 5), place(1023, 0, 1, -1, 7), place(40, 0.01f, 1.2f, 9, 7);
+    w.put(use(9) + 0x78, kGlows), w.put(kGlows + 0xC, uint32_t(2)), w.put(use(9) + 0xA7, uint8_t(0x14)), w.put(use(3) + 0xA7, uint8_t(0x04));
+    const float eye[3] = {0, 1.6f, 0}, looks[3] = {0, 0, 1};
+    std::memcpy(w.at(kEyes + 0xC0), eye, 12), std::memcpy(w.at(kEyes + 0xD0), looks, 12);
+    LiveHead h{};
+    h.on = h.points = 1, h.hand[1] = 1.2f, h.along[2] = 1;
+    bool walled = false;
+    auto frame = [&] { // the game's part: what its rays meet
+        game_head(&h), own_uses();
+        float along[3];
+        std::memcpy(along, w.at(kEyes + 0xD0), 12);
+        int met = -1;
+        for (const int i : {3, 9, 40, 700, 1023}) {
+            float to[3];
+            std::memcpy(to, w.at(use(i) + 0x40), 12);
+            const float d[3] = {to[0] - eye[0], to[1] - eye[1], to[2] - eye[2]}, far = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            if ((is(i) & 3) && !walled && far < 2.5f && (d[0] * along[0] + d[1] * along[1] + d[2] * along[2]) / far > 0.999f) met = i;
+        }
+        CHECK(!(is(40) & 3)); // (never asked about)
+        w.put(kUses + 0x2C088, met);
+        own_uses_after();
+        CHECK(is(3) == 0x97 && is(9) == 7 && is(700) == 5 && is(1023) == 7 && is(40) == 7 && *w.at(kUses + 0x2C098) == 0);
+        CHECK(*w.at(use(9) + 0xA7) == 0x14 && *w.at(use(3) + 0xA7) == 0x04 && !std::memcmp(w.at(kEyes + 0xD0), looks, 12));
+        return int(own_used()) - 1;
+    };
+    float at[3] = {};
+    CHECK(frame() == 3 && own_dark(at) && at[2] == 2);
+    h.along[0] = 0.62f, h.along[2] = 0.785f;
+    CHECK(frame() == 9 && !own_dark(at) && at[0] == 1.5f); // (where it is, all the same)
+    h.along[0] = -0.6f, h.along[2] = 0.8f;
+    CHECK(frame() == -1);
+    h.along[0] = 0, h.along[2] = 1, h.card = 1, h.slot[0] = 0.3f, h.slot[1] = 0.9f, h.slot[2] = 2; // (it takes her card)
+    CHECK(frame() == -1);
+    h.slot[1] = 1.5f; // (what is under the slot does not)
+    CHECK(frame() == 3);
+    walled = true;
+    const auto began = std::chrono::steady_clock::now();
+    int still = 0;
+    while (std::chrono::steady_clock::now() - began < std::chrono::milliseconds(700)) { still = frame(); std::this_thread::sleep_for(std::chrono::milliseconds(10)); }
+    CHECK(still == -1);
+    h.along[2] = -1, h.card = 2, h.slot[1] = 0.9f; // (the card is in, wherever the hand is)
+    CHECK(frame() == 3);
+    h.on = 0, game_head(&h), own_uses(); // (no headset: the game's own way)
+    CHECK(own_used() == 0 && is(3) == 0x97 && is(9) == 7);
+    own_uses_after();
+    // A save loaded: she is gone and there again.
+    own_view_look(), own_view_look();
+    CHECK(own_loads() == loads + 1);
+    w.put(kAll + 0x108, uint32_t(0)), own_view_look(), w.put(kAll + 0x108, uint32_t(1)), own_view_look();
+    CHECK(own_loads() == loads + 2);
+    w.put(0x4024F60, uint64_t(0)), w.put(0x4024C60, uint64_t(0)), own_view_look();
 }

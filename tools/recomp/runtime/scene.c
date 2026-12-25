@@ -148,7 +148,9 @@ int scene_read(LiveFrame* f, LiveLists* lists) {
         f->doing = own_doing();
         own_went(f->went);
         f->heard = own_heard();
-        f->flags = (own_first_person() ? LIVE_FIRST_PERSON : 0) | (own_paused() ? LIVE_PAUSED : 0);
+        f->dark = (uint32_t)own_dark(f->use);
+        f->loads = own_loads();
+        f->flags = (own_first_person() ? LIVE_FIRST_PERSON : 0) | (own_paused() ? LIVE_PAUSED : 0) | own_used() << LIVE_USES;
     }
     for (uint32_t b = 0; b < AT(uint32_t, BUCKET_COUNT); b++) {
         const uint64_t bucket = AT(uint64_t, BUCKETS + 8 * (uint64_t)b);
@@ -166,6 +168,7 @@ int scene_read(LiveFrame* f, LiveLists* lists) {
             memset(&o, 0, sizeof o);
             o.id = at, o.first = (uint32_t)((red - parts) / 32), o.count = AT(uint8_t, at + 0x40), o.type = type;
             o.hidden = AT(uint8_t, culling + 8 * (uint64_t)i + 6) & 0x19;
+            if (AT(uint16_t, at + 0x34) & 0x100) o.hidden |= LIVE_GLOWS;
             memcpy(o.rows, (const void*)(uintptr_t)at, sizeof o.rows);
             if (type == 4) { // a character's part: its tints are colors alone, what follows each is another's
                 static const float plain[20] = {1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0};

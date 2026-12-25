@@ -11,4 +11,8 @@ void own_view_step(void);    // before its characters are moved: that, and her s
 __attribute__((visibility("default"))) void game_head(const LiveHead* head); // from the headset, whenever it has something new
 void own_went(double out[2]); // LiveHead::went as she was last moved by it
 void own_wait(void);         // before a frame of the game: until the headset has said something new
+void own_uses(void), own_uses_after(void); // around the game's choice of what she can use: by her hand
+uint32_t own_used(void);     // which that is, and 1; 0: nothing
+int own_dark(float at[3]);   // where that is; and 1: the game has nothing of it glow
+uint32_t own_loads(void);    // LiveFrame::loads
 double own_heard(void);      // LiveHead::at of what this frame was made with
