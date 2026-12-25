@@ -16,7 +16,9 @@ together later.
 | Doorways | Everywhere | The eyes jolted as one crossed them: brushing the frame held her for a frame, and the eyes took that for a wall | Made gentle (`viewer/first_person.h`; at worst 3 cm between two frames where it was 11). On the headset, eight times through the first door: never over 1.2 cm. To be felt by someone |
 | Her hands | Everywhere | None were shown | The game's own, to a little behind the wrist, where the controllers are; trigger and grip bend the fingers (`render/hand_rig.h`). Hidden while a scene has her, as in the pod |
 | Walking | Everywhere | It went where the head looks | The debug panel's Moving tab: towards the head, the off hand or the primary one. A stick pushed within 15 degrees of straight goes straight (a bow-tie dead zone; the same tab) |
-| Into the second level | The end of the first | It freezes as it loads | Known, later |
+| Into the second level | The end of the first | It froze as it loaded | Built: the game's bounce light waited for a buffer that a step we leave out empties (QUEST.md) |
+| Waking on the floor | The second level's start | The game holds her head: lying in smoke, two heavy blinks, then she gets up | Built: lying is kept still as first seen, the head free, the game's own blinks in it; as she stirs the eyes shut, the game goes 8 times as fast, and they open once she stands (about 1.6 s) |
+| The spacesuit's helmet | The second level | Fixed to the game's camera | Built: below, "The helmet" |
 | Terminals with text | Every level | An animation takes her to the screen and a camera holds her there; the pad steps through the folders, B leaves | Built: no animation, her own eyes, and she can walk. Touch the screen or press A to start it. The first finger points at whatever hand is at the screen; beyond 12 cm a faint green ray and a cursor of blocks on the film show where, and both go as the hand comes near. A (X for the left hand) or a tap clicks; what the ray is at shines or has a frame; a finger lights nothing but the key it presses. The right stick scrolls a page the hand is at, or it is dragged. 2.1 m away it goes out by itself. From 80 cm before the screen the eyes come down level with it, as in a crouch, and go up again 90 cm away; and where the game's walls stop her, within 1.5 m of it, the stick takes the eyes on, to 38 cm from it (`FirstPerson::screen`). The game's bar of buttons is hidden; its "Access terminal" stays, at the hand (`viewer/screen.h`, `terminal.c`) |
 
 ## What shines, and what it asks for
@@ -41,6 +43,34 @@ of the press as it is of a finger on a terminal that is off. A new one needs its
 its links in `terminal.c`.
 
 To see one without the headset: `viewer <level> --at ... --try-moves poke,-20 --live <a recording made there>`; `--try-button MILLIMETRES,GLOW`.
+
+## Out of the dark
+
+`viewer/veil.h`. The game fades its picture to and from black over films and loads; ours does what it does (`LiveFrame::shade`; it is a state and a
+share at 0x415DF88). So the world is not seen between the two films before the pod, while it is still being put together. The pod itself
+and what else is told with a blink keep their own ways in and out: the game's fades are not seen there.
+
+After a load nothing is seen until she stands where she will. A save's first frame has her eyes 8 m under her feet, and the next ones have her
+drop 0.36 m to the floor. Once she has been still for a quarter of a second (or after two) it opens, in 0.7 s.
+
+## The helmet
+
+`viewer/helmet.h`. A helmet fixed to the eyes is a frame on a picture; this one is a thing her head is in. It keeps its own place in the room: the head turns 2 degrees or moves
+6 mm in it freely, and past that it is taken along, 0.055 s behind and never more than 6 degrees or 14 mm off. Both turn about the neck. A turn by the stick turns the room, so it
+is not felt in it. Its parts (`LevelRenderer::helmets`: placements named `HELMETS\`, not an NPC's, within 0.6 m of the game's eye) are where the game has them before its own camera,
+its breathing in it, and are gone as the game hides them. No lamp has their shadow: they would be in the way of all light. Gas masks go the same way. The numbers are by reckoning, not yet tried on a head.
+
+## The documents
+
+The end of the first level. As soon as the game would have them taken, any of the three folders on the desk is a loose thing like another: blue, taken
+with the grip, from as far. Whatever hand has it cannot let go of it. A second later the game is told that they were used (`by_touch`, record 0xCC3A9A6A), and
+goes black in two seconds by itself. It hides its own; the one in the hand stays. There is no prompt and no A. Until then they cannot be taken.
+
+## Before a terminal
+
+Within 1.5 m of its screen (`FirstPerson::before_screen`) nothing that she stands against is felt. The eyes go where the head and the stick take them, by the
+stick no nearer than 38 cm to the glass; her body comes after them as well as the desk and the chair let it, and what shoves it about does not move them.
+Away from the screen it catches up.
 
 ## Loose things
 

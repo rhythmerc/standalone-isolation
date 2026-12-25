@@ -281,9 +281,10 @@ static void where(const float eye[3], double seconds) {
 }
 static int is_of(uint64_t record, uint32_t id) { return AT(uint32_t, record + 0x58) == id || AT(uint32_t, record + 0x5C) == id; }
 static int terminal_icon(uint64_t record) { return is_of(record, ICON); }
+// (The documents at the end of the first level are taken in the hand (src/viewer/moments.h), which uses them so, too.)
 // (Every button's icon is the same one of ARCHETYPES\GAMEPLAY\USE; what follows its id is made of where it is among the level's scripts.)
-enum { BUTTON_ICON = 0x447656CD, SHOWER_WHERE = (int)0xE22CEC2E };
-int by_touch(uint64_t record) { return AT(uint32_t, record + 0x58) == BUTTON_ICON && AT(uint32_t, record + 0x5C) == (uint32_t)SHOWER_WHERE; }
+enum { BUTTON_ICON = 0x447656CD, SHOWER_WHERE = (int)0xE22CEC2E, DOCUMENTS_WHERE = (int)0xCC3A9A6A };
+int by_touch(uint64_t record) { return AT(uint32_t, record + 0x58) == BUTTON_ICON && (AT(uint32_t, record + 0x5C) == (uint32_t)SHOWER_WHERE || AT(uint32_t, record + 0x5C) == (uint32_t)DOCUMENTS_WHERE); }
 // A finger on the screen of one that is off, or on a button of the world, uses it as the pad's button would, if it can be used now.
 void terminal_press(const LiveHead* h) {
     static uint32_t heard;

@@ -82,7 +82,7 @@ void LevelRenderer::gather_casters() {
             const Uint32 first = Uint32(casters_.size());
             if (surfaces_[size_t(p.other)].kind != Blended && casts(size_t(i))) add(p.geometry, p.other, first, false);
         }
-        for (const Elsewhere& e : elsewhere) if (e.place >= 0 && e.opacity >= 1 && !(torch && e.carried)) for (const int k : places_[size_t(e.place)].parts) {
+        for (const Elsewhere& e : elsewhere) if (e.place >= 0 && e.opacity >= 1 && !e.worn && !(torch && e.carried)) for (const int k : places_[size_t(e.place)].parts) {
             Part p = parts_[size_t(k)];
             const int surface = p.other >= 0 ? p.other : batch_surface_[size_t(k)];
             if ((p.group >= 0 && p.from > 0) || surfaces_[size_t(surface)].kind == Blended) continue;

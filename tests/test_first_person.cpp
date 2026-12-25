@@ -406,3 +406,32 @@ TEST(first_person_before_a_screen) {
     CHECK(about(e[2], g.feet[2], 0.02f));
     CHECK(most < 1.8f * kFrame * 1.5f);
 }
+
+// What the game has at a desk (a chair that turns, a corner) shoves her about: before the screen the eyes feel none of it.
+TEST(first_person_before_a_screen_is_not_pushed) {
+    FirstPerson p;
+    FirstPerson::Head head;
+    head.y = 1.6f;
+    p.begin(0, head);
+    Game g;
+    g.wall = 1;
+    const float at[3] = {0, 1.15f, 2}, faces[2] = {0, -1};
+    float e[3], last[3];
+    auto frame = [&] { g.frame(p), p.screen(at, faces, head), p.frame(0, {}, head, kFrame); };
+    for (int i = 0; i < 160; i++) p.wish(0, i < 100 ? 1.8f : 0), frame();
+    p.eyes(head, last);
+    for (int i = 0; i < 300; i++) {
+        if (i % 40 == 0) g.feet[0] += i % 80 ? 0.12f : -0.2f, g.feet[2] -= 0.1f;
+        frame(), p.eyes(head, e);
+        CHECK(about(e[0], last[0], 1e-3f) && about(e[2], last[2], 1e-3f));
+    }
+    // Leant and stepped about in the room: just as far as the head goes.
+    for (int i = 0; i < 100; i++) head.x += 0.003f, frame();
+    p.eyes(head, e);
+    CHECK(about(std::abs(e[0] - last[0]), 0.3f, 2e-3f) && about(e[2], last[2], 2e-3f));
+    // And away: by the stick alone, at its speed, and she is with them again.
+    float before = e[2];
+    for (int i = 0; i < 140; i++) { p.wish(0, -1.8f), frame(), p.eyes(head, e); CHECK(about(before - e[2], 1.8f * kFrame, 3e-3f)); before = e[2]; }
+    for (int i = 0; i < 60; i++) p.wish(0, 0), frame();
+    CHECK(std::hypot(e[0] - g.feet[0], e[2] - g.feet[2]) < FirstPerson::kLean + 0.03f);
+}

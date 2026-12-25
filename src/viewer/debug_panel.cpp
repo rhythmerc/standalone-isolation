@@ -12,7 +12,7 @@ std::vector<std::string> Display::options() const {
     return {"--msaa", std::to_string(msaa), taa ? "--taa" : "--no-taa", upscale ? "--upscale" : "--no-upscale", "--taa-fall", std::to_string(fall), "--taa-blend", std::to_string(blend), "--eye-scale", std::to_string(scale), dynamic ? "--dynamic" : "--no-dynamic", "--dynamic-least", std::to_string(least),
             "--sharpen", sharpening == Sharpening::Rcas ? "rcas" : sharpening == Sharpening::Qsr ? "qsr" : "off", "--rcas", std::to_string(rcas), qsr_quality ? "--qsr-quality" : "--qsr-fast",
             space_warp ? "--space-warp" : "--no-space-warp", "--foveation", std::to_string(foveation), "--reflections", reflections == 0 ? "off" : reflections == 1 ? "game" : "room",
-            "--particles", std::to_string(particles), "--bounce", bounce ? "1" : "0", "--turn", comfort.snap ? "snap" : "smooth", "--turn-step", std::to_string(comfort.step), "--turn-speed", std::to_string(comfort.turn_speed), comfort.body ? "--body" : "--no-body", comfort.hands ? "--hands" : "--no-hands", comfort.blink ? "--blink" : "--no-blink", comfort.cards ? "--cards" : "--no-cards", comfort.things ? "--things" : "--no-things", "--hand-lean", std::to_string(comfort.hand_lean), "--hand-size", std::to_string(comfort.hand_size),
+            "--particles", std::to_string(quality.particles), "--anisotropy", std::to_string(quality.anisotropy), "--cell-lamps", std::to_string(quality.lamps), "--lamp-map", std::to_string(quality.lamp_map), "--samples", std::to_string(quality.samples), "--smallest", std::to_string(quality.smallest), "--movement", quality.movement ? "whole" : "half", "--bounce", bounce ? "1" : "0", "--turn", comfort.snap ? "snap" : "smooth", "--turn-step", std::to_string(comfort.step), "--turn-speed", std::to_string(comfort.turn_speed), comfort.body ? "--body" : "--no-body", comfort.hands ? "--hands" : "--no-hands", comfort.blink ? "--blink" : "--no-blink", comfort.cards ? "--cards" : "--no-cards", comfort.things ? "--things" : "--no-things", "--hand-lean", std::to_string(comfort.hand_lean), "--hand-size", std::to_string(comfort.hand_size),
             "--refresh", std::to_string(refresh), torch ? "--torch" : "--no-torch", "--walk-straight", std::to_string(comfort.straight), "--walk-by", comfort.walk_by == 0 ? "head" : comfort.walk_by == 1 ? "off" : "primary", "--shadows", shadows.lamps ? "1" : "0", "--torch-shadows", shadows.torch ? "1" : "0", "--torch-map", std::to_string(shadows.torch_side), "--shadow-filter", shadows.filter ? "soft" : "sharp"};
 }
 
@@ -149,8 +149,8 @@ bool DebugPanel::draw(Display& d, const Facts& facts, const Pointer& pointer, in
         row("Bounce light");
         ImGui::Checkbox("##bounce", &d.bounce);
         row("Water");
-        float of = d.particles * 100;
-        if (ImGui::SliderFloat("##particles", &of, 25, 100, "%.0f%% of the size shown", ImGuiSliderFlags_AlwaysClamp)) d.particles = float(int(of / 5 + 0.5f)) * 0.05f;
+        float of = d.quality.particles * 100;
+        if (ImGui::SliderFloat("##particles", &of, 25, 100, "%.0f%% of the size shown", ImGuiSliderFlags_AlwaysClamp)) d.quality.particles = float(int(of / 5 + 0.5f)) * 0.05f;
         row("Shadows");
         ImGui::Checkbox("##shadows", &d.shadows.lamps);
         row("Torch");
@@ -168,6 +168,11 @@ bool DebugPanel::draw(Display& d, const Facts& facts, const Pointer& pointer, in
         if (choice("Soft", d.shadows.filter != 0)) d.shadows.filter = 1;
         ImGui::PopID();
         ImGui::NewLine();
+        row("Quality");
+        ImGui::PushID("quality");
+        for (const Quality* q : {&kQuest, &kPc}) if (choice(q == &kPc ? "PC's" : "Headset's", d.quality == *q)) d.quality = *q;
+        ImGui::PopID();
+        ImGui::TextDisabled("(water, maps, small things)");
     } else {
         row("Walk towards");
         ImGui::PushID("walk");

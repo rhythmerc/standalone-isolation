@@ -26,6 +26,15 @@ build vorbis -DOGG_INCLUDE_DIR="$out/usr/include" -DOGG_LIBRARY="$out/usr/lib/li
 build freetype -DFT_DISABLE_HARFBUZZ=ON -DFT_DISABLE_PNG=ON -DFT_DISABLE_BZIP2=ON -DFT_DISABLE_BROTLI=ON -DFT_REQUIRE_ZLIB=ON &
 build jpeg -DWITH_JPEG8=ON -DENABLE_SHARED=OFF -DWITH_TURBOJPEG=OFF &
 build pcre -DPCRE_BUILD_PCRECPP=OFF -DPCRE_BUILD_PCREGREP=OFF -DPCRE_BUILD_TESTS=OFF -DPCRE_SUPPORT_UTF=ON -DPCRE_SUPPORT_UNICODE_PROPERTIES=ON &
+vpx() { # (its films' decoder alone, VP8's; it has its own way of being built. Four threads at most ask for it: runtime/film_decoder.c)
+    local bin="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+    mkdir -p "$out/build/vpx" && cd "$out/build/vpx" &&
+    { [ -f config.mk ] || CC="$bin/aarch64-linux-android29-clang" CXX="$bin/aarch64-linux-android29-clang++" LD="$bin/aarch64-linux-android29-clang" AS="$bin/aarch64-linux-android29-clang" AR="$bin/llvm-ar" NM="$bin/llvm-nm" STRIP="$bin/llvm-strip" \
+        ../../src/vpx/configure --target=arm64-android-gcc --extra-cflags="-march=armv8.4-a -ffile-prefix-map=../../=" --disable-examples --disable-tools --disable-docs --disable-unit-tests --disable-vp9 --disable-vp8-encoder \
+        --enable-vp8-decoder --enable-pic --enable-multithread --disable-webm-io --disable-libyuv --disable-neon-dotprod --disable-neon-i8mm --disable-sve --disable-sve2; } > "$out/vpx.log" 2>&1 &&
+    make -j "$jobs" libvpx.a >> "$out/vpx.log" 2>&1 && cp libvpx.a "$out/usr/lib/" || { tail -15 "$out/vpx.log"; return 1; }
+}
+vpx &
 for job in $(jobs -p); do wait "$job"; done
-"$ndk"/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang -shared -Wl,-soname,libopen.so -o "$out/libopen.so" \
-    -Wl,--whole-archive "$out"/usr/lib/{libogg,libvorbis,libfreetype,libjpeg,libpcre}.a -Wl,--no-whole-archive -lz -lm
+"$ndk"/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang -shared -s -Wl,-soname,libopen.so -o "$out/libopen.so" \
+    -Wl,--whole-archive "$out"/usr/lib/{libogg,libvorbis,libfreetype,libjpeg,libpcre,libvpx}.a -Wl,--no-whole-archive -lz -lm

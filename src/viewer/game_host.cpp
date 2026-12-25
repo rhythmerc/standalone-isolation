@@ -48,7 +48,7 @@ GameHost& GameHost::start(const std::string& libraries, const std::string& playe
 }
 
 void GameHost::scene(const LiveFrame* frame, const LiveLists* l) {
-    Scene s{*frame, {l->changed, l->changed + frame->changed}, {l->removed, l->removed + frame->removed}, {l->bones, l->bones + size_t(frame->bones) * 12}, {l->parts, l->parts + frame->parts}};
+    Scene s{*frame, {l->changed, l->changed + frame->changed}, {l->removed, l->removed + frame->removed}, {l->bones, l->bones + size_t(frame->bones) * 12}, {l->parts, l->parts + frame->parts}, {l->clouds, l->clouds + frame->clouds}, {l->puffs, l->puffs + frame->puffs}};
     const std::lock_guard held(host.lock_);
     host.waiting_.push_back(std::move(s));
 }

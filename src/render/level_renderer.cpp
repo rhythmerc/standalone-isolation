@@ -436,6 +436,12 @@ LevelRenderer::LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& f
             cut_of_[int(i)] = {int(meshes.size()), int(meshes.size() + 1)};
             meshes.push_back(std::move(cut)), meshes.push_back(std::move(closing));
         }
+        for (size_t i = 0; i < count && rig_.ready(); i++) if (hers(i) && level.submeshes[i].model.find("SPACESUIT") != std::string::npos && level.submeshes[i].name.find("GLOVE") != std::string::npos) { // a suit's gloves, and no arm in them
+            Mesh closing = rig_.close(meshes[i]);
+            if (closing.indices.empty()) continue;
+            cut_of_[int(i)] = {int(i), int(meshes.size())};
+            meshes.push_back(std::move(closing));
+        }
     }
     // The buttons for a finger: what moves of each is cut out of its model, to be a part of its own.
     std::map<int, std::pair<int, const ButtonShape*>> cut_buttons; // a mesh -> what was cut out of it
@@ -584,6 +590,7 @@ LevelRenderer::LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& f
     if (parts_.empty()) throw std::runtime_error("a level with nothing to draw");
     keep_solid(meshes);
     find_particles(up, level);
+    if (live) find_helmets(up, level);
     if (bounce_) for (Place& p : places_) { // what is in no lightmap: one texel for all its parts
         int loose = 0;
         gr::Vec3 middle{};
@@ -722,7 +729,7 @@ void LevelRenderer::find_card_slots(const Level& level) {
 // By the game's own names for its props: those it made to be loose, and what else lies about on desks. Not what has a lamp in it, and not
 // what is too large for a hand.
 void LevelRenderer::find_loose(const Level& level) {
-    static const char* const kinds[] = {"_PROPS_\\PHYSICS\\", "GENERIC\\MAG_", "GENERIC\\PDA_", "GENERIC\\CALCULATOR", "GENERIC\\CARDS_", "GENERIC\\BOX_TAPES", "HABITATION\\GAMEPAD", "HARMONICA"};
+    static const char* const kinds[] = {"_PROPS_\\PHYSICS\\", "GENERIC\\MAG_", "GENERIC\\PDA_", "GENERIC\\CALCULATOR", "GENERIC\\CARDS_", "GENERIC\\BOX_TAPES", "HABITATION\\GAMEPAD", "HARMONICA", "GENERIC\\FILES"};
     static const char* const never[] = {"LAMP", "CHAIR", "BIN_", "SIGN_"};
     int before = -1;
     for (size_t i = 0; i < level.placements.size(); i++) {
@@ -916,7 +923,7 @@ constexpr Sint32 kGlows = 1 << 16; // added to an instance's room: it glows, as 
 static Sint32 room_of(Sint32 room) { return room - ((room + kGlows / 2) & -kGlows); }
 
 void LevelRenderer::follow(const LiveFrame& frame, const LiveLists& lists) {
-    const auto [changed, removed, bones, parts] = lists;
+    const auto [changed, removed, bones, parts, clouds, puffs] = lists;
     if (frame.parts) swap_parts(parts, frame.parts);
     posed_.assign(bones, bones + size_t(std::min(frame.bones, kMostBones)) * 12);
     game_bones_ = posed_.size();
@@ -932,6 +939,7 @@ void LevelRenderer::follow(const LiveFrame& frame, const LiveLists& lists) {
         owned_.erase(it);
     };
     clock_ = frame.clock;
+    puffs_.assign(puffs, puffs + frame.puffs), puffs_new_ = true;
     for (uint32_t i = 0; i < frame.removed; i++) emitters_.erase(removed[i]), leave(removed[i]);
     for (uint32_t i = 0; i < frame.changed; i++) {
         LiveObject o = changed[i];
@@ -1018,11 +1026,13 @@ void LevelRenderer::follow(const LiveFrame& frame, const LiveLists& lists) {
             groups_[size_t(g)] = {r[0] * m.x + r[1] * m.y + r[2] * m.z + r[3], r[4] * m.x + r[5] * m.y + r[6] * m.z + r[7], r[8] * m.x + r[9] * m.y + r[10] * m.z + r[11]};
         }
     }
+    for (auto& [id, e] : emitters_) e.first = e.count = 0;
+    for (uint32_t i = 0; i < frame.clouds; i++) if (const auto it = emitters_.find(clouds[i].id); it != emitters_.end() && clouds[i].first + clouds[i].count <= frame.puffs) it->second.first = clouds[i].first, it->second.count = clouds[i].count;
 }
 
 constexpr float kCell = 2;
 constexpr Sint32 kAround[3] = {48, 16, 48}; // the running game's grid, in cells: 96 by 32 by 96 m
-constexpr Uint32 kMostLights = 1024, kMostListed = 1 << 16; // and what it holds
+constexpr Uint32 kMostLights = 1024, kMostListed = 1 << 17; // and what it holds
 
 // A spot's beam: a cone, or (square) four sides; and the picture in it. `across` and `up` make -1 to 1 of it at one metre ahead.
 void LevelRenderer::shape_beam(LightRecord& to, const Light& l) const {
@@ -1042,7 +1052,7 @@ static Uint32 half_over(float x) {
 }
 
 void LevelRenderer::fill_grid(Grid& grid) const {
-    constexpr size_t kMost = 48; // lights in a cell: the brightest there
+    const size_t most_here = size_t(culling.lamps); // in a cell: the brightest there
     grid.records.clear(), grid.balls.clear(), grid.entries.clear(), grid.lists.clear();
     grid.fullest = grid.cut = 0;
     for (const Lit& lit : lit_) {
@@ -1117,9 +1127,9 @@ void LevelRenderer::fill_grid(Grid& grid) const {
         const Uint32 cell = grid.entries[i][0];
         size_t end = i;
         while (end < grid.entries.size() && grid.entries[end][0] == cell) end++;
-        const size_t count = std::min(end - i, kMost);
+        const size_t count = std::min(end - i, most_here);
         grid.fullest = std::max(grid.fullest, end - i);
-        grid.cut += end - i > kMost;
+        grid.cut += end - i > most_here;
         grid.table[cell * 2] = Uint32(grid.lists.size());
         grid.table[cell * 2 + 1] = Uint32(count);
         for (size_t k = 0; k < count; k++) {
@@ -1323,7 +1333,7 @@ void LevelRenderer::draw_movers(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pa
 void LevelRenderer::set_samples(SDL_GPUSampleCount samples) {
     SDL_WaitForGPUIdle(gpu_.device());
     for (auto& form : pipelines_) for (auto& skinned : form) for (auto& kind : skinned) for (auto*& p : kind) SDL_ReleaseGPUGraphicsPipeline(gpu_.device(), p), p = nullptr;
-    if (particle_pipelines_[0]) SDL_ReleaseGPUGraphicsPipeline(gpu_.device(), particle_pipelines_[0]), particle_pipelines_[0] = nullptr;
+    for (auto*& p : particle_pipelines_[0]) if (p) SDL_ReleaseGPUGraphicsPipeline(gpu_.device(), p), p = nullptr;
     make_pipelines(made_.color, made_.depth, samples, made_.views, made_.foveated);
 }
 
@@ -1331,7 +1341,11 @@ LevelRenderer::~LevelRenderer() {
     SDL_GPUDevice* d = gpu_.device();
     for (auto& form : pipelines_) for (auto& skinned : form) for (auto& kind : skinned) for (auto* p : kind) SDL_ReleaseGPUGraphicsPipeline(d, p);
     for (auto* p : mover_pipelines_) if (p) SDL_ReleaseGPUGraphicsPipeline(d, p);
-    for (auto* p : particle_pipelines_) if (p) SDL_ReleaseGPUGraphicsPipeline(d, p);
+    for (auto& kind : particle_pipelines_) for (auto* p : kind) if (p) SDL_ReleaseGPUGraphicsPipeline(d, p);
+    for (auto* p : visor_pipelines_) if (p) SDL_ReleaseGPUGraphicsPipeline(d, p);
+    for (const Visor& v : visors_) SDL_ReleaseGPUBuffer(d, v.corners), SDL_ReleaseGPUBuffer(d, v.indices);
+    if (puff_buffer_) SDL_ReleaseGPUBuffer(d, puff_buffer_);
+    if (puff_staging_) SDL_ReleaseGPUTransferBuffer(d, puff_staging_);
     if (seeds_) SDL_ReleaseGPUBuffer(d, seeds_);
     for (auto& skinned : shadow_pipelines_) for (auto& cut : skinned) for (auto* p : cut) if (p) SDL_ReleaseGPUGraphicsPipeline(d, p);
     if (caster_buffer_) SDL_ReleaseGPUBuffer(d, caster_buffer_);
@@ -1372,7 +1386,7 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
             for (int k = 0; k < 3; k++) l.position[k] = to[k], l.axis[k][0] = rows[k].x, l.axis[k][1] = rows[k].y, l.axis[k][2] = rows[k].z;
             lit_.push_back({~0ull, l, true});
         }
-        for (const Elsewhere& e : elsewhere) if (e.place >= 0 && e.opacity >= 1) { // what is carried about: its shadow, and the light on it
+        for (const Elsewhere& e : elsewhere) if (e.place >= 0 && e.opacity >= 1 && !e.worn) { // what is carried about: its shadow, and the light on it
             const auto was = elsewhere_before_.find(e.place);
             if (was != elsewhere_before_.end() && std::equal(e.rows, e.rows + 12, was->second.begin())) continue;
             const Place& p = places_[size_t(e.place)];
@@ -1442,7 +1456,7 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
         if (p.cell >= 0 && !cell_seen_[size_t(p.cell)]) return false;
         if (p.group >= 0 && (away_[size_t(p.group)] < p.from || away_[size_t(p.group)] >= p.to)) return false;
         const float away = gr::length(p.center - views.eye[0]) - p.radius;
-        if (p.radius < 0.002f * away) return false; // under about a pixel or two
+        if (p.radius < culling.smallest * away) return false;
         if (!in_view(p.center, p.half, p.radius)) return false;
         out[at++] = p.instance;
         if (live_ && places_[size_t(p.place)].lit) out[at - 1].room = room_of(p.instance.room) + kGlows;
@@ -1532,7 +1546,7 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
         poses.emplace(id, first_bone);
         const std::array<float, 4> around = bounce_ ? bounce_->follow(id << 1, {center.x, center.y + (hand ? 0.0f : 1.0f), center.z}, true) : std::array<float, 4>{0, 0, -1, -1};
         for (const FigurePart& p : f.parts) {
-            if (away < p.from || away >= p.to || at - figures_from >= kMostFigureParts || p.reach < 0.002f * (distance - p.reach)) continue;
+            if (away < p.from || away >= p.to || at - figures_from >= kMostFigureParts || p.reach < culling.smallest * (distance - p.reach)) continue;
             const gr::Vec3 half[3] = {{p.reach, 0, 0}, {0, p.reach, 0}, {0, 0, p.reach}};
             if (!hand && !in_view(center, half, p.reach)) continue;
             Instance& i = out[at];
@@ -1591,7 +1605,8 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
     const SDL_GPUBufferRegion to{instances_, 0, Uint32(at * sizeof(Instance))};
     if (at) SDL_UploadToGPUBuffer(copy, &from, &to, true);
     SDL_EndGPUCopyPass(copy);
-    gather_particles(views);
+    gather_particles(cmd, views);
+    gather_visors();
     draw_shadows(cmd);
     if (bounce_ && bounce_parts > 0) {
         bounce_->glow(cmd, [&](int place) { // (what a script tints, hides or gives another surface)

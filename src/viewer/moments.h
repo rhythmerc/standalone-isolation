@@ -11,6 +11,7 @@
 #include "viewer/screen.h"
 #include "viewer/things.h"
 #include "viewer/touch_button.h"
+#include "viewer/veil.h"
 
 #include <cmath>
 #include <cstdio>
@@ -35,11 +36,19 @@ public:
         const bool pod = !own && level.starts_with("Production/BSP_Torrens") && std::hypot(frame.eye[0] - 2.69f, frame.eye[1] - 8.02f, frame.eye[2] - 12.53f) < 0.03f;
         if (level != level_ || frame.loads != loads_ || (pod && woke_ && up_)) std::printf("moment: begun anew, load %u\n", frame.loads), begin(), level_ = level, loads_ = frame.loads;
         up_ |= own;
+        veil_.scene(frame.shade, own, frame.body, frame.eye[1] - frame.body[1]);
         // Waking in the first level: she lies looking up through the glass of her pod, it opens, and she climbs out.
         if (!own && comfort.blink && !woke_ && blink_.state() == Blink::Open && pod) { // (come to rest there)
             woke_ = true, up_ = false, blink_.hold(), blink_.early(true), lid_.reset(), first_ = frame, moving_ = false, turned_ = 0;
-            rise_ = 0, rises_ = 1.5f; // (out of the black before it)
+            rise_ = 0, rises_ = 1.5f, veil_.open(); // (out of the black before it; the game's own, in and out and in again, stand for her lids, and are not seen)
             std::printf("moment: the pod, its first look kept\n");
+        }
+        // The second level: she comes to on a floor, on her side, in smoke, and gets up. Lying is kept, and the game's own heavy lids; as she stirs the eyes
+        // shut, and open once she stands.
+        const bool floor = !own && level.starts_with("Production/HAB_Airport") && std::hypot(frame.eye[0] + 95.112f, frame.eye[1] - 15.630f, frame.eye[2] + 55.960f) < 0.05f;
+        if (comfort.blink && !lay_ && blink_.state() == Blink::Open && floor) {
+            lay_ = lies_ = true, blink_.hold(), blink_.early(false), lid_.reset(), first_ = frame, moving_ = false, turned_ = 0, veil_.open();
+            std::printf("moment: on the floor, her first look kept\n");
         }
         // Getting dressed: she opens the locker with her name on it, where the crew's rooms are. Her own eyes are kept as it opens; shut;
         // and open as she stands there dressed.
@@ -50,10 +59,10 @@ public:
         }
         was_first_ = own;
         if (!blink_.holds()) return;
-        for (uint32_t i = 0; i < frame.changed; i++) if (const uint32_t what = lists.changed[i].first; blink_.state() == Blink::Held) moving_ |= dressing_ ? what == kLocker[0] || what == kLocker[1] : what == kPodGlass;
+        for (uint32_t i = 0; i < frame.changed; i++) if (const uint32_t what = lists.changed[i].first; blink_.state() == Blink::Held && !lies_) moving_ |= dressing_ ? what == kLocker[0] || what == kLocker[1] : what == kPodGlass;
         if (dressing_) return;
         // (however it goes: once she has sat up, or turned well away, there is nothing more to wait for)
-        if (std::hypot(frame.eye[0] - first_.eye[0], frame.eye[1] - first_.eye[1], frame.eye[2] - first_.eye[2]) > 0.25f) turned_ = 1;
+        if (std::hypot(frame.eye[0] - first_.eye[0], frame.eye[1] - first_.eye[1], frame.eye[2] - first_.eye[2]) > (lies_ ? 0.06f : 0.25f)) turned_ = 1;
         std::memcpy(frame.view, first_.view, sizeof frame.view);
         std::memcpy(frame.eye, first_.eye, sizeof frame.eye);
         frame.field = first_.field;
@@ -67,18 +76,19 @@ public:
         if (blink_.state() == Blink::Held) {
             lid_.frame(dt, moving_), moving_ = false;
             if (dressing_ && (opens_ += dt) > 3) turned_ = 1; // (whether its door was seen to move or not)
-            if (lid_.done() || turned_) blink_.close(), std::printf("moment: %s is open; eyes shut\n", dressing_ ? "the locker" : "the pod");
+            if (lid_.done() || turned_) blink_.close(), std::printf("moment: %s is open; eyes shut\n", dressing_ ? "the locker" : lies_ ? "she gets up; the way" : "the pod");
         }
+        veil_.frame(dt, (woke_ && !up_) || keeps_ || (blink_.state() != Blink::Open && !(lies_ && blink_.state() == Blink::Held)) || blink_.hurries());
         const Blink::State before = blink_.state();
         const bool cut = blink_.frame(dt, own);
-        if (before == Blink::Closing && blink_.state() == Blink::Dark && !dressing_ && !own) stands_ = keeps_ = true;
-        if (before == Blink::Dark && blink_.state() == Blink::Opening) std::printf("moment: eyes open\n");
+        if (before == Blink::Closing && blink_.state() == Blink::Dark && !dressing_ && !lies_ && !own) stands_ = keeps_ = true;
+        if (before == Blink::Dark && blink_.state() == Blink::Opening) lies_ = false, std::printf("moment: eyes open\n");
         if (keeps_ && (own || (blink_.state() != Blink::Held && blink_.state() != Blink::Closing && !blink_.hurries()))) {
             std::printf("moment: the game is done, %.1f s after the eyes shut\n", double(blink_.hurried()));
             keeps_ = false;
             if (dressing_) back_ = own, dressed_ = before != Blink::Held, dressing_ = false;
         }
-        const bool hides = film ? false : blink_.light() < 1 || blink_.hurries();
+        const bool hides = film ? false : blink_.light() < 1 || blink_.hurries() || (own && veil_.light() < 0.5f);
         interface_ = film ? 1 : hides ? 0 : std::min(interface_ + dt / 0.25f, 1.0f);
         // The card is in: the game's own go at it, seen with her own eyes, until it gives them back.
         if (card_.state() == CardReader::In) {
@@ -105,7 +115,9 @@ public:
     float interface() const { return interface_; }
     // True once, as they are done with: she is to come to where they are.
     bool came_back() { return std::exchange(back_, false); }
-    float light() const { const float r = std::clamp(rise_ / rises_, 0.0f, 1.0f); return blink_.light() * r * r * (3 - 2 * r); }
+    float light() const { const float r = std::clamp(rise_ / rises_, 0.0f, 1.0f); return blink_.light() * r * r * (3 - 2 * r) * veil_.light(); }
+    // A level has begun, and she is not yet where she will stand: her eyes are put anew each frame, and nothing is seen.
+    bool settling() const { return veil_.settling(); }
     float clock() const { return blink_.clock(); }
     bool dark() const { return blink_.state() == Blink::Dark; }
     bool holds() const { return blink_.holds(); }
@@ -310,8 +322,9 @@ private:
     }
     void begin() {
         button_.clear(), presses_ = false;
+        veil_.begin(), given_ = false, gives_ = 0;
         blink_.reset(), lid_.reset(), used_.clear(), first_ = {};
-        woke_ = dressing_ = dressed_ = keeps_ = stands_ = up_ = was_first_ = stays_ = scripted_ = back_ = was_own_ = here_ = false;
+        woke_ = lay_ = lies_ = dressing_ = dressed_ = keeps_ = stands_ = up_ = was_first_ = stays_ = scripted_ = back_ = was_own_ = here_ = false;
         screen_.clear();
         card_ = {}, slot_ = spent_ = -1, press_ = 0, things_.clear(), based_.clear();
     }
@@ -325,11 +338,15 @@ private:
             if (t.out) continue;
             t.rest = stand(level.place_rows(loose[i].places[0])), t.rest.at = t.rest.point(loose[i].middle), t.half = loose[i].half;
             t.shown = std::any_of(loose[i].places.begin(), loose[i].places.end(), [&](int p) { return level.place_shown(p); });
+            if (documents(loose[i], t)) t.shown = t.shown && !given_ && presses_ && gr::length(icon_ - kDocuments) < 0.5f, t.kept = true; // (as soon as the game would have them taken)
         }
         fit(level, eye, hand, size);
         Things::Hand holds[2];
         for (int h = 0; h < 2; h++) holds[h] = {hand[h].is, free && !near_[h] && card_.holder() != h, hand[h].at, hand[h].grip, hand[h].from, hand[h].along, to_card_[h]};
         const int took = things_.frame(dt, holds, eye, [&](const gr::Vec3& at, float radius, std::vector<Things::Triangle>& out) { level.solid_near(at, radius, out); });
+        // The documents: in her hand for good. A second on, the game is told that they were used: it goes black by itself, and on to its film.
+        for (int h = 0; h < 2 && !given_; h++) if (const int t = things_.held(h); t >= 0 && things_.all[size_t(t)].kept) given_ = true, gives_ = 1, std::printf("moment: the documents taken\n");
+        if (given_ && veil_.shade() <= 0 && (gives_ -= dt) <= 0) gives_ = 1, touched_++, touched_at_ = kDocuments, std::printf("moment: the documents used\n"); // (again, if it did not hear)
         for (size_t i = 0; i < loose.size(); i++) {
             const Things::Thing& t = things_.all[i];
             std::vector<Based>& based = based_[i];
@@ -356,6 +373,9 @@ private:
         }
         return took;
     }
+
+    // What she has come for at the end of the first level: the folders where she sits down with them.
+    bool documents(const LevelRenderer::Loose& l, const Things::Thing& t) const { return l.name.ends_with("GENERIC\\FILES") && gr::length(t.rest.at - kDocuments) < 0.45f && level_.starts_with("Production/BSP_Torrens"); }
 
     // How each thing near by would be held, worked out beside the game, one after another, the nearest to a hand first.
     void fit(const LevelRenderer& level, const gr::Vec3& eye, const Hand (&hand)[2], float size) {
@@ -412,8 +432,12 @@ private:
     }
 
     static constexpr uint32_t kLocker[2] = {15688, 15697}; // and the door of the locker she dresses from, its two halves
+    static constexpr gr::Vec3 kDocuments{-31.433f, 8.884f, -0.861f}; // where the game's icon for them is
     static constexpr uint32_t kPodGlass = 9551; // the first level's: the glass of the pod she wakes in, of its reds.bin
     Blink blink_;
+    Veil veil_;
+    bool given_ = false; // the documents are in her hand;
+    float gives_ = 0;    // seconds until the game is told
     Moved lid_;
     LiveFrame first_{};
     TouchButton button_;
@@ -430,6 +454,7 @@ private:
     bool up_ = false; // she has been herself since
     std::string level_;
     bool moving_ = false;
+    bool lay_ = false, lies_ = false; // on the second level's floor: that has begun; and goes on, until the eyes open again
     bool woke_ = false, dressing_ = false, dressed_ = false, keeps_ = false, stands_ = false, was_first_ = false, here_ = false; // keeps_: her own eyes, whatever the game shows
     float rise_ = 0, rises_ = 0.8f, film_ = 0, interface_ = 1; // seconds of the way out of the dark, and how many it takes
     int turned_ = 0;

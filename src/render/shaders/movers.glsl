@@ -1,5 +1,5 @@
 // Where a point was in the last frame, normalized device coordinates: `last` if it stands still, else by the picture of what
-// moved (movers.frag) where that has a point about as deep as this one (it is half as large and
+// moved (movers.frag) where that has a point about as deep as this one (it may be half as large and
 // has no jitter: at a hundredth, slanted sides were not found and were taken to stand still).
 bool mover = false; // it is of what moves
 mediump float screen = 0.0; // above 0: this is a terminal's screen, and so much of the new frame it wants

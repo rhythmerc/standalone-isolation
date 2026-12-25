@@ -90,9 +90,16 @@ void main() {
         const mediump vec3 deviation = sqrt((dy * dy + dn * dn + ds * ds + de * de + dw * dw) * 0.2);
         // The samples around weighed by how far from this pixel's middle each was really taken.
 #ifdef UPSCALE
-        // (The five: the corners would cost four looks more of what is most of the pass, and add little.)
+        // (Five of them, or with the CORNERS nine: those cost four looks more of what is most of the pass, and add little.)
         const mediump vec4 g = exp(-up.z) * exp(-2.0 * up.z * vec4(-off_by.y, off_by.y, off_by.x, -off_by.x)); // over the nearest one's
-        y = (y + yn * g.x + ys * g.y + ye * g.z + yw * g.w) / (1.0 + g.x + g.y + g.z + g.w);
+        y += yn * g.x + ys * g.y + ye * g.z + yw * g.w;
+        mediump float all_of = 1.0 + g.x + g.y + g.z + g.w;
+#ifdef CORNERS
+        const mediump vec4 k = g.xxyy * g.wzwz; // (a corner's weight: that of the way up or down times that of the way aside)
+        y += seen(LOOK(-1, -1).rgb) * k.x + seen(LOOK(1, -1).rgb) * k.y + seen(LOOK(-1, 1).rgb) * k.z + seen(LOOK(1, 1).rgb) * k.w;
+        all_of += k.x + k.y + k.z + k.w;
+#endif
+        y /= all_of;
         const mediump float counts = exp(-up.w * dot(off_by, off_by));
 #else
         y = y * near.x + yn * near.y + ys * near.z + ye * near.w + yw * far.x + seen(LOOK(-1, -1).rgb) * corners.x + seen(LOOK(1, -1).rgb) * corners.y +
@@ -138,7 +145,8 @@ void main() {
 #ifndef HISTORY_ALONE
     mediump vec3 light = c * c;
 #ifdef ADDED
-    light += textureLod(u_added, vec3(gl_FragCoord.xy * size.zw * added.xy, float(v_layer)), 0.0).rgb;
+    const mediump vec4 before_it = textureLod(u_added, vec3(gl_FragCoord.xy * size.zw * added.xy, float(v_layer)), 0.0);
+    light = light * (1.0 - before_it.a) + before_it.rgb;
 #endif
     o_color = vec4(share.w > 0.5 ? light : pow(light, vec3(1.0 / 2.2)), 1.0);
 #endif

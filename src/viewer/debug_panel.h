@@ -31,7 +31,7 @@ struct Display {
     int refresh = 72;                // Hz, of the display; with space warp half as many frames are drawn
     int foveation = 3;
     int reflections = 2;             // none, as the game has them, as if on the room's walls (render/level_renderer.h)
-    float particles = kHere.particles; // water and the like: their picture's size, of what is shown, a side (TemporalOptions')
+    Quality quality = kHere;         // what a PC has better than the headset (viewer/quality.h)
     bool bounce = true;              // light that goes round (render/bounce_light.h)
     ShadowOptions shadows;           // the lamps' and the torch's
     bool torch = false;              // the player's torch lit in the right hand, until the game's own is there

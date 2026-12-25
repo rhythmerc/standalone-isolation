@@ -61,6 +61,8 @@ files. They must be there, not on shared storage.
 - The game starts its frame when the headset's word on head and hands arrives, and waits for it; `ISO_OWN_PACE=1` turns that off.
   What is shown is 28 ms behind the controller's reading on average, 31 at most (32 and 57 before).
 - The game's own drawing is left out (`tools/recomp/runtime/steps.c`): `ISO_STEPS=1` measures its steps, `ISO_LEAVE_OUT=none` does all.
+  One of them did more than draw: radiosity_prepare_common empties the buffer that the next level's bounce light streams through. Left out, the second level's load waited for room in it for ever; so
+  that emptying (0x1241720) is still done once a frame.
 
 ### The first level as an app
 

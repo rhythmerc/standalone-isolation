@@ -10,9 +10,9 @@ void main() { gl_FragDepth = textureLod(u_color, vec3(drawn.xy + gl_FragCoord.xy
 layout(set = 2, binding = 0) uniform mediump sampler2DArray u_small;
 layout(location = 0) out mediump vec4 o_color;
 void main() {
-    mediump vec3 c = textureLod(u_small, vec3(gl_FragCoord.xy * one.xy * drawn.zw, float(v_layer)), 0.0).rgb;
-    if (max(c.r, max(c.g, c.b)) < 0.0001) discard; // (a step the eye does not see, on black)
-    if (one.z < 0.5) c = pow(c, vec3(1.0 / 2.2));
-    o_color = vec4(c, 0.0);
+    mediump vec4 c = textureLod(u_small, vec3(gl_FragCoord.xy * one.xy * drawn.zw, float(v_layer)), 0.0);
+    if (max(max(c.r, c.a), max(c.g, c.b)) < 0.0001) discard; // (a step the eye does not see, on black)
+    if (one.z < 0.5) c.rgb = pow(c.rgb, vec3(1.0 / 2.2));
+    o_color = c;
 }
 #endif

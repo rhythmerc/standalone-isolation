@@ -126,3 +126,11 @@ TEST(the_other_hand_takes_it_out_of_the_first) {
     both(1, 1);
     CHECK(t.held(0) == 0 && t.held(1) < 0);
 }
+
+TEST(what_is_kept_is_not_let_go) {
+    Things t = one();
+    t.all[0].kept = true;
+    step(t, hand({0, 0.95f, 0}, 0)), step(t, hand({0, 0.95f, 0}, 1));
+    for (int i = 0; i < 60; i++) step(t, hand({0.5f, 1.3f, 0}, 0));
+    CHECK(t.held(1) == 0 && gap(t.all[0].now.at, {0.5f, 1.25f, 0}) < 0.01f);
+}

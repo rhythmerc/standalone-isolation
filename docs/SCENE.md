@@ -97,6 +97,13 @@ last frame and those that are gone (`src/scene/live.h`). In the first level: 1,1
 (the same parts, the nearest), and from then on moves, hides and tints that. Lights are the game's alone: a grid of
 96 x 32 x 96 m about the eye is made again each frame (75 lights lit: under 0.1 ms on the PC, 0.17 ms on the Quest).
 
+### Smoke and steam
+
+Objects of type 1 are systems of particles. Those that the game's processor moves are kept by a manager (`*0x265C058`): the number of emitters at +0x45E4, the emitters at
++0x5770, 0x70 bytes each: +0x40 its particles, +0x48 what it is drawn as (the object's name is that + 8), +0x60 how many. A particle is 52 bytes: place and way (in the emitter's own space),
+its random number, age, life, 1, where it began. The step dynamic_effects_update moves them, and runs on the Quest too. They go along as `clouds` (whose, first, count) and `puffs`
+(40 bytes each); about 1,700 as the second level opens.
+
 To work on it without the headset: `ISO_SCENE=<file>` with `quest_run` records a run, and
 `viewer <level> --live <file> --live-at <frame> --shot <picture>` draws a moment of it from the game's own camera. `--live-run <n>` draws its last n frames one after
 another, for what moves.

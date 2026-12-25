@@ -52,6 +52,10 @@ static void no_solids(void) {
     guest(0x181CA10, lock, 0, 0);
 }
 
+// The light that goes round, but for the working out. A level that has it in several pieces (the second one, first of all) reads them as she comes
+// near, each into the same few buffers, and waits in the middle of a frame until the last piece was taken out of them. Only that is done.
+static void no_bounce(void) { guest(0x1241720, guest(0x1233E60, 0, 0, 0) + 0x1A80, 0, 0); }
+
 static double wall(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (double)t.tv_sec * 1e3 + (double)t.tv_nsec / 1e6; }
 static double began, spent[STEPS], said;
 static int times[STEPS];
@@ -87,7 +91,8 @@ int steps_begin(int (*around)(uint64_t, void (*)(void), void (*)(void)), int (*i
     const char* const list = getenv("ISO_LEAVE_OUT") ? getenv("ISO_LEAVE_OUT") : usual;
     guest = call;
     for (int i = 0; i < STEPS; i++) {
-        if (named(list, steps[i].name) && !instead(steps[i].at, strcmp(steps[i].name, "render_solids_main_pov") ? NULL : no_solids)) return dprintf(2, "steps: no %s\n", steps[i].name), 0;
+        void (*const all)(void) = !strcmp(steps[i].name, "render_solids_main_pov") ? no_solids : !strcmp(steps[i].name, "radiosity_prepare_common") ? no_bounce : NULL;
+        if (named(list, steps[i].name) && !instead(steps[i].at, all)) return dprintf(2, "steps: no %s\n", steps[i].name), 0;
         if (getenv("ISO_STEPS") && !around(steps[i].at, begin, ends[i])) dprintf(2, "steps: %s is not measured\n", steps[i].name);
     }
     return 1;

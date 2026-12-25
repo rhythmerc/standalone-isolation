@@ -108,7 +108,7 @@ def main():
     ours = [cc, '-O2', '-fPIC', '-shared', '-s', '-Wl,--no-undefined', f'-ffile-prefix-map={ROOT}/=']
     fast = ['-march=armv8.4-a', '-Wl,-Bsymbolic']
     at = lambda *names: [os.path.join(runtime, n) for n in names]
-    subprocess.run([*ours, *fast, '-DISO_LIBRARY', '-Wl,-soname,libgame.so', '-fvisibility=hidden', *at('quest_run.c', 'scene.c', 'own_view.c', 'terminal.c', 'steps.c'), '-ldl', '-lm', '-o', built + '/libgame.so'], check=True)
+    subprocess.run([*ours, *fast, '-DISO_LIBRARY', '-Wl,-soname,libgame.so', '-fvisibility=hidden', *at('quest_run.c', 'scene.c', 'own_view.c', 'terminal.c', 'steps.c', 'film_decoder.c'), '-ldl', '-lm', '-o', built + '/libgame.so'], check=True)
     subprocess.run([*ours, *fast, '-Wl,-soname,libplayer.so', *at('quest_sdl.c', 'quest_ui.c'), '-lEGL', '-lGLESv3', '-landroid', '-laaudio', '-llog', '-lm', '-o', built + '/libplayer.so'], check=True)
     subprocess.run([*ours, '-Wl,-soname,libsteam_api.so', os.path.join(ROOT, 'tools/steam/standin.c'), '-lm', '-o', built + '/libsteam_api.so'], check=True)
     subprocess.run([os.path.join(os.path.dirname(cc), 'llvm-strip'), '-o', built + '/libopen.so', libopen], check=True)
@@ -150,6 +150,7 @@ def main():
                        'Barlow-font': 'engine/revisited-engine/third_party/fonts/barlow/OFL.txt', 'PromptFont': 'engine/revisited-engine/third_party/fonts/promptfont/OFL.txt',
                        'OpenXR-loader': 'engine/revisited-engine/third_party/openxr/LICENSE', 'bcdec': 'third_party/bcdec/LICENSE', 'SDL3': sdl + '/LICENSE.txt', 'Dear-ImGui': 'build/_deps/imgui-src/LICENSE.txt',
                        'libogg': opened + '/ogg/COPYING', 'libvorbis': opened + '/vorbis/COPYING', 'FreeType': opened + '/freetype/docs/FTL.TXT', 'libjpeg-turbo': opened + '/jpeg/LICENSE.md',
+                       'libvpx': opened + '/vpx/LICENSE', 'libvpx-patents': opened + '/vpx/PATENTS',
                        'libjpeg-turbo-IJG': opened + '/jpeg/README.ijg', 'PCRE': opened + '/pcre/LICENCE', 'Python': os.path.join(top, 'python/linux/lib/python3.13/LICENSE.txt')}.items():
         shutil.copyfile(os.path.join(ROOT, path), os.path.join(notices, name + '.txt'))
     packages = os.path.join(top, 'python/linux/lib/python3.13/site-packages')

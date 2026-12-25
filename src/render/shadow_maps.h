@@ -27,6 +27,7 @@ struct Beam {
 struct ShadowOptions {
     bool lamps = true, torch = true;
     int torch_side = 1024;  // of its map: 512, 1024 or 2048
+    int lamp_side = 512;    // and of each lamp's
     int filter = 1;         // 0: as the map has it (its four nearest texels mixed), 1: softer
     int most = 4;           // maps drawn again a frame, the torch's aside
     bool operator==(const ShadowOptions&) const = default;
@@ -34,7 +35,7 @@ struct ShadowOptions {
 
 class ShadowMaps {
 public:
-    static constexpr Uint32 kLayers = 64, kSide = 512; // bsp_torrens has 25 such lights, hab_airport 73, not all lit
+    static constexpr Uint32 kLayers = 64; // bsp_torrens has 25 such lights, hab_airport 73, not all lit
     explicit ShadowMaps(gr::GpuContext& gpu);
     ~ShadowMaps();
     ShadowMaps(const ShadowMaps&) = delete;
@@ -52,14 +53,15 @@ public:
     SDL_GPUTexture* torch() const { return torch_; }
     SDL_GPUSampler* sampler() const { return sampler_; }
     static constexpr SDL_GPUTextureFormat kFormat = SDL_GPU_TEXTUREFORMAT_D16_UNORM;
-    static float side(int map, const ShadowOptions& options) { return map < 0 ? float(options.torch_side) : float(kSide); }
+    static float side(int map, const ShadowOptions& options) { return map < 0 ? float(options.torch_side) : float(options.lamp_side); }
 
 private:
     struct Slot { uint64_t id = 0; Beam beam; bool used = false, drawn = false, stale = true; uint64_t since = 0; };
     SDL_GPUTexture* make(Uint32 side, Uint32 layers);
+    void clear(int first, int end);
     gr::GpuContext& gpu_;
     SDL_GPUTexture *lamps_ = nullptr, *torch_ = nullptr;
-    int torch_side_ = 0;
+    int torch_side_ = 0, lamp_side_ = 0;
     SDL_GPUSampler* sampler_ = nullptr;
     std::vector<Slot> slots_{kLayers};
     std::vector<Map> now_;

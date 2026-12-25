@@ -18,5 +18,6 @@
 - **QR Code generator** (https://www.nayuki.io/page/qr-code-generator-library) by Project Nayuki, MIT
   (`third_party/qrcodegen`): the sign-in code.
 - **libogg, libvorbis** (https://xiph.org), BSD 3-clause; **FreeType** (https://freetype.org), FreeType License; **libjpeg-turbo**
-  (https://libjpeg-turbo.org), IJG and BSD 3-clause; **PCRE** (https://www.pcre.org), BSD 3-clause: fetched and built by
+  (https://libjpeg-turbo.org), IJG and BSD 3-clause; **PCRE** (https://www.pcre.org), BSD 3-clause; **libvpx**
+  (https://www.webmproject.org), BSD 3-clause and a patent grant: fetched and built by
   `tools/recomp/libraries.sh` for the lifted game on the headset, which was linked with them. None of their code is here.

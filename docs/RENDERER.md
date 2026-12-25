@@ -77,7 +77,7 @@ The player's hands are the game's mesh of them (`FP_ARMS` of whatever she wears)
 palm; from 10 the index finger, 13 the middle, 16 the little, 19 the ring, 22 the thumb, three each from the root. A joint is where the
 vertices are that two bones share. The arms are cut
 straight across 12.5 cm behind the grip as the level loads, and the cut is closed with black, lit by nothing: one looks into a void, as VR's
-hands usually have it.
+hands usually have it. A spacesuit's gloves (`FP_GLOVE_STRAP`) end by themselves; their wide cuffs are closed with black 7.5 cm behind the grip.
 
 ## Lights
 
@@ -157,7 +157,20 @@ shader adds it to what is shown and not to the history. The original draws these
 On the Quest, the shower from a fixed place (`--still`), million cycles a frame over the same without water: whole 7.9; half 3.0 (3.7 with the picture added by a draw
 of its own); 40% 2.6. With dynamic resolution, from within the water: whole 50% at 32 frames/s, half about 110% at 36.
 
-Left out: what bends the light behind it, and the systems that the processor moves (of the shower's, one distortion and five splashes).
+The systems that the game's processor moves (feature 27: nearly all smoke and steam) come laid out from the running game (SCENE.md, "Smoke and steam"): each
+particle's place, way, random number and age; size, turning, picture and fading follow from those by the same rules (`particles.vert`, LAID).
+
+Two ways to blend: what adds its light (feature 20, water), and what hides what is behind it (feature 18, smoke). So the small picture's alpha says how much is hidden,
+and the systems are drawn the farthest first; within one, in the game's order. Smoke also gets the light that goes round, at its system's place: with lamps alone it
+was nearly black and blue where the original's is brown. Against walls it fades by its softness (feature 52).
+
+Left out: what bends the light behind it, ribbons (family 13), and the lamps' shadows in smoke. What smoke costs on the Quest is not measured yet.
+
+## The visor
+
+`render/visor.cpp`: the glass of a helmet that is worn (family 64, CA_SPACESUIT_VISOR), drawn after the particles into the same small picture. Dirt round the edge where
+no glove has wiped it (texture 5), a little all over (6, by the vertices' red), lit by lamps and by the light that goes round; drops (1 and 2), each a lens that shows the frame
+behind it the other way up. Not drawn: what the glass mirrors (0 the room, 3 the face). The helmet itself is ordinary surfaces. How it sits about the head: VR_MOMENTS.md, "The helmet".
 
 ## Shadows
 
@@ -308,11 +321,20 @@ Drawing a part adds next to nothing of its own: `--part 0.7` in a whole picture 
 ## Quality
 
 What was made cheaper for the Quest is to be a setting, so that a PC need not have it: `viewer/quality.h` has where each begins on either, `--quality quest` or `pc`
-chooses the other's. There now: the particles' picture (half; whole) and anisotropy (4; 16).
+chooses the other's. The panel's Light tab changes between the two as it runs (anisotropy: from the next start).
 
-Settings of their own already, not yet in there: the eyes' size, dynamic resolution, upscaling, foveation, space warp, MSAA, bounce light, reflections, shadows and the
-torch's map. Built in still: 48 lamps in a cell of the grid, the lamps' shadow maps of 512, the upscaler's five samples, the
-size under which a thing is not drawn, movement pictures at half size.
+| | Option | Quest | PC |
+|---|---|---|---|
+| Water and the like: their picture's size, a side | `--particles` | 0.5 | 1 |
+| Anisotropy | `--anisotropy` | 4 | 16 |
+| Lamps in a cell of the grid, the brightest there | `--cell-lamps` | 48 | 128 |
+| A side of the lamps' shadow maps | `--lamp-map` | 512 | 1024 |
+| The frame's samples for a pixel shown, enlarging | `--samples` | 5 | 9 |
+| The smallest thing drawn: its radius, of how far off it is | `--smallest` | 0.002 | 0.0005 |
+| The pictures of what moved, a side | `--movement` | half | whole |
+
+The PC's have not been timed in play. Settings of their own already, not in there: the eyes' size, dynamic resolution, upscaling, foveation, space warp, MSAA, bounce light, reflections, shadows and the
+torch's map.
 
 ## Temporal upscaling
 
@@ -357,7 +379,7 @@ fast, are the hard case, above all seen through; that plain backgrounds show it 
 ## Not done yet
 
 Diffuse bias and
-area lights, true mirrors (feature 11: the first room's floor), occlusion maps (feature 32), second layers (features 16, 20, 24), parallax, fog, terrain and its blends (family 52), particles, the characters' shaders' own rules,
+area lights, true mirrors (feature 11: the first room's floor), occlusion maps (feature 32), second layers (features 16, 20, 24), parallax, fog, terrain and its blends (family 52), the characters' shaders' own rules,
 the game's exposure and tone curve.
 
 ## Handedness

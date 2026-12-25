@@ -96,8 +96,8 @@ What it took:
   million pairs. The control word is kept for each thread.
 - **MMX** (`runtime/mmx.h`) and psadbw, palignr, mpsadbw: libvpx's hand-written code, for the films. `lift_test.py --unlisted`
   tests those functions: of 203, 118 ran from a random state, and all did the same as the original. They are about 26
-  times slower than the original's (built by gcc -O2 in the test), so the films start late. On the headset libvpx's own ARM
-  code is the better answer.
+  times slower than the original's (built by gcc -O2 in the test), so films ran slow. On the headset libvpx's own ARM
+  code does it (Open libraries, below).
 - One known difference: MXCSR's note that a result was rounded is not kept.
 
 ### Into the first level (2026-12-24)
@@ -145,7 +145,8 @@ loads the first level (`bsp_torrens`, about 5 s) and runs it, with keys pressed 
   built with. The game's copies of its data are made the library's own. Core Foundation and ICU 51, which come with the game,
   are lifted like the game. What differs between glibc and Android's C library is in `runtime/quest_run.c`.
 - **Open libraries**: Vorbis, FreeType, libjpeg (version 8's layout) and PCRE from their releases, checked by hash
-  (`libraries.sh`): 8 s to build. `runtime/quest_sdl.c` stands in for SDL 2, SDL_image, Fontconfig, curl and OpenGL: a window
+  (`libraries.sh`): 10 s to build. libvpx, too, for the films: the game calls its VP8 decoder through a table (0x2BD6B40), and `runtime/film_decoder.c`
+  puts the headset's own there, four threads, without the smoothing afterwards that the game asks for. 300 pictures each of two films: the same bytes as ffmpeg's. `runtime/quest_sdl.c` stands in for SDL 2, SDL_image, Fontconfig, curl and OpenGL: a window
   in front, Android's font, no network, and a graphics card that takes every call and
   draws nothing but the interface (`runtime/quest_ui.c`, QUEST.md).
 - **What had to be told apart** between x86-64 glibc and Android, beyond names: numbers of system calls, asynchronous reads

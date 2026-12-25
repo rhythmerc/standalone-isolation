@@ -36,6 +36,9 @@ public:
     // cuts, to be drawn black: one looks into nothing.
     static constexpr float kCut = 0.125f;
     Mesh cut(const Mesh& arms, Mesh& closing) const;
+    // What closes a glove so far behind the grip, black too: its cuff is wide, and one would look through it. Empty: it does not reach so far.
+    static constexpr float kCuff = 0.075f;
+    Mesh close(const Mesh& glove) const;
     // From the mesh with all the fingers; false: it has not got them.
     bool measure(const Mesh& mesh);
     bool ready() const { return ready_; }

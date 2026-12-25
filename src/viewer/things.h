@@ -29,7 +29,7 @@ public:
         V half;           // of its box
         Stand now;        // where it is, once `out`
         bool out = false; // it has been taken: it is where we say from then on
-        bool awake = false, shown = true; // shown: there to be taken
+        bool awake = false, shown = true, kept = false; // shown: there to be taken; kept: once taken no hand lets go of it
         V speed, spin;    // metres and radians a second
         int hand = -1;
         const std::vector<Grip>* grips[2] = {}; // how each hand would hold it, once that is worked out
@@ -66,7 +66,7 @@ public:
             near_[h] = points_[h] = -1, quiet_[h] = hand.elsewhere;
             if (held_[h] >= 0) {
                 Thing& t = all[size_t(held_[h])];
-                if (hand.is && hand.grip > kLetGo) took |= int(carry(t, h, hand, dt)) << h;
+                if (hand.is && (hand.grip > kLetGo || t.kept)) took |= int(carry(t, h, hand, dt)) << h;
                 else if (hand.is) let_go(t, h, eye, around);
                 else continue; // (not tracked for a moment: it stays where it is)
             }

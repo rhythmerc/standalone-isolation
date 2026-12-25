@@ -153,6 +153,43 @@ Mesh HandRig::cut(const Mesh& arms, Mesh& closing) const {
     return out;
 }
 
+Mesh HandRig::close(const Mesh& glove) const {
+    Mesh out;
+    for (int h = 0; h < 2; h++) {
+        const Hand& hand = hands_[h];
+        std::vector<std::array<float, 2>> rim; // where its triangles go through the plane: toward the thumb, out of the palm
+        const auto at = [&](size_t v) { const auto& p = glove.positions[v]; return gr::Vec3{p[0], p[1], p[2]} - hand.middle; };
+        for (size_t t = 0; t + 2 < glove.indices.size(); t += 3) for (size_t k = 0; k < 3; k++) {
+            const gr::Vec3 a = at(glove.indices[t + k]), b = at(glove.indices[t + (k + 1) % 3]);
+            const float x = gr::dot(a, hand.ahead) + kCuff, y = gr::dot(b, hand.ahead) + kCuff;
+            if ((x >= 0) == (y >= 0) || glove.positions[glove.indices[t + k]][0] * hand.middle.x <= 0) continue;
+            const gr::Vec3 p = a + (b - a) * (x / (x - y));
+            rim.push_back({gr::dot(p, hand.thumb), gr::dot(p, hand.palm)});
+        }
+        if (rim.size() < 8) continue;
+        // The hull about them: the glove has an inside too.
+        std::sort(rim.begin(), rim.end());
+        std::vector<std::array<float, 2>> hull;
+        const auto turns = [](const auto& a, const auto& b, const auto& c) { return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]); };
+        for (int side = 0; side < 2; side++, std::reverse(rim.begin(), rim.end())) {
+            const size_t first = hull.size();
+            for (const auto& p : rim) {
+                while (hull.size() >= first + 2 && turns(hull[hull.size() - 2], hull.back(), p) <= 0) hull.pop_back();
+                hull.push_back(p);
+            }
+            hull.pop_back();
+        }
+        const uint16_t from = uint16_t(out.positions.size());
+        for (const auto& p : hull) {
+            const gr::Vec3 v = hand.middle - hand.ahead * kCuff + (hand.thumb * p[0] + hand.palm * p[1]) * 0.985f;
+            out.positions.push_back({v.x, v.y, v.z}), out.normals.push_back({-hand.ahead.x, -hand.ahead.y, -hand.ahead.z}), out.uvs.push_back({0, 0}), out.sides.push_back(1);
+            out.bones.push_back({uint8_t(kWrist + h * kOther), 0, 0, 0}), out.weights.push_back({255, 0, 0, 0});
+        }
+        for (size_t k = 2; k < hull.size(); k++) out.indices.insert(out.indices.end(), {from, uint16_t(from + k - 1), uint16_t(from + k)});
+    }
+    return out;
+}
+
 bool HandRig::measure(const Mesh& mesh) {
     ready_ = false;
     std::array<std::array<double, 4>, kBones> middle{};

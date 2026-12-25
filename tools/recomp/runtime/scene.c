@@ -7,7 +7,7 @@
 #include <string.h>
 #include <time.h>
 
-enum { WORLD = 0x4468320, VIEWS = WORLD + 0xF2B0, PARTS = WORLD + 0x1A50, MATERIALS = WORLD + 0x1900, CONSTANTS = WORLD + 0x1888, TEXTURES = WORLD + 0x1948, DRAWN = 0x4786DE8, MOST_FILMS = 16, BUCKETS = 0x455E2C0, BUCKET_COUNT = 0x45602C0, LEVEL = 0x402CCE0, CHARACTERS = 0x4024F60, MOST_BONES = 7200, MOST_PARTS = 1 << 20, CLOCK = 0x40254A0 };
+enum { WORLD = 0x4468320, VIEWS = WORLD + 0xF2B0, PARTS = WORLD + 0x1A50, MATERIALS = WORLD + 0x1900, CONSTANTS = WORLD + 0x1888, TEXTURES = WORLD + 0x1948, DRAWN = 0x4786DE8, MOST_FILMS = 16, BUCKETS = 0x455E2C0, BUCKET_COUNT = 0x45602C0, LEVEL = 0x402CCE0, CHARACTERS = 0x4024F60, MOST_BONES = 7200, MOST_PARTS = 1 << 20, CLOCK = 0x40254A0, FADE = 0x415DF88 };
 #define AT(type, address) (*(const type*)(uintptr_t)(address))
 
 typedef struct { LiveObject last; uint32_t seen; } Known;
@@ -116,6 +116,23 @@ static void read_films(void) {
     scene_films(films, (int)(count = n));
 }
 
+// The particles that the processor moves (smoke in a room, steam): their manager has up to 80 systems, each with the object it is of and its particles
+// as of this frame, 52 bytes each: LivePuff's first nine numbers, a tenth, and where it began.
+enum { CLOUDS = 0x4189DA0, CLOUD = 0x70, MOST_CLOUDS = 80, MOST_PUFFS = 3600 };
+static LiveCloud clouds[MOST_CLOUDS];
+static LivePuff puffs[MOST_PUFFS];
+static void read_clouds(LiveFrame* f) {
+    const uint64_t own = CLOUDS + 0xAFE8, most = 0x2D000; // (where they are kept: two of so many bytes, by turns)
+    const uint32_t count = AT(uint32_t, CLOUDS + 0x45E4);
+    for (uint32_t i = 0; i < count && i < MOST_CLOUDS; i++) {
+        const uint64_t e = CLOUDS + 0x5770 + CLOUD * (uint64_t)i, of = AT(uint64_t, e + 0x48), from = AT(uint64_t, e + 0x40);
+        const uint32_t n = AT(uint32_t, e + 0x60);
+        if (!of || !n || n > MOST_PUFFS - f->puffs || from < own || from + n * 52ull > own + 0x168000 + most) continue;
+        clouds[f->clouds++] = (LiveCloud){of + 8, f->puffs, n};
+        for (uint32_t k = 0; k < n; k++) memcpy(&puffs[f->puffs++], (const void*)(uintptr_t)(from + 52 * (uint64_t)k), sizeof(LivePuff));
+    }
+}
+
 int scene_read(LiveFrame* f, LiveLists* lists) {
     const uint64_t views = AT(uint64_t, VIEWS), parts = AT(uint64_t, PARTS);
     if (!views || !parts) return 0;
@@ -134,6 +151,8 @@ int scene_read(LiveFrame* f, LiveLists* lists) {
     memcpy(f->eye, (const void*)(uintptr_t)(view + 0xC0), 12);
     f->field = 2 / f->projection[5];
     f->clock = AT(double, CLOCK);
+    const float share = AT(float, FADE + 4);
+    switch (AT(uint32_t, FADE)) { case 1: f->shade = 1; break; case 2: f->shade = 1 - share; break; case 3: f->shade = share; break; }
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     f->seconds = (double)t.tv_sec + (double)t.tv_nsec * 1e-9;
@@ -198,6 +217,7 @@ int scene_read(LiveFrame* f, LiveLists* lists) {
     f->bones = read_bones();
     f->parts = read_parts(parts);
     if (scene_films) read_films();
-    *lists = (LiveLists){changed, removed, bones[0], swapped};
+    read_clouds(f);
+    *lists = (LiveLists){changed, removed, bones[0], swapped, clouds, puffs};
     return 1;
 }

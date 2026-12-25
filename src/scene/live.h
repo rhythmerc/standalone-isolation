@@ -2,7 +2,7 @@
 #pragma once
 #include <stdint.h>
 
-enum { LIVE_BEFORE = 0x354F5349, LIVE_BUTTONLESS = 0x374F5349, LIVE_MAGIC = 0x394F5349, LIVE_CONSTANTS = 180 };
+enum { LIVE_BEFORE = 0x354F5349, LIVE_BUTTONLESS = 0x374F5349, LIVE_CLOUDLESS = 0x394F5349, LIVE_MAGIC = 0x3A4F5349, LIVE_CONSTANTS = 180 };
 enum { LIVE_GLOWS = 0x40 };       // in LiveObject::hidden too: the game has it glow, as something she can use
 enum { LIVE_OWN = 0x80 };         // in LiveObject::hidden: a part of the player's own body (the rest: the game does not show it)
 enum { LIVE_USES = 8 };            // LiveFrame::flags from this bit on: what her hand points at to use, by the game's number and 1 (0: nothing)
@@ -48,8 +48,10 @@ typedef struct LiveFrame {
     // (Those of LIVE_BUTTONLESS here.)
     uint32_t button;  // the nearest button that only a finger on it works, by the game's number and 1; 0: none is near, or it cannot be pressed now
     float button_at[3], button_middle[3]; // its icon's place, its thing's middle
-    uint32_t none;
+    float shade;      // how black the game has its picture, 0..1: it fades to and from its films and loads (0 in older recordings)
     double clock;     // the game's own, in seconds: what its particles' start and end are told in
+    // (Those of LIVE_CLOUDLESS here.)
+    uint32_t clouds, puffs; // the systems of particles that its processor moves, and the particles of all of them
 } LiveFrame;
 
 // A part of the level whose material is told: all of them at first, then those a script gave another (a screen that comes on).
@@ -61,11 +63,21 @@ typedef struct LivePart {
 // A texture of the level that a film is drawn into while it plays: a monitor's.
 typedef struct LiveFilm { uint32_t source, index, texture; } LiveFilm; // as TextureRef (formats/materials.h); OpenGL's name for what it is drawn into
 
+// A system of particles that the processor moves: an object of type 1, and which of the puffs are its. They are told anew each frame, in the object's own space.
+typedef struct LiveCloud { uint64_t id; uint32_t first, count; } LiveCloud;
+typedef struct LivePuff {
+    float at[3], goes[3], number; // where, how fast (m/s), its random number (0..1)
+    float age, life;              // seconds
+    float unused;
+} LivePuff;
+
 typedef struct LiveLists { // as many as the frame says
     const LiveObject* changed;
     const uint64_t* removed;
     const float* bones; // each: the mesh at rest to the world, three rows of four
     const LivePart* parts;
+    const LiveCloud* clouds;
+    const LivePuff* puffs;
 } LiveLists;
 
 // The other way: how the player looks and walks in the headset, for the game to take over (tools/recomp/runtime/own_view.c).

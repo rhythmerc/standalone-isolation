@@ -36,7 +36,7 @@ gr::Mat4 Beam::matrix() const {
 }
 
 ShadowMaps::ShadowMaps(gr::GpuContext& gpu) : gpu_(gpu) {
-    lamps_ = make(kSide, kLayers);
+    lamps_ = make(Uint32(lamp_side_ = ShadowOptions{}.lamp_side), kLayers);
     torch_ = make(Uint32(torch_side_ = ShadowOptions{}.torch_side), 1);
     SDL_GPUSamplerCreateInfo info{};
     info.min_filter = info.mag_filter = SDL_GPU_FILTER_LINEAR;
@@ -44,9 +44,13 @@ ShadowMaps::ShadowMaps(gr::GpuContext& gpu) : gpu_(gpu) {
     info.enable_compare = true;
     info.compare_op = SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
     if (!(sampler_ = SDL_CreateGPUSampler(gpu.device(), &info))) throw std::runtime_error(std::string("shadows: ") + SDL_GetError());
-    // Every layer lit until it is drawn (what a texture holds at first is anything).
-    SDL_GPUCommandBuffer* const cmd = SDL_AcquireGPUCommandBuffer(gpu.device());
-    for (int k = -1; k < int(kLayers); k++) SDL_EndGPURenderPass(begin(cmd, {{}, k}));
+    clear(-1, kLayers);
+}
+
+// Every layer lit until it is drawn (what a texture holds at first is anything).
+void ShadowMaps::clear(int first, int end) {
+    SDL_GPUCommandBuffer* const cmd = SDL_AcquireGPUCommandBuffer(gpu_.device());
+    for (int k = first; k < end; k++) SDL_EndGPURenderPass(begin(cmd, {{}, k}));
     SDL_SubmitGPUCommandBuffer(cmd);
 }
 
@@ -87,6 +91,13 @@ const std::vector<ShadowMaps::Map>& ShadowMaps::plan(std::vector<Lamp>& lamps, c
         SDL_GPUTexture* const made = make(Uint32(options.torch_side), 1);
         SDL_ReleaseGPUTexture(gpu_.device(), torch_); // (once the frames that use it are done)
         torch_ = made, torch_side_ = options.torch_side;
+    }
+    if (options.lamp_side != lamp_side_) {
+        SDL_GPUTexture* const made = make(Uint32(options.lamp_side), kLayers);
+        SDL_ReleaseGPUTexture(gpu_.device(), lamps_);
+        lamps_ = made, lamp_side_ = options.lamp_side;
+        clear(0, kLayers);
+        std::fill(slots_.begin(), slots_.end(), Slot{});
     }
     std::sort(lamps.begin(), lamps.end(), [](const Lamp& a, const Lamp& b) { return a.away < b.away; });
     struct Turn { size_t slot; bool fresh; float away; };

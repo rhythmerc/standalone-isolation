@@ -417,3 +417,66 @@ TEST(waking_is_told_again_after_a_reload) {
         CHECK(!m.holds() && !m.stays() && m.light() == 1);
     }
 }
+
+TEST(veil_after_a_load_waits_until_she_stands_and_opens_smoothly) {
+    Veil v;
+    const auto run = [&](float shade, bool own, float x, float height, int frames) { const float body[3] = {x, 0, 0}; for (int i = 0; i < frames; i++) v.scene(shade, own, body, height), v.frame(kFrame, false); };
+    run(1, false, 0, 1.6f, 200);
+    CHECK(v.light() == 0 && v.settling()); // (the game is still at its loading)
+    run(0, true, 23.0f, -8, 1), run(0, true, 23.4f, 1.58f, 1);
+    CHECK(v.light() == 0 && v.settling());
+    float last = 0;
+    int frames = 0;
+    while (v.light() < 1 && ++frames < 1000) { run(0, true, 23.4f, 1.58f, 1); CHECK(v.light() >= last && v.light() - last < 0.12f); last = v.light(); }
+    CHECK(float(frames) * kFrame > Veil::kStill + Veil::kOpens - 0.1f && float(frames) * kFrame < 1.2f);
+    run(0.5f, true, 23.4f, 1.58f, 1); CHECK(std::abs(v.light() - 0.5f) < 0.01f); // (and the game's own fade as it has it)
+    run(1, true, 23.4f, 1.58f, 1); CHECK(v.light() == 0);
+}
+
+TEST(veil_never_stays_shut_and_leaves_our_own_scenes_alone) {
+    Veil v;
+    const float body[3] = {};
+    for (int i = 0; i < int(2.5f / kFrame); i++) { const float moves[3] = {float(i), 0, 0}; v.scene(0, true, moves, 1.6f), v.frame(kFrame, false); }
+    CHECK(!v.settling());
+    v.begin(), v.open();
+    v.scene(1, false, body, 1.6f), v.frame(kFrame, true);
+    CHECK(v.light() == 1);
+    for (int i = 0; i < 60; i++) v.frame(kFrame, false);
+    CHECK(v.light() == 0);
+}
+
+// The second level: lying on the floor is kept as it is seen, the game's own lids in it too; the eyes shut as she gets up, and open when she stands.
+TEST(on_the_floor_until_she_stands) {
+    Moments m;
+    LiveFrame f{};
+    Comfort comfort;
+    std::snprintf(f.level, sizeof f.level, "Production/HAB_Airport/");
+    float least = 1, most = 0;
+    auto at = [&](bool own, float x, float y, float z, int frames, float shade = 0) {
+        least = 1, most = 0;
+        for (int i = 0; i < frames; i++) {
+            f.flags = own ? LIVE_FIRST_PERSON : 0, f.eye[0] = x, f.eye[1] = y, f.eye[2] = z, f.shade = shade, f.view[0] = x;
+            m.scene(f, {}, comfort), m.frame(kFrame, own);
+            least = std::min(least, m.light()), most = std::max(most, m.light());
+        }
+    };
+    at(true, -95.54f, 16.87f, -56.27f, 10, 1); // (a moment her own, in the dark)
+    CHECK(!m.holds() && most == 0);
+    at(false, -95.112f, 15.63f, -55.96f, 100, 1);
+    CHECK(m.holds() && !m.stays() && most == 0);
+    at(false, -95.112f, 15.63f, -55.96f, 60, 0);
+    at(false, -95.115f, 15.62f, -55.955f, 60, 0);
+    CHECK(m.holds() && least == 1 && f.eye[1] == 15.63f && f.view[0] == -95.112f); // (seen, and still)
+    at(false, -95.112f, 15.63f, -55.96f, 60, 0.75f); // (her lids, heavy)
+    CHECK(m.holds() && most < 0.5f);
+    at(false, -95.112f, 15.63f, -55.96f, 60, 0);
+    CHECK(least == 1);
+    at(false, -95.3f, 15.7f, -55.9f, 60, 0);
+    CHECK(m.dark() && !m.stays() && m.clock() > 1 && least == 0);
+    at(false, -95.65f, 16.78f, -56.35f, 60, 0);
+    CHECK(m.dark());
+    at(true, -95.56f, 16.86f, -56.28f, 100, 0);
+    CHECK(!m.holds() && !m.dark() && m.light() == 1 && m.clock() == 1);
+    at(false, -95.112f, 15.63f, -55.96f, 10, 0); // (once only)
+    CHECK(!m.holds());
+}

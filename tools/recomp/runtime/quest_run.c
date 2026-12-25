@@ -16,6 +16,7 @@
 #include "quest.h"
 #include "scene.h"
 #include "steps.h"
+#include "film_decoder.h"
 #include "own_view.h"
 #include "terminal.h"
 #include <ctype.h>
@@ -446,7 +447,7 @@ static void write_scene(void) {
     if (scene_to) scene_to(&f, &l);
     if (!scene_file) return;
     written += fwrite(&f, 1, sizeof f, scene_file) + fwrite(l.changed, 1, f.changed * sizeof *l.changed, scene_file) + fwrite(l.removed, 1, f.removed * sizeof *l.removed, scene_file) +
-               fwrite(l.bones, 1, f.bones * 48ul, scene_file) + fwrite(l.parts, 1, f.parts * sizeof *l.parts, scene_file);
+               fwrite(l.bones, 1, f.bones * 48ul, scene_file) + fwrite(l.parts, 1, f.parts * sizeof *l.parts, scene_file) + fwrite(l.clouds, 1, f.clouds * sizeof *l.clouds, scene_file) + fwrite(l.puffs, 1, f.puffs * sizeof *l.puffs, scene_file);
     if (written > 200000000) fclose(scene_file), scene_file = NULL;
 }
 
@@ -492,6 +493,7 @@ __attribute__((visibility("default"))) int game_run(int count, char** given, voi
     }
     if (!IN_LIFTED(guest_link)(resolve, getenv("ISO_GO_ON") != NULL)) return 1;
     first_given = IN_LIFTED(guest_first);
+    if (!film_decoder_begin(others[0])) SAY("films: by the game's own decoder\n");
     if (player_presses && !IN_LIFTED(guest_around)(0x1917e90, film_step, NULL)) return SAY("no film step\n"), 1;
 
     if (getenv("ISO_SCENE") || scene_to) {

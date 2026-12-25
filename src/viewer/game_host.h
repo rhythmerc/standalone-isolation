@@ -14,7 +14,7 @@ namespace iso {
 
 class GameHost {
 public:
-    struct Scene { LiveFrame frame; std::vector<LiveObject> changed; std::vector<uint64_t> removed; std::vector<float> bones; std::vector<LivePart> parts; LiveLists lists() const { return {changed.data(), removed.data(), bones.data(), parts.data()}; } };
+    struct Scene { LiveFrame frame; std::vector<LiveObject> changed; std::vector<uint64_t> removed; std::vector<float> bones; std::vector<LivePart> parts; std::vector<LiveCloud> clouds; std::vector<LivePuff> puffs; LiveLists lists() const { return {changed.data(), removed.data(), bones.data(), parts.data(), clouds.data(), puffs.data()}; } };
 
     // `libraries`: libgame.so, lifted.so and the rest; `player`: the install (bin, lib, share); `settings`: NAME=VALUE for it.
     // Throws when it cannot start. One a process, and it stays until the process ends.
