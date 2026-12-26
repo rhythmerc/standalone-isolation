@@ -6,6 +6,8 @@
 
 #include "render/level_renderer.h"
 
+#include <functional>
+
 namespace iso {
 
 struct TemporalOptions {
@@ -24,7 +26,10 @@ struct TemporalOptions {
     float up_near = 4;    // enlarging: the new frame counts for less the farther its nearest sample is (as `fall`, the frame's pixels)
     float sharpen = 0;    // what is shown (not the history), after AMD's RCAS: its strength, 0..1
     float bias = 0;   // the pictures' mip level
+    float smoke = 0;      // that picture is made smaller, to `least_smoke` a side at most, where smoke covers the view more times over than this; 0: never
     float particles = 1;  // water and the like (LevelRenderer::draw_over): their picture's size, of what is shown, a side; 1: right onto it
+    float least_smoke = 0.6f;
+    bool coarse_edges = false; // resolve() shades fewer pixels towards the view's edges, as the frame's pass does (`density`)
     bool mixed = true;    // and mixed with it as light, as in the game; else as the display has both
     bool corners = false; // enlarging: nine of the frame's samples for each pixel, not five
     bool sharp = true;    // the history read with a Catmull-Rom filter, else bilinear
@@ -34,7 +39,7 @@ class Temporal {
 public:
     static constexpr SDL_GPUTextureFormat kColor = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT; // linear color; the depth in alpha
     // `target`: the format resolve() writes, `srgb`: it encodes sRGB itself. `views`: 2 for both eyes in a pass.
-    Temporal(gr::GpuContext& gpu, SDL_GPUTextureFormat target, bool srgb, int views, int width, int height, bool whole_movement = false); // (else the pictures of what moved are half as large, a side)
+    Temporal(gr::GpuContext& gpu, SDL_GPUTextureFormat target, bool srgb, int views, int width, int height, bool whole_movement = false, bool foveated = false); // (else the pictures of what moved are half as large, a side)
     ~Temporal();
     Temporal(const Temporal&) = delete;
     Temporal& operator=(const Temporal&) = delete;
@@ -55,6 +60,8 @@ public:
     // color() blended into the history (or, after restart(), taken as it is) and written to `target`. `views`: the frame's, without the jitter.
     // `level`: what of it is drawn over that (LevelRenderer::draw_over).
     void resolve(SDL_GPUCommandBuffer* cmd, const Views& views, SDL_GPUTexture* target, const TemporalOptions& options, LevelRenderer* level = nullptr);
+    // Has the next pass shaded by a density map for all of resolve()'s target (Session::use_foveation), if it can: set after the constructor was told `foveated`.
+    std::function<bool(SDL_GPUCommandBuffer*)> density;
     // After the frame's pass, before the two below: what moved by itself since the last frame, drawn small. (Else: nothing did.)
     void movers(SDL_GPUCommandBuffer* cmd, LevelRenderer& level, const Views& views);
     // Space warp's pictures (the engine's Session::SpaceWarpTargets) from color()'s depths, before resolve(): each texel's
@@ -68,16 +75,17 @@ private:
     gr::GpuContext& gpu_;
     SDL_GPUTextureFormat target_;
     bool srgb_;
+    bool foveated_ = false;
     int views_, w_, h_, last_ = 0, moved_by_ = 2;
     int part_w_, part_h_, shown_w_, shown_h_, before_w_, before_h_; // drawn, shown, and shown by the last frame
-    SDL_GPUGraphicsPipeline *pipeline_[3] = {}, *history_alone_[3] = {}; // (as large as drawn; enlarged; enlarged of nine samples)
+    SDL_GPUGraphicsPipeline *pipeline_[2][3] = {}, *history_alone_[3] = {}; // (the first by whether a density map is used; as large as drawn; enlarged; enlarged of nine samples)
     SDL_GPUGraphicsPipeline *sharpen_ = nullptr, *motion_ = nullptr;
     SDL_GPUSampler *point_ = nullptr, *linear_ = nullptr;
     SDL_GPUTexture *color_ = nullptr, *history_[2] = {};
     SDL_GPUTexture *moved_[2] = {}, *moved_depth_ = nullptr;
     // Particles drawn smaller: their picture, made when it is first wanted, what fills its depths, and what adds it to a sharpened target.
     SDL_GPUTexture *small_ = nullptr, *small_depth_ = nullptr;
-    SDL_GPUGraphicsPipeline *small_fill_ = nullptr, *small_add_ = nullptr, *with_small_[3] = {}; // (as pipeline_, adding it)
+    SDL_GPUGraphicsPipeline *small_fill_ = nullptr, *small_add_ = nullptr, *with_small_[2][3] = {}; // (as pipeline_, adding it)
     int small_w_ = 0, small_h_ = 0;
     void make_small(float share);
     float moved_size_[4] = {}; // of the part drawn, and one over all; 0: nothing moved

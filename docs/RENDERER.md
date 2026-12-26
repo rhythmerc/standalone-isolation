@@ -195,7 +195,9 @@ The original's picture is what is aimed at, not a limit. What is kept though the
 - No glare of the lens, grain or darkened corners: they belong to a camera, not to eyes.
 - Particles that hang before the camera wherever it looks are not drawn: not for a headset.
 - Smoke that is stopped finishes: what is in the air lives out its time and no more comes. The original takes all of it away at once, as under a sliding door that has opened.
-- A flare's smoke: each of its cards faces the eyes by itself. All of them facing one way, as elsewhere, they were seen edge on from the hand that holds it.
+- A flare's smoke, while a hand has it: each of its cards faces the eyes by itself. All of them facing one way, as elsewhere, they were seen edge on from the hand that holds it. Out of the hand it turns as all smoke does.
+- A flare's smoke and flames rise. The game has them go along the flare, whichever way that points, and swing with it. Here each puff leaves the way the burning end points, bends up and stays in the world
+  where it is (`LevelRenderer::set_free`); sparks fly from where they were struck.
 
 ## Particles
 
@@ -245,6 +247,9 @@ Left out: what hangs before the camera wherever it looks (feature 9: not for a h
 
 All that adds light is worked out in full precision (`TONE highp`; `particles.*`, `shaft.*`, `fog.*`, the visor, the part of `temporal.frag` that adds them). In half of it a flame's light went past what
 that holds, or a faint one below it, and patches turned black or one pure colour: on the headset only, as a PC works out all of it in full. And a colour too faint for the curve's table to tell its hue keeps its own (`as_light.glsl`).
+
+Two hard edges in strong light had other causes. How bright the frame is behind smoke is read back from its colours, and what is over white counts as a lamp (`light_behind`, `curve.glsl`): a deep red whose
+red had just passed 1 was taken for one, twelve times too bright, in speckled patches; it now goes over little by little. And smoke under 0.4% was left out, which next to a flare is seen: it now begins from nothing there.
 
 The small picture holds light, not yet toned: what lies in it is mixed with the frame as light and toned once, together (`curve.glsl`, `temporal.frag`).
 
@@ -308,6 +313,8 @@ The headset is told how large the eyes are really drawn (`Session::set_drawn_siz
 Times are only to be compared at the same clock: it went from 492 to 640 MHz between tests here.
 
 For smoke that fills the view, the panel's size for particles is there: at half it cost nothing that could be seen.
+A flare in that room, on the Quest at 0.75 a side (million cycles a frame, give or take 0.5): 11 to 11.5 without, 12.1 with an unlit one in the hand, 12.9 once it burns. Holding a thing has the lamps' shadows about it
+drawn anew each frame (1.1 for shadows without, 1.75 with it, 2 lit); its smoke and fire are about 0.8. A smaller picture for the smoke saves 0.1 to 0.5 of it: the layers are many, but they are not what costs most.
 The flame and the corridor were measured without the game running (`--try-particles` starts every system at once).
 
 ## What can be turned off
@@ -483,12 +490,20 @@ chooses the other's. The panel's Light tab changes between the two as it runs (a
 | | Option | Quest | PC |
 |---|---|---|---|
 | Water and the like: their picture's size, a side | `--particles` | 0.5 | 1 |
+| Smoke: how many times over it may cover the view before the two below begin (the second level's first room: 26 by its steam and flame, 28 with a flare lit) | `--smoke-cover` | 8 | 0: never |
+| - that picture made smaller, to so much a side at the least | `--least-smoke` | 0.5 | 1 |
+| - so many of its puffs drawn at the least, each the stronger for it; one keeps its place all its life, so none goes out before its time | `--puffs` | 0.5 | 1: all |
+| Lamps' shadows with something moving in them, drawn anew every other frame, half of them in each | `--lamp-turns` | 1 | 0 |
+| Enlarging, fewer pixels worked out towards the view's edges, as the foveation of the frame itself has it. Off: the shading falls from 3.7 to 2.7 ms, but it is then done in tiles, whose copying out takes 0.9, and dynamic resolution settled lower with it, twice of two | `--coarse-edges` | 0 | 0 |
 | Anisotropy | `--anisotropy` | 4 | 16 |
 | Lamps in a cell of the grid, the brightest there | `--cell-lamps` | 48 | 128 |
 | A side of the lamps' shadow maps | `--lamp-map` | 512 | 1024 |
 | The frame's samples for a pixel shown, enlarging | `--samples` | 5 | 9 |
 | The smallest thing drawn: its radius, of how far off it is | `--smallest` | 0.002 | 0.0005 |
 | The pictures of what moved, a side | `--movement` | half | whole |
+
+Three of these have a box of their own in the panel's Effects tab. With no setting, for nothing is lost by them: a puff out of an eye's sight is not lit (three in four, before the
+vent in the second level), and the frame's pass is over all of its picture even where dynamic resolution draws a part: with an area given, the headset's GPU first loaded what lay outside it, 0.7 ms.
 
 The PC's have not been timed in play. Settings of their own already, not in there: the eyes' size, dynamic resolution, upscaling, foveation, space warp, MSAA, bounce light, reflections, shadows and the
 torch's map.

@@ -92,6 +92,9 @@ int main(int argc, char** argv) {
         expect("not mixed as light", [](Display& w) { w.mixed = false; }, [&] { click(279, 308); });
         expect("plain clothes", [](Display& w) { w.effects.clothes = false; }, [&] { click(279, 353); });
         expect("no probes", [](Display& w) { w.effects.probes = false; }, [&] { click(279, 398); });
+        expect("the edges coarse or not", [](Display& w) { w.quality.coarse_edges = !w.quality.coarse_edges; }, [&] { click(279, 443); });
+        expect("moving shadows by turns or not", [](Display& w) { w.quality.lamp_turns = !w.quality.lamp_turns; }, [&] { click(279, 488); });
+        expect("smoke thinner", [](Display& w) { w.quality.smoke = kQuest.smoke, w.quality.puffs = kQuest.puffs, w.quality.least_smoke = kQuest.least_smoke; }, [&] { click(279, 533); });
         expect("defaults", [](Display& w) { w = {}; }, [&] { click(80, 676); });
     }
     SDL_DestroyRenderer(renderer);

@@ -130,25 +130,32 @@ void LevelRenderer::gather_haze(const Views& views, const std::function<bool(con
     const gr::Vec3 middle = views.count > 1 ? (views.eye[0] + views.eye[1]) * 0.5f : views.eye[0];
     const float exposure = std::max(look_.exposure, 0.1f);
     auto seen = [&](const gr::Vec3& at, float reach) { const gr::Vec3 half[3] = {{reach, 0, 0}, {0, reach, 0}, {0, 0, reach}}; return in_view(at, half, reach); };
-    for (const auto& [id, h] : hazes_) {
+    // A flare taken up burning has the glow it had: the game's own begins with its new fire (Move::Begins).
+    if (great_ == Move::All) glows_.clear();
+    std::vector<Haze> as_was;
+    if (great_ == Move::Begins) for (const Glow& g : glows_) as_was.push_back(g.of), as_was.back().rows[3] = great_at_.x + g.off.x, as_was.back().rows[7] = great_at_.y + g.off.y, as_was.back().rows[11] = great_at_.z + g.off.z;
+    const auto add = [&](const Haze& h, bool known) {
         const float* const n = h.numbers;
         float r[12];
-        std::copy_n(h.rows, 12, r), goes_along(r);
+        std::copy_n(h.rows, 12, r);
+        const Move* const with = known ? nullptr : goes_along(r);
+        if (with && with->shows == Move::Begins) return;
+        if (with && great_ == Move::All && with->held && fogs_.contains(h.renderable) && n[12] >= 0.02f) glows_.push_back({h, gr::Vec3{r[3], r[7], r[11]} - great_at_});
         const gr::Vec3 at{r[3], r[7], r[11]};
         const float away = gr::length(at - middle);
         if (const auto fog = fogs_.find(h.renderable); fog != fogs_.end()) { // its colour, how strong, how opaque, dense, -, how softly it meets things, where it fades: twice, its size
-            if (!effects.fog || !(n[4] > 0) || !(n[5] > 0) || !(n[12] > 0)) continue;
+            if (!effects.fog || !(n[4] > 0) || !(n[5] > 0) || !(n[12] > 0)) return;
             const uint64_t has = fog->second;
             const float size = n[12], brightest = std::max({n[0], n[1], n[2]}) * n[3] * exposure;
             // It is thinner to the 16th from its middle out: past here there is too little to see.
             const float reach = std::min(std::pow(2 * size * n[5] * std::min(n[4], 1.0f) * std::max(brightest, 1.0f) / kLeast, 1 / 16.0f) - 1, 1.0f);
-            if (!(reach > 0)) continue;
+            if (!(reach > 0)) return;
             FogNumbers f{{at.x, at.y, at.z, size}, {n[0] * n[3], n[1] * n[3], n[2] * n[3], std::min(n[4], 1.0f)}, {n[5], has & kSoftly && n[7] > 0 ? 1 / n[7] : 0, reach, has & kCutShort ? 1.0f : 0.0f}, {0, 1, 0, 1}};
             bool gone = false;
             const float nearest = std::max(away - size, 0.0f), farthest = away;
             for (int k = 0; k < 2; k++) if (has & (k ? kFadesAgain : kFades)) { // all of it at the first, none at the second, whichever is nearer
                 const float all = n[8 + k * 2], none = n[9 + k * 2];
-                if (all == none) continue;
+                if (all == none) return;
                 const float by = 1 / (all - none);
                 f.fades[k * 2] = by, f.fades[k * 2 + 1] = -none * by;
                 gone |= by > 0 ? farthest < none : nearest > none;
@@ -156,10 +163,10 @@ void LevelRenderer::gather_haze(const Views& views, const std::function<bool(con
             if (!gone && seen(at, size * reach)) shown_fog_.push_back({away, f});
         } else { // when it starts, how far, which way, -, -, its colour, how opaque, how softly it meets things, its dust's speed and size
             const Shaft& s = shafts_.at(h.renderable);
-            if (!effects.shafts || !(n[8] > 0) || !(s.thickness > 0)) continue;
+            if (!effects.shafts || !(n[8] > 0) || !(s.thickness > 0)) return;
             const float large = std::sqrt(std::max({r[0] * r[0] + r[4] * r[4] + r[8] * r[8], r[1] * r[1] + r[5] * r[5] + r[9] * r[9], r[2] * r[2] + r[6] * r[6] + r[10] * r[10]}));
             const float reach = sheets_[size_t(s.sheet)].reach * large, start = s.start * n[0], by = 1 / (s.distance * n[1] - start + 1e-5f), angle = s.angle * n[2];
-            if (!seen(at, reach)) continue;
+            if (!seen(at, reach)) return;
             ShaftNumbers b{{}, {n[5], n[6], n[7], std::min(n[8], 1.0f)}, {by, -start * by, 1 - angle, angle}, {s.scale * n[11], float(std::fmod(clock_ * double(s.speed * n[10] * s.scale * n[11]), 1.0)), s.thickness, 0}};
             std::copy_n(r, 12, b.rows);
             if (const float soft = s.softness * n[9]; soft > 0) b.dust[3] = 1 / soft;
@@ -174,7 +181,9 @@ void LevelRenderer::gather_haze(const Views& views, const std::function<bool(con
             }
             shown_shafts_.push_back({&s, b});
         }
-    }
+    };
+    for (const auto& [id, h] : hazes_) add(h, false);
+    for (const Haze& h : as_was) add(h, true);
     std::stable_sort(shown_fog_.begin(), shown_fog_.end(), [](const ShownFog& a, const ShownFog& b) { return a.away > b.away; });
     std::stable_sort(shown_shafts_.begin(), shown_shafts_.end(), [](const ShownShaft& a, const ShownShaft& b) { return a.of < b.of; });
 }

@@ -10,6 +10,7 @@ enum { GAME = 0x4024F60, THROWN = 0x4024C80, NONE = 0x3840B80,
        BY_NAME = 0xBEEEB0, ADD = 0xC20020, HOLD = 0xC1F860, LIGHT = 0xBC1680, LEAVE = 0xC1EB00, TAKE_AWAY = 0xC1F510, ONE_FEWER = 0xBC15B0, SPAWN = 0xC06550, PIN = 0x1530570, PLACE_ITEM = 0x23EB87A,
        NAME_OF = 0x14FBD00, BURNT_DOWN = 0xC07FF0 };
 enum { SLOTS = 34, MOST_THROWN = 128, IN_HAND = 9, KNOWN = 16, BURNS = 120 }; // seconds, the last
+static const float STRIKES = 3.7f; // seconds: 3 till it burns, and its smoke comes to be
 
 static uint64_t (*call)(uint64_t, const uint64_t[8]);
 static void (*floats)(float, float);
@@ -34,6 +35,8 @@ static uint64_t weapons(void) { const uint64_t her = own_player(); return her ? 
 static int held(uint64_t all, uint64_t item) { return item && AT(uint64_t, all + 0x50E0) == item && (AT(uint64_t, all + 0x5110) == item || AT(uint8_t, item + 0xA8)) && AT(uint64_t, all + 0x50E8) && weapons() && AT(uint64_t, weapons() + 8 * IN_HAND); }
 
 static float burnt; // seconds that the one in her hand had burnt before the game believes it was lit
+static float begins; // seconds more that the game strikes the one that was taken up burning: for so long the one it was is still there, and its fire is what is seen
+static uint32_t was_it; // that one's number
 static float left_of(uint64_t item) { return AT(float, item + 0xAC) - burnt; }
 
 LiveHeld carried_now(void) {
@@ -42,7 +45,7 @@ LiveHeld carried_now(void) {
     if (!item) return h;
     const int slot = slot_of(all, item);
     h.count = slot < 0 ? 0 : AT(uint32_t, all + 0x78 + 0x20 * (uint64_t)slot);
-    if (held(all, item)) h.is = 1, h.lit = AT(uint8_t, item + 0xA8), h.left = left_of(item);
+    if (held(all, item)) h.is = 1, h.lit = AT(uint8_t, item + 0xA8), h.left = left_of(item), h.begins = h.lit ? begins : 0;
     return h;
 }
 
@@ -102,6 +105,11 @@ void carried_step(const LiveHead* head) {
     const double now = own_clock(), dt = now - before;
     before = now;
     if (!own_paused() && dt < 0.5) for (int i = 0; i < KNOWN; i++) thrown[i].left -= (float)dt;
+    if (begins > 0 && !own_paused() && ((begins -= (float)dt) <= 0 || !item || !held(all, item))) {
+        const int i = own_first_person() ? lies(was_it) : -1;
+        begins = 0;
+        if (i >= 0) end_it(i);
+    }
     if (item && burnt > 0 && own_first_person() && !own_paused() && held(all, item) && AT(uint8_t, item + 0xA8) && left_of(item) <= 0) empty_hand(all, item), burnt = 0; // (the game would have it burn for longer)
     if (!head->on || ask->number == done || !item || !weapons() || !AT(uint64_t, THROWN) || !own_first_person() || own_paused()) return;
     const int has = held(all, item), lit = has && AT(uint8_t, item + 0xA8);
@@ -120,7 +128,7 @@ void carried_step(const LiveHead* head) {
         else if (ask->what != ASK_HOLD && !lit) {
             const int i = ask->what == ASK_TAKE ? lies(ask->of) : -1;
             run(LIGHT, all, 0, 0, 0), burnt = 0, is = 1;
-            if (i >= 0) burnt = BURNS - thrown[i].left, end_it(i);
+            if (i >= 0) burnt = BURNS - thrown[i].left, begins = STRIKES, was_it = ask->of;
             if (ask->what == ASK_TAKE && full) run(ADD, all, item, 1, 0); // (it was one of hers that was lit)
         }
         else is = 1;

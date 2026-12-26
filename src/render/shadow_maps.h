@@ -30,6 +30,7 @@ struct ShadowOptions {
     int lamp_side = 512;    // and of each lamp's
     int filter = 1;         // 0: as the map has it (its four nearest texels mixed), 1: softer
     int most = 4;           // maps drawn again a frame, the torch's aside
+    bool by_turns = false;  // what only has something moving in its beam is drawn again every other frame, half of them in each
     bool operator==(const ShadowOptions&) const = default;
 };
 
@@ -56,7 +57,7 @@ public:
     static float side(int map, const ShadowOptions& options) { return map < 0 ? float(options.torch_side) : float(options.lamp_side); }
 
 private:
-    struct Slot { uint64_t id = 0; Beam beam; bool used = false, drawn = false, stale = true; uint64_t since = 0; };
+    struct Slot { uint64_t id = 0; Beam beam; bool used = false, drawn = false, stale = true; uint64_t since = 0; bool stirred = false; uint64_t drawn_at = 0; };
     SDL_GPUTexture* make(Uint32 side, Uint32 layers);
     void clear(int first, int end);
     gr::GpuContext& gpu_;

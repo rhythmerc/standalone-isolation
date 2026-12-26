@@ -75,6 +75,7 @@ void main() {
     if (kind.x > 0.0) much = step(kind.x, much);
     much *= soft;
     if (much < 0.004) discard;
+    much = (much - 0.004) * (1.0 / 0.996); // (from nothing on: strongly lit, even so little was seen to end at a line)
 #ifdef SMALL
     vec3 color = as_light(texel.rgb * texel.rgb * v_color.rgb * (look.x * mix(much, 1.0, tint.w))); // (what hides is seen as any surface is; what only adds, less of its light)
 #else

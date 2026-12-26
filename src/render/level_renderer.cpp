@@ -938,10 +938,16 @@ int LevelRenderer::one_of(const std::vector<int>& places) {
     return as_loose(places, whole.substr(0, whole.rfind('\\')));
 }
 
-int LevelRenderer::copy_of(int loose) {
+bool LevelRenderer::is_cap(int place) const {
+    const Place& p = places_[size_t(place)];
+    const int m = p.count > 0 ? level_.renderables[size_t(p.first)].model : -1;
+    return m >= 0 && level_.submeshes[size_t(m)].name == "CAP";
+}
+
+int LevelRenderer::copy_of(int loose, bool cap) {
     std::vector<int> to;
     for (const int from : loose_[size_t(loose)].places) {
-        if (!places_[size_t(from)].shown) continue;
+        if (!places_[size_t(from)].shown || (cap && !is_cap(from))) continue;
         size_t i = spares_from_;
         while (i < places_.size() && (places_[i].owner || places_[i].first != places_[size_t(from)].first || places_[i].count != places_[size_t(from)].count || places_[i].parts.size() != places_[size_t(from)].parts.size())) i++;
         if (i == places_.size()) { for (const int k : to) places_[size_t(k)].owner = 0, places_[size_t(k)].shown = false; return -1; }
@@ -955,6 +961,7 @@ int LevelRenderer::copy_of(int loose) {
         }
         to.push_back(int(i));
     }
+    if (cap) return to.empty() ? -1 : as_loose(to, "FLARE\\CAP");
     return one_of(to);
 }
 
@@ -1191,7 +1198,7 @@ void LevelRenderer::follow(const LiveFrame& frame, const LiveLists& lists) {
         owned_.erase(it);
     };
     clock_was_ = clock_, clock_ = frame.clock;
-    for (auto& [id, e] : emitters_) if (particles_.at(e.renderable).laid) e.puffs.assign(puffs_.begin() + e.first, puffs_.begin() + e.first + e.count); // (as they were last seen)
+    for (auto& [id, e] : emitters_) if (particles_.at(e.renderable).laid) e.puffs.assign(puffs_.begin() + e.first, puffs_.begin() + e.first + e.count), e.were_placed = e.placed; // (as they were last seen)
     puffs_.assign(puffs, puffs + frame.puffs), puffs_new_ = true;
     for (uint32_t i = 0; i < frame.removed; i++) stop(removed[i]), hazes_.erase(removed[i]), leave(removed[i]);
     for (uint32_t i = 0; i < frame.changed; i++) {
@@ -1293,7 +1300,7 @@ void LevelRenderer::follow(const LiveFrame& frame, const LiveLists& lists) {
         }
     }
     for (uint32_t i = 0; i < frame.changed; i++) if (!(changed[i].hidden & ~(int(LIVE_OWN) | int(LIVE_GLOWS)))) note(changed[i]);
-    for (auto& [id, e] : emitters_) e.first = e.count = 0;
+    for (auto& [id, e] : emitters_) e.first = e.count = 0, e.placed = false;
     for (uint32_t i = 0; i < frame.clouds; i++) if (const auto it = emitters_.find(clouds[i].id); it != emitters_.end() && clouds[i].first + clouds[i].count <= frame.puffs) it->second.first = clouds[i].first, it->second.count = clouds[i].count;
     for (auto& [id, e] : emitters_) if (!e.count && !e.puffs.empty()) end(e), e.puffs.clear();
     go_on();
@@ -1645,14 +1652,23 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
     const Uint64 began = SDL_GetTicksNS();
     const gr::Vec3 eye = views.count > 1 ? (views.eye[0] + views.eye[1]) * 0.5f : views.eye[0];
     if (live_) {
-        lit_.clear();
+        lit_.clear(), great_ = -1;
         for (const auto& [id, light] : live_lights_) {
             lit_.push_back(light);
             if (along.empty()) continue;
             Light& l = lit_.back().light;
             float rows[12];
             for (size_t a = 0; a < 3; a++) for (size_t k = 0; k < 4; k++) rows[a * 4 + k] = k < 3 ? l.axis[k][a] : l.position[a];
-            if (goes_along(rows)) for (size_t a = 0; a < 3; a++) for (size_t k = 0; k < 4; k++) (k < 3 ? l.axis[k][a] : l.position[a]) = rows[a * 4 + k];
+            const Move* const with = goes_along(rows);
+            if (!with) continue;
+            for (size_t a = 0; a < 3; a++) for (size_t k = 0; k < 4; k++) (k < 3 ? l.axis[k][a] : l.position[a]) = rows[a * 4 + k];
+            const bool great = l.end > 3; // (of all it has in a hand the one that lights the room)
+            if (great && with->held && (with->shows == Move::Begins || (with->shows == Move::All && l.color[0] > 1.5f))) great_ = with->shows, great_at_ = {l.position[0], l.position[1], l.position[2]};
+            if (with->shows == Move::Begins) {
+                const float by = great ? 1 + 0.12f * float(std::sin(clock_ * 23) * std::sin(clock_ * 9.1)) : 0;
+                l.color[0] = burns_.x * by, l.color[1] = burns_.y * by, l.color[2] = burns_.z * by, l.visibility = 1;
+            } else if (with->shows == Move::Goes) { if (l.end > 0.5f) l.visibility = 0; }
+            else if (with->held && great && l.color[0] > 1.5f) burns_ = burns_ + (gr::Vec3{l.color[0], l.color[1], l.color[2]} * l.visibility - burns_) * 0.03f;
         }
         if (try_torch && torch_first_ >= 0) { // (else as if held low, to the right)
             Light l = torch_light_;

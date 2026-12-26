@@ -36,8 +36,11 @@ float halton(unsigned i, unsigned base) {
 
 } // namespace
 
-Temporal::Temporal(gr::GpuContext& gpu, SDL_GPUTextureFormat target, bool srgb, int views, int width, int height, bool whole_movement) : gpu_(gpu), target_(target), srgb_(srgb), views_(views), w_(width), h_(height), part_w_(width), part_h_(height), shown_w_(width), shown_h_(height), before_w_(width), before_h_(height) {
+Temporal::Temporal(gr::GpuContext& gpu, SDL_GPUTextureFormat target, bool srgb, int views, int width, int height, bool whole_movement, [[maybe_unused]] bool foveated) : gpu_(gpu), target_(target), srgb_(srgb), views_(views), w_(width), h_(height), part_w_(width), part_h_(height), shown_w_(width), shown_h_(height), before_w_(width), before_h_(height) {
     moved_by_ = whole_movement ? 1 : 2;
+#ifdef SDL_PROP_GPU_GRAPHICSPIPELINE_CREATE_FRAGMENT_DENSITY_MAP_BOOLEAN
+    foveated_ = foveated && views > 1;
+#endif
     SDL_GPUDevice* device = gpu.device();
     const SDL_GPUTextureCreateInfo ti{SDL_GPU_TEXTURETYPE_2D_ARRAY, kColor, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER, Uint32(w_), Uint32(h_), Uint32(views_), 1, SDL_GPU_SAMPLECOUNT_1, 0};
     for (SDL_GPUTexture** t : {&color_, &history_[0], &history_[1]})
@@ -54,7 +57,7 @@ Temporal::Temporal(gr::GpuContext& gpu, SDL_GPUTextureFormat target, bool srgb, 
     SDL_GPUShader* vs = views_ > 1 ? gpu.create_shader({shaders::temporal_vert_multiview_spv, sizeof shaders::temporal_vert_multiview_spv, "", "", "", ""}, true, 0, 0)
                                    : gpu.create_shader({shaders::temporal_vert_spv, sizeof shaders::temporal_vert_spv, "", "", "", ""}, true, 0, 0);
     if (!point_ || !linear_ || !vs) fail("a shader");
-    auto pipeline = [&](const unsigned char* code, size_t size, Uint32 pictures, std::initializer_list<SDL_GPUTextureFormat> formats) {
+    auto pipeline = [&](const unsigned char* code, size_t size, Uint32 pictures, std::initializer_list<SDL_GPUTextureFormat> formats, [[maybe_unused]] bool coarse = false) {
         SDL_GPUShader* fs = gpu.create_shader({code, size, "", "", "", ""}, false, pictures, 1);
         if (!fs) fail("a shader");
         SDL_GPUColorTargetDescription targets[2] = {};
@@ -70,6 +73,9 @@ Temporal::Temporal(gr::GpuContext& gpu, SDL_GPUTextureFormat target, bool srgb, 
         if (views_ > 1) {
             info.props = SDL_CreateProperties();
             SDL_SetNumberProperty(info.props, SDL_PROP_GPU_GRAPHICSPIPELINE_CREATE_VIEW_COUNT_NUMBER, views_);
+#ifdef SDL_PROP_GPU_GRAPHICSPIPELINE_CREATE_FRAGMENT_DENSITY_MAP_BOOLEAN
+            if (coarse) SDL_SetBooleanProperty(info.props, SDL_PROP_GPU_GRAPHICSPIPELINE_CREATE_FRAGMENT_DENSITY_MAP_BOOLEAN, true);
+#endif
         }
 #endif
         SDL_GPUGraphicsPipeline* p = SDL_CreateGPUGraphicsPipeline(device, &info);
@@ -78,10 +84,12 @@ Temporal::Temporal(gr::GpuContext& gpu, SDL_GPUTextureFormat target, bool srgb, 
         if (!p) fail("a pipeline");
         return p;
     };
-    pipeline_[0] = pipeline(shaders::temporal_frag_spv, sizeof shaders::temporal_frag_spv, 4, {target, kColor});
-    pipeline_[1] = pipeline(shaders::temporal_upscale_frag_spv, sizeof shaders::temporal_upscale_frag_spv, 4, {target, kColor});
+    for (int coarse = 0; coarse <= foveated_; coarse++) {
+        pipeline_[coarse][0] = pipeline(shaders::temporal_frag_spv, sizeof shaders::temporal_frag_spv, 4, {target, kColor}, coarse);
+        pipeline_[coarse][1] = pipeline(shaders::temporal_upscale_frag_spv, sizeof shaders::temporal_upscale_frag_spv, 4, {target, kColor}, coarse);
+        pipeline_[coarse][2] = pipeline(shaders::temporal_upscale_frag_corners_spv, sizeof shaders::temporal_upscale_frag_corners_spv, 4, {target, kColor}, coarse);
+    }
     history_alone_[1] = pipeline(shaders::temporal_upscale_frag_history_spv, sizeof shaders::temporal_upscale_frag_history_spv, 4, {kColor});
-    pipeline_[2] = pipeline(shaders::temporal_upscale_frag_corners_spv, sizeof shaders::temporal_upscale_frag_corners_spv, 4, {target, kColor});
     history_alone_[2] = pipeline(shaders::temporal_upscale_frag_corners_history_spv, sizeof shaders::temporal_upscale_frag_corners_history_spv, 4, {kColor});
     history_alone_[0] = pipeline(shaders::temporal_frag_history_spv, sizeof shaders::temporal_frag_history_spv, 4, {kColor});
     sharpen_ = pipeline(shaders::temporal_sharpen_frag_spv, sizeof shaders::temporal_sharpen_frag_spv, 1, {target});
@@ -92,7 +100,7 @@ Temporal::~Temporal() {
     SDL_GPUDevice* device = gpu_.device();
     for (SDL_GPUTexture* t : {color_, history_[0], history_[1], moved_[0], moved_[1], moved_depth_, small_, small_depth_}) if (t) SDL_ReleaseGPUTexture(device, t);
     for (SDL_GPUSampler* s : {point_, linear_}) SDL_ReleaseGPUSampler(device, s);
-    for (SDL_GPUGraphicsPipeline* p : {pipeline_[0], pipeline_[1], pipeline_[2], history_alone_[0], history_alone_[1], history_alone_[2], sharpen_, motion_, small_fill_, small_add_, with_small_[0], with_small_[1], with_small_[2]}) if (p) SDL_ReleaseGPUGraphicsPipeline(device, p);
+    for (SDL_GPUGraphicsPipeline* p : {pipeline_[0][0], pipeline_[0][1], pipeline_[0][2], pipeline_[1][0], pipeline_[1][1], pipeline_[1][2], history_alone_[0], history_alone_[1], history_alone_[2], sharpen_, motion_, small_fill_, small_add_, with_small_[0][0], with_small_[0][1], with_small_[0][2], with_small_[1][0], with_small_[1][1], with_small_[1][2]}) if (p) SDL_ReleaseGPUGraphicsPipeline(device, p);
 }
 
 // Clip space of `now` -> of `last`. In double throughout, and from the eye: an error of a twentieth of a pixel a frame is
@@ -265,8 +273,10 @@ void Temporal::make_small(float share) {
     SDL_GPUShader* const larger = gpu_.create_shader({shaders::temporal_upscale_frag_added_spv, sizeof shaders::temporal_upscale_frag_added_spv, "", "", "", ""}, false, 5, 1);
     SDL_GPUShader* const corners = gpu_.create_shader({shaders::temporal_upscale_frag_corners_added_spv, sizeof shaders::temporal_upscale_frag_corners_added_spv, "", "", "", ""}, false, 5, 1);
     if (!vs || !fill || !add || !plain || !larger || !corners) fail("a shader");
-    const struct { SDL_GPUShader* fs; SDL_GPUGraphicsPipeline** to; } all[] = {{fill, &small_fill_}, {add, &small_add_}, {plain, &with_small_[0]}, {larger, &with_small_[1]}, {corners, &with_small_[2]}};
-    for (const auto& [fs, to] : all) {
+    const struct { SDL_GPUShader* fs; SDL_GPUGraphicsPipeline** to; bool coarse = false; } all[] = {{fill, &small_fill_}, {add, &small_add_}, {plain, &with_small_[0][0]}, {larger, &with_small_[0][1]}, {corners, &with_small_[0][2]},
+                                                                                                {plain, &with_small_[1][0], true}, {larger, &with_small_[1][1], true}, {corners, &with_small_[1][2], true}};
+    for (const auto& [fs, to, coarse] : all) {
+        if (coarse && !foveated_) continue;
         SDL_GPUColorTargetDescription targets[2] = {};
         targets[0].format = fs == fill ? LevelRenderer::kSmall : target_, targets[1].format = kColor;
         SDL_GPUColorTargetBlendState& b = targets[0].blend_state;
@@ -285,6 +295,9 @@ void Temporal::make_small(float share) {
         }
 #ifdef SDL_PROP_GPU_GRAPHICSPIPELINE_CREATE_VIEW_COUNT_NUMBER
         if (views_ > 1) info.props = SDL_CreateProperties(), SDL_SetNumberProperty(info.props, SDL_PROP_GPU_GRAPHICSPIPELINE_CREATE_VIEW_COUNT_NUMBER, views_);
+#endif
+#ifdef SDL_PROP_GPU_GRAPHICSPIPELINE_CREATE_FRAGMENT_DENSITY_MAP_BOOLEAN
+        if (coarse) SDL_SetBooleanProperty(info.props, SDL_PROP_GPU_GRAPHICSPIPELINE_CREATE_FRAGMENT_DENSITY_MAP_BOOLEAN, true);
 #endif
         *to = SDL_CreateGPUGraphicsPipeline(device, &info);
         if (info.props) SDL_DestroyProperties(info.props);
@@ -315,7 +328,8 @@ void Temporal::resolve(SDL_GPUCommandBuffer* cmd, const Views& views, SDL_GPUTex
     int small_w = 0, small_h = 0;
     if (small) {
         make_small(options.particles);
-        small_w = std::clamp(shown_w_ * small_w_ / w_, 8, small_w_), small_h = std::clamp(shown_h_ * small_h_ / h_, 8, small_h_);
+        const float less = options.smoke > 0 ? std::clamp(std::sqrt(options.smoke / std::max(level->covered(), 1e-3f)), std::min(options.least_smoke, 1.0f), 1.0f) : 1; // (smoke before the eyes: many layers, and soft)
+        small_w = std::clamp(int(float(shown_w_ * small_w_ / w_) * less), 8, small_w_), small_h = std::clamp(int(float(shown_h_ * small_h_ / h_) * less), 8, small_h_);
         SDL_GPUColorTargetInfo to{};
         to.texture = small_, to.load_op = SDL_GPU_LOADOP_CLEAR, to.store_op = SDL_GPU_STOREOP_STORE;
         SDL_GPUDepthStencilTargetInfo depth{};
@@ -341,6 +355,8 @@ void Temporal::resolve(SDL_GPUCommandBuffer* cmd, const Views& views, SDL_GPUTex
         level->draw_small(cmd, drops, views, {LevelRenderer::kSmall, SDL_GPU_TEXTUREFORMAT_INVALID, true, color_, point_, {where[0], where[1], where[2], where[3]}, {where[4], where[5], 0, 0}});
         SDL_EndGPURenderPass(drops);
     }
+    // (The density map is for all of the target; and what is drawn over this, if anything, has no pipelines for it.)
+    const bool coarse = options.coarse_edges && foveated_ && !sharpening && (small || !level || !level->has_over()) && shown_w_ == w_ && shown_h_ == h_ && density && density(cmd);
     SDL_GPURenderPass* pass = sharpening ? begin({history_[next]}) : begin({target, history_[next]});
     if (!pass) fail("its pass");
     struct { float was_at[2][16], size[4], share[4], reach[4], motion[4], part[4], before[4], weights[12], up[4], movers[4], left[4], added[4]; } u{};
@@ -370,7 +386,7 @@ void Temporal::resolve(SDL_GPUCommandBuffer* cmd, const Views& views, SDL_GPUTex
     std::memcpy(u.share, share, sizeof share);
     std::memcpy(u.reach, reach, sizeof reach);
     u.motion[0] = options.moving, u.motion[1] = 1 / std::max(options.speed, 1e-3f), u.motion[3] = options.keep;
-    SDL_BindGPUGraphicsPipeline(pass, (sharpening ? history_alone_ : small ? with_small_ : pipeline_)[!upscales() ? 0 : options.corners ? 2 : 1]);
+    SDL_BindGPUGraphicsPipeline(pass, (sharpening ? history_alone_ : small ? with_small_[coarse] : pipeline_[coarse])[!upscales() ? 0 : options.corners ? 2 : 1]);
     const SDL_GPUTextureSamplerBinding pictures[5] = {{color_, point_}, {history_[last_], linear_}, {moved_[last_], point_}, {moved_[next], point_}, {small_, linear_}};
     SDL_BindGPUFragmentSamplers(pass, 0, pictures, small && !sharpening ? 5 : 4);
     SDL_PushGPUFragmentUniformData(cmd, 0, &u, sizeof u);
@@ -389,7 +405,7 @@ void Temporal::resolve(SDL_GPUCommandBuffer* cmd, const Views& views, SDL_GPUTex
             SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
         } else level->draw_over(cmd, pass, views, {target_, sharpening ? SDL_GPU_TEXTUREFORMAT_INVALID : kColor, srgb_, color_, point_, {float(at.x) / fw, float(at.y) / fh, float(at.w) / fw, float(at.h) / fh}, {1 / sw, 1 / sh, 0, 0}});
     };
-    if (!sharpening && !small) over();
+    if (!sharpening && !small && !coarse) over();
     SDL_EndGPURenderPass(pass);
     if (sharpening) {
         pass = begin({target});

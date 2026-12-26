@@ -134,7 +134,7 @@ void LevelRenderer::end(const Emitter& e) {
     const bool before = clock_ < clock_was_ || clock_ - clock_was_ > 1; // (a level begun anew, or a wait: nothing goes on over that)
     const bool once = std::fmod(p.is.swing[3], 2.0f) > 0.5f;
     if (before || endings_.size() >= kMost || (p.laid ? e.puffs.empty() : clock_was_ <= double(e.numbers[1]) || (!once && clock_was_ >= double(e.numbers[0])))) return;
-    endings_.push_back({e, clock_was_});
+    endings_.push_back({e, clock_was_}), endings_.back().of.placed = e.were_placed;
 }
 
 void LevelRenderer::go_on() {
@@ -213,11 +213,56 @@ void LevelRenderer::make_particle_pipeline(int over, SDL_GPUTextureFormat color,
     }
 }
 
+// What a flare gives off is the air's as soon as it is out. The game has its smoke and flames in the flare's own space, and a flare that is always upright; in a hand all of
+// it tilted and swung with that, like a feather on a stick. So each puff keeps how the flare stood as it came out: it leaves the way the burning end points and bends up,
+// as warm air does, to go on upwards by what the game would have it go along the flare. Upright that is the game's own way. And sparks fly from where they were struck.
+void LevelRenderer::set_free() {
+    const gr::Vec3 up{0, 1, 0};
+    for (auto& [id, e] : emitters_) {
+        const Particles& p = particles_.at(e.renderable);
+        float r[12];
+        std::copy_n(e.rows, 12, r);
+        const Move* const with = goes_along(r);
+        if (!with) { e.born.clear(); continue; }
+        if (!p.laid) {
+            if (!e.stays && std::fmod(p.is.swing[3], 2.0f) > 0.5f) e.stays = true, std::copy_n(r, 12, e.stood);
+            continue;
+        }
+        std::copy_n(r, 12, e.stood);
+        if (!e.count || e.first + e.count > puffs_.size()) continue;
+        const Born now{0, 0, {r[3], r[7], r[11]}, {r[0], r[4], r[8]}, {r[1], r[5], r[9]}, {r[2], r[6], r[10]}};
+        const bool smoke = p.is.tint[3] > 0;
+        const float bends = smoke ? 0.05f : 0.10f, along = smoke ? 0 : 0.7f; // metres; how much of its way fire goes with the flare
+        std::vector<Born> born;
+        born.reserve(e.count);
+        size_t next = 0;
+        for (Uint32 i = 0; i < e.count; i++) {
+            LivePuff& q = puffs_[e.first + i];
+            const Born* b = nullptr;
+            for (size_t k = 0; k < e.born.size() && !b; k++) if (const Born& o = e.born[(next + k) % e.born.size()]; o.number == q.number && o.age <= q.age + 1e-4f) b = &o, next += k + 1;
+            born.push_back(b ? *b : now);
+            Born& of = born.back();
+            of.number = q.number, of.age = q.age;
+            const gr::Vec3 d = gr::normalize(of.z), k = gr::cross(d, up);
+            const float c = gr::dot(d, up);
+            const auto turned = [&](const gr::Vec3& v) { return c < -0.98f ? v : v + gr::cross(k, v) + gr::cross(k, gr::cross(k, v)) * (1 / (1 + c)); }; // (as what turns its way up turns it)
+            const gr::Vec3 at = of.x * q.at[0] + of.y * q.at[1] + of.z * q.at[2], goes = of.x * q.goes[0] + of.y * q.goes[1] + of.z * q.goes[2];
+            const float far = gr::dot(at, d), fast = gr::dot(goes, d), left = far > 0 ? std::exp(-far / bends) : 1, straight = far > 0 ? bends * (1 - left) : far, rises = far - straight, part = rises / (rises + 2 * bends);
+            const gr::Vec3 beside = at - d * far, sideways = goes - d * fast;
+            const gr::Vec3 to = of.at + (now.at - of.at) * along + beside + (turned(beside) - beside) * part + d * straight + up * rises;
+            const gr::Vec3 way = sideways + (turned(sideways) - sideways) * part + d * (fast * left) + up * (fast * (1 - left));
+            q.at[0] = to.x, q.at[1] = to.y, q.at[2] = to.z, q.goes[0] = way.x, q.goes[1] = way.y, q.goes[2] = way.z;
+        }
+        e.born = std::move(born), e.placed = true;
+    }
+}
+
 // Before the pass: which there are to draw, and what their shaders are told but for the look.
 void LevelRenderer::gather_particles(SDL_GPUCommandBuffer* cmd, const Views& views) {
     shown_particles_.clear();
     if (!particle_pipelines_[0][0] || !effects.particles) return;
     const Uint32 puffs = std::min(Uint32(puffs_.size()), kMostPuffs);
+    if (puffs_new_) set_free();
     if (puffs_new_ && puffs) {
         SDL_GPUDevice* const device = gpu_.device();
         if (!puff_buffer_) {
@@ -254,6 +299,7 @@ void LevelRenderer::gather_particles(SDL_GPUCommandBuffer* cmd, const Views& vie
         now = s < 0.02f ? (share > 0 ? to : now) : gr::normalize(now * (std::sin((1 - share) * angle) / s) + to * (std::sin(share * angle) / s));
         return now;
     };
+    float covered = 0;
     const auto show = [&](uint64_t id, const Emitter& e, double stopped) {
         const Particles& p = particles_.at(e.renderable);
         const float* const n = e.numbers; // PARTICLE_GPU_CONSTANTS: its end, its start, its random number, -, width over height, ...
@@ -262,19 +308,21 @@ void LevelRenderer::gather_particles(SDL_GPUCommandBuffer* cmd, const Views& vie
         float rows[12];
         std::copy_n(e.rows, 12, rows);
         const Move* const with = goes_along(rows);
+        if (with && with->shows == Move::Begins) return;
+        if (e.placed || e.stays) std::copy_n(e.stood, 12, rows);
         const gr::Vec3 at{rows[3], rows[7], rows[11]};
         const float away = gr::length(at - middle);
         ParticleSystem s = p.is;
         const bool sky = s.far[3] > 0;
         if (!sky && away > (p.laid ? s.shape[1] : n[5]) + 4) return;
+        if (e.placed) for (int k = 0; k < 12; k++) rows[k] = k % 5 == 0;
         std::memcpy(s.rows, rows, sizeof s.rows);
         const float set[][4] = {{float(since), float(whole), n[2], float(std::fmod(now, 1000.0))}, {n[16], n[17], n[18], n[19]}, {n[8], n[9], n[10], n[11]}, {n[4], n[5], n[6], n[7]}};
         std::memcpy(s.time, set, p.laid ? sizeof set[0] : sizeof set);
         if (!p.laid) std::copy_n(n + 20, 3, s.wind);
         s.middle[0] = middle.x, s.middle[1] = middle.y, s.middle[2] = middle.z, s.middle[3] = s.tint[3] > 0 ? kSmoke : kLight;
-        if (with && s.across[3] == 1 && s.upward[0] == 0 && !p.upright) { // (a flare's smoke: begun at arm's length and gone by overhead, so each of its cards faces the eyes by itself, and at once)
-            const gr::Vec3 to = with->held ? middle : faced_;
-            s.across[0] = to.x, s.across[1] = to.y, s.across[2] = to.z, s.upward[0] = s.upward[1] = s.upward[2] = 0;
+        if (with && with->held && s.across[3] == 1 && s.upward[0] == 0 && !p.upright) { // (a flare's smoke in a hand: begun at arm's length and gone by overhead, so each of its cards faces the eyes by itself, and at once)
+            s.across[0] = middle.x, s.across[1] = middle.y, s.across[2] = middle.z, s.upward[0] = s.upward[1] = s.upward[2] = 0;
         } else if (s.across[3] == 1 && s.upward[0] == 0) { // (a level one says how it lies itself)
             const gr::Vec3 to = live_ ? faces(e.faces, at, away) : gr::normalize(middle - at), x = gr::normalize(gr::cross({0, 1, 0}, to)), y = gr::cross(to, x);
             s.across[0] = x.x, s.across[1] = x.y, s.across[2] = x.z, s.upward[0] = y.x, s.upward[1] = y.y, s.upward[2] = y.z;
@@ -283,11 +331,25 @@ void LevelRenderer::gather_particles(SDL_GPUCommandBuffer* cmd, const Views& vie
         if (s.across[3] == 0 || s.across[3] == 3) { const gr::Vec3 to = live_ && !(with && with->held) ? faced_ : middle; s.across[0] = to.x, s.across[1] = to.y, s.across[2] = to.z; }
         std::copy_n(grid_, 4, s.grid), std::copy_n(grid_size_, 4, s.cells);
         round_of(s.around, id | uint64_t(1) << 62, at, s.tint[3] > 0 && s.more[0] > 0);
-        s.around[3] *= kRoundInSmoke, s.kind[2] = effects.smoke_shadows, s.kind[3] = stopped > 0 && !p.laid ? float(std::max(stopped - double(n[1]), 1e-3)) : 0;
+        s.around[2] = 1, s.around[3] *= kRoundInSmoke, s.kind[2] = effects.smoke_shadows, s.kind[3] = stopped > 0 && !p.laid ? float(std::max(stopped - double(n[1]), 1e-3)) : 0;
+        const float before = covered;
+        if (p.laid) for (Uint32 i = 0; i < e.count; i++) { // (the view is about 2.4 wide a metre off)
+            const LivePuff& q = puffs_[e.first + i];
+            const gr::Vec3 a = e.placed ? gr::Vec3{q.at[0], q.at[1], q.at[2]} : at;
+            const float part = q.life > 0 ? std::clamp(q.age / q.life, 0.0f, 1.0f) : 0, big = 0.5f * ((s.size[0] + s.size[1]) * (1 - part) + (s.size[2] + s.size[3]) * part), seen = big / (2.4f * std::max(gr::length(a - middle), 0.1f));
+            covered += std::min(seen * seen * s.shape[0], 1.0f);
+        }
+        // Much smoke before the eyes: fewer of the puffs of those systems that cover the most of the view, none of a spark's. (Not
+        // where how solid a puff is also says how large it is: those cannot be made stronger.)
+        if (p.laid && thin.most > 0 && covered_ > thin.most && !(s.tint[3] > 0 && (s.look[3] > 0.5f || s.kind[0] > 0))) {
+            const float much = std::clamp((covered_ / thin.most - 1) * 0.5f, 0.0f, 1.0f), its = std::clamp((covered - before - 0.25f) / 0.75f, 0.0f, 1.0f);
+            s.around[2] = 1 - (1 - std::clamp(thin.least, 0.1f, 1.0f)) * much * its;
+        }
         shown_particles_.push_back({&p, s, p.laid ? e.first : 0, p.laid ? e.count : p.count, sky ? 1e6f : away});
     };
     for (const auto& [id, e] : emitters_) show(id, e, live_ || try_stop <= 0 ? 0 : try_stop);
     for (size_t k = 0; k < endings_.size(); k++) show(~uint64_t(k), endings_[k].of, endings_[k].at);
+    covered_ += (covered - covered_) * std::min(passed * 4, 1.0f);
     std::stable_sort(shown_particles_.begin(), shown_particles_.end(), [](const ShownParticles& a, const ShownParticles& b) { return a.away > b.away; });
 }
 

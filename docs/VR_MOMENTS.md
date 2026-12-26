@@ -91,7 +91,7 @@ and it is where it was after the level is loaded again.
 ## What she takes along
 
 Scrap, batteries, flares, ammunition: small things that the game has her point at and press a button for. They shine violet for a hand and are taken like any loose thing.
-Let go of at her chest or belt (within 24 cm of under the eyes, 22 cm to 1 m below them) a thing is hers: the hand feels it come there and it pulses in the same violet for as long as it is there, and then the game is told that it
+Let go of at her chest (within 16 cm of a place 38 cm under the eyes) a thing is hers: the hand feels it come there, a strong buzz of a tenth of a second, and it pulses in the same violet for as long as it is there, and then the game is told that it
 was used, which puts it in her pockets. Let go of anywhere else it falls, and can be picked up again. What the game does not take is where it was after 1.5 seconds.
 
 The game names the six nearest of them (`LiveFrame::pickups`: their icon is the same one, REQUIRED_ASSETS\PICKUPS\PICKUP_COMMON); the renderer looks for what is seen there
@@ -109,7 +109,8 @@ The game shows a flare at a hand of its own, lights it with X and drops it where
 - Let go of while it burns, it flies as the hand moved, falls and lies like any loose thing, and can be picked up and thrown again until it has burnt down. The game has its own thrown flare
   in the world all the while, begun with that place and that speed, so that whoever looks for one finds it. It is not seen: its light, haze and sparks are, at ours (`Moments::burning`). The first
   version went over to the game's flare as that appeared, a few frames late and from where the hand had been: it was seen to jump. Picked up again, it is
-  in her hand for the game, too, and burns for what was left of its two minutes. Only one can burn in her hands at a time; the other hand may have an unlit one.
+  in her hand for the game, too, and burns for what was left of its two minutes. The game strikes it anew then, dim for three seconds; what is seen meanwhile is the fire it had (`was_fire_`). Only one can burn in her hands at a time; the other hand may have an unlit one.
+- As it is lit its cap flies off the burning end and lies about, a loose thing as others are (the last three stay). In the game her other hand takes it off, in an animation that is not seen here.
 - Let go of unlit, it is a thing like any other, thrown or dropped. The game no longer counts it. Only at her chest does it go back into her pockets.
 - One of those picked up again is hers once it is lit, or brought to her chest. A save loaded takes away those that lie about.
 - X does nothing in the game while it has a flare in her hand: it would light it or have it aimed and put down by the game's own arms, behind the hand's back.
@@ -120,7 +121,7 @@ entry serves both hands, bare and gloved. Measured with the bare hand's skin, no
 things are held as worked out ("How a thing sits in the hand").
 
 The debug menu's "Moving" page has "Flares": off, and all is the game's again; and a button that puts one more into her hand. `--orders`: "give flare", "flare" (lit and thrown), "flare unlit" (thrown as it is), "flare back"
-(brought to her chest), "flare take" (the nearest that lies about is picked up first), "flare 20" (held for so long; goes with the others), and "shot NAME" for a picture of both eyes as it goes on.
+(brought to her chest), "flare take" (the nearest that lies about is picked up first), "flare 20" (held for so long; goes with the others), "flare tilt" and "flare over" (turned on its side, or upside down, once it burns), and "shot NAME" for a picture of both eyes as it goes on.
 
 ## Levers
 
@@ -175,7 +176,7 @@ missions that come back here later). Nothing past the first room has been played
 
 | What | How many | In the game | How, in VR |
 |---|---|---|---|
-| Small things to pick up | 75 | Held button | Blue, by the grip, as loose things; let go at the belt or the chest to keep it (see What she takes along). With full pockets the game offers none, and none shines |
+| Small things to pick up | 75 | Held button | Violet, by the grip, as loose things; let go at the chest to keep it (see What she takes along). With full pockets the game offers none, and none shines |
 | Levers, one and two hands | 7 | A button, an animation | Blue: take hold and pull; at its end the game is told. A camera animation goes away with it |
 | Braces on doors | 4 | Animation, with a tool | Blue at the brace: grip and turn. Until then orange, with a blink |
 | Vents in walls and floors | 9 and 4 | Animated in and out, then crawling | Orange and a blink to go in and out. Crawling is hers already; the eyes' height has to follow, whether one sits or stands |

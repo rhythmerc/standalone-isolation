@@ -247,12 +247,13 @@ hand's (docs/VR_MOMENTS.md, "Flares"). The wheel is only looked into. The functi
   is thrown lies along its z, the burning end at the entity itself; the one that is held along its y.
 - **Taken again.** One in the world cannot be put elsewhere: told a new `start_position_matrix`, `start_position` and `velocity`, `place_item` gives it the speed but leaves it where it is. So
   it is ended (`0xC07FF0(M, name)`, the entity's name by `0x14FBD00(name, entity)`), and one more is added, put into her hand and lit. How long that has burnt already is counted by us
-  (`carried.c`, `burnt`), who end it, too. The light of one in the world is weak where she cannot see it: 0.3 m far at the bottom of a shaft, 2.6 m in plain view, 4 m in her hand.
+  (`carried.c`, `burnt`), who end it, too. `ACTIVATE_HELD` always strikes a flare from the start: 3 seconds of a weak light and sparks, then its great light (4 m), smoke and glow begin. So the one in
+  the world is ended 3.7 s later only (`begins`), and until then its fire is shown in the hand and the new one's is not (`LevelRenderer::Move::shows`). The light of one in the world is weak where she cannot see it: 0.3 m far at the bottom of a shaft, 2.6 m in plain view, 4 m in her hand.
 - **Let go of unlit**: `0xBC15B0(I)` takes one off the count, and then it is out of her hand as below. The game has no unlit flare to throw.
 - **Out of her hand** without anything dropped by the game: all 128 of `M` are marked as in use, `0xC1EB00(I, item)` (which would drop the burning one), the marks as they were, then
   `0xC1F510(*(her+0x1260), 9, 1)`, and `I+0x5100`, `+0x5110` and `+0x50E0` set to 0. The same for one that is put away unlit.
 - **Seen in the hand.** The held flare is `WEAPONS\FLARE\BASE\BASE_DISPLAY`, two things of five and four surfaces that no level places: how many belong together is in the
-  surfaces themselves (`Submesh::next_model`). Its light, haze, sparks and the bits that fall from it (`FLARE_VFX\FLARE_DEBRIS`) are made anew all the time under new names, all within 0.15 m
+  surfaces themselves (`Submesh::next_model`). The one of four is its cap (named CAP), which the game leaves out of the one that is thrown. Its light, haze, sparks and the bits that fall from it (`FLARE_VFX\FLARE_DEBRIS`) are made anew all the time under new names, all within 0.15 m
   of the burning end where the game believes her hand to be. The renderer moves whatever is so near to it to the real hand (`LevelRenderer::along`).
 - **The wheel** is the interface's layer `radial_menu` (`0xCAA230(*0x4088C90, name)`): +0x18 it is up, +0x193 it may be, +0x1B0 the entry it is at. B held on the pad has it up, and it closes when B is let
   go. The game goes on meanwhile and she can walk. It is drawn into a texture of its own (1270x619 for a picture of 1280x720; 1905x929 for 1080 rows, by that measure) that is

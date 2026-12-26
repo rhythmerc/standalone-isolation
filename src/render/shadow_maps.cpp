@@ -101,7 +101,7 @@ const std::vector<ShadowMaps::Map>& ShadowMaps::plan(std::vector<Lamp>& lamps, c
     }
     std::sort(lamps.begin(), lamps.end(), [](const Lamp& a, const Lamp& b) { return a.away < b.away; });
     struct Turn { size_t slot; bool fresh; float away; };
-    std::vector<Turn> turns;
+    std::vector<Turn> turns, stirring;
     std::vector<std::pair<size_t, Lamp*>> given;
     size_t have = 0;
     std::vector<Lamp*> without;
@@ -126,15 +126,22 @@ const std::vector<ShadowMaps::Map>& ShadowMaps::plan(std::vector<Lamp>& lamps, c
     for (const auto& [slot, lamp] : given) {
         Slot& s = slots_[slot];
         if (!s.beam.same(lamp->beam)) s.beam = lamp->beam, s.stale = true;
-        if (!s.stale) s.stale = std::any_of(stirred.begin(), stirred.end(), [&](const auto& b) { return s.beam.touches({b[0], b[1], b[2]}, b[3]); });
+        if (!s.stale && !s.stirred) s.stirred = std::any_of(stirred.begin(), stirred.end(), [&](const auto& b) { return s.beam.touches({b[0], b[1], b[2]}, b[3]); });
         // (One out of sight waits for those in sight, however near.)
-        if (s.stale) turns.push_back({slot, !s.drawn, lamp->away + (lamp->seen ? 0.0f : 1000.0f)});
+        if (s.stale || s.stirred) (s.stale || !options.by_turns || all ? turns : stirring).push_back({slot, !s.drawn, lamp->away + (lamp->seen ? 0.0f : 1000.0f)});
+    }
+    if (!stirring.empty()) { // those that have waited the longest, none two frames in a row
+        const size_t half = (stirring.size() + 1) / 2;
+        std::erase_if(stirring, [&](const Turn& t) { return frame_ - slots_[t.slot].drawn_at < 2; });
+        std::stable_sort(stirring.begin(), stirring.end(), [&](const Turn& a, const Turn& b) { return slots_[a.slot].drawn_at < slots_[b.slot].drawn_at; });
+        if (stirring.size() > half) stirring.resize(half);
+        turns.insert(turns.end(), stirring.begin(), stirring.end());
     }
     std::sort(turns.begin(), turns.end(), [](const Turn& a, const Turn& b) { return a.fresh != b.fresh ? a.fresh : a.away < b.away; });
     if (!all && turns.size() > size_t(options.most)) turns.resize(size_t(options.most));
     for (const Turn& t : turns) {
         Slot& s = slots_[t.slot];
-        s.drawn = true, s.stale = false;
+        s.drawn = true, s.stale = s.stirred = false, s.drawn_at = frame_;
         now_.push_back({s.beam, int(t.slot)});
     }
     for (const auto& [slot, lamp] : given) if (slots_[slot].drawn) lamp->map = int(slot) + 1;

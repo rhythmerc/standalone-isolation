@@ -8,5 +8,7 @@ float light_of(float y) {
 // How bright what the frame has there is, as light: `y` is its brightness. What glows past white keeps by how much (BEYOND, tone.glsl).
 float light_behind(vec3 c, float y) {
     const float most = max(c.r, max(c.g, c.b));
-    return most > 1.0 ? 4.0 * exp2(min((most - 1.0) * (1.0 / 0.06), 6.0)) : light_of(min(y, 0.947));
+    const float dim = light_of(min(y, 0.947)), past = (most - 1.0) * (1.0 / 0.06);
+    // (Over from the one to the other little by little: a deep red whose red is just full is far from white, and lay in hard patches where the smoothing put it now under 1, now over.)
+    return past > 0.0 ? mix(dim, 4.0 * exp2(min(past, 6.0)), smoothstep(0.0, 0.5, past)) : dim;
 }

@@ -32,7 +32,7 @@ typedef struct LivePickup { uint32_t number; float at[3]; } LivePickup;
 
 // What she has in her hand of what she carries (tools/recomp/runtime/carried.c), and what the player's hand would do with it: one thing at a time, until the
 // frame says that it was done.
-typedef struct LiveHeld { uint32_t is, lit, count, did; float left; } LiveHeld; // 1: a flare, 0: nothing that we know; how many she has; LiveAsk::number of the last that was done; seconds it still burns
+typedef struct LiveHeld { uint32_t is, lit, count, did; float left, begins; } LiveHeld; // 1: a flare, 0: nothing that we know; how many she has; LiveAsk::number of the last that was done; seconds it still burns; seconds until one taken up burning does so by itself again (carried.c)
 enum { ASK_NOTHING, ASK_GIVE, ASK_HOLD, ASK_LIGHT, ASK_THROW, ASK_AWAY, ASK_DROP, ASK_TAKE }; // one more in her pockets; into her hand; lit (and into her hand before that); thrown, burning; back into her pockets; out of her hand and no longer hers; one that was thrown into her hand again, burning on
 typedef struct LiveAsk { uint32_t number, what; float rows[12], goes[3]; uint32_t of; } LiveAsk; // thrown: from where, its z the way its burning end is, and how fast, m/s; of: the number that the one to take was thrown by
 

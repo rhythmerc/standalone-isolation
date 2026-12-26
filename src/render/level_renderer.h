@@ -88,6 +88,7 @@ public:
     void draw_over(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Views& views, const Over& on);
     // The same into a small picture of its own: `depth` holds the frame's depths already (kSmallDepth, a fresh kSmall).
     static constexpr SDL_GPUTextureFormat kSmall = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT /* (alpha: how much it hides) */, kSmallDepth = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+    float covered() const { return covered_; }
     bool has_over() const { return (!shown_particles_.empty() || !shown_visors_.empty() || has_haze()) && !look_.albedo; }
     bool has_haze() const { return !shown_fog_.empty() || !shown_shafts_.empty(); }
     void draw_small(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Views& views, const Over& on);
@@ -100,6 +101,7 @@ public:
     bool cards = true; // her card is put in by hand: the phones that take it never glow as something to press a button at
     bool try_torch = false; // the player's torch lit, for a look at it (of a running game's level): as it is held, or else at the eye
     struct Held { bool is = false; gr::Vec3 at, axes[3]; } torch_held; // in the game's world; the way it lights is the third
+    struct Thin { float most = 0, least = 1; } thin; // smoke that covers the view more than `most` times over (0: any): down to this share of its puffs, each the stronger
     int bounce_parts = 8; // the light that goes round is worked out in so many frames; 0: left as it is
     // The player's hands where the controllers are, in place of the game's own arms; none of them there: not drawn.
     HandPose hands[2];
@@ -126,14 +128,15 @@ public:
     // The flare that the game shows in her hand, as one of loose() (-1: none), and how it lies there: its burning end the way its y goes.
     int held_flare();
     // What the game shows about a flare, its light, its haze and its sparks, goes with it to where the player has it: a move, of all that is so near to a place, by the nearest of them.
-    struct Move { gr::Vec3 at; float by[12]; bool held; }; // held: in a hand
+    struct Move { gr::Vec3 at; float by[12]; bool held; enum Shows { All, Begins, Goes } shows = All; }; // held: in a hand. Begins: one taken up burning, that the game strikes anew: only its great light, as bright as it was; Goes: the one it was, whose fire is seen for so long, but not its great light
     std::vector<Move> along;
     const Move* goes_along(float (&rows)[12]) const; // moves them, if so: by which
     // The thrown flares that the game has in the world, or one that lies there: their places. And places as one of loose().
     std::vector<int> flares() const;
     int one_of(const std::vector<int>& places);
     // One more of a thing of loose(), of places the game does not use, lying as that one does; -1: there are none left. And those places given back.
-    int copy_of(int loose);
+    int copy_of(int loose, bool cap = false); // cap: only that part of a flare
+    bool is_cap(int place) const;
     void give_back(int loose);
     std::vector<std::array<gr::Vec3, 3>> loose_solid(const Loose& thing) const; // its own triangles, in its box's space from its middle
     const float* place_rows(int place) const { return places_[size_t(place)].rows; } // where the level, or the game, has it
@@ -204,11 +207,16 @@ private:
     // A system of particles (particles.cpp): what its shaders are told (particles.glsl), and one of them in the level.
     struct ParticleSystem { float rows[12], time[4], life[4], size[4], shape[4], area[4], launch[4], fall[4], turn[4], near[4], frames[4], wind[4], middle[4], across[4], upward[4], grid[4]; Sint32 cells[4]; float look[4], tint[4], more[4], around[4], flow[4], tint_mid[4], tint_end[4], speeds[4], sway[4], swing[4], bounds[4], ramp[4], far[4], kind[4]; };
     struct Particles { ParticleSystem is; SDL_GPUTexture *picture, *flow, *ramp; Uint32 count; bool laid, upright; }; // laid: moved by the processor; upright: faces the eyes, but only about the vertical
-    struct Emitter { int renderable; float rows[12], numbers[24]; Uint32 first = 0, count = 0; std::vector<LivePuff> puffs; mutable gr::Vec3 faces{}; }; // (which of puffs_; those of the frame before)
+    struct Born { float number, age; gr::Vec3 at, x, y, z; }; // a puff, and how what it comes from stood then
+    struct Emitter { int renderable; float rows[12], numbers[24]; Uint32 first = 0, count = 0; std::vector<LivePuff> puffs; mutable gr::Vec3 faces{}; // (which of puffs_; those of the frame before)
+                     bool placed = false, were_placed = false, stays = false; float stood[12]; std::vector<Born> born; }; // of a flare (set_free): these, and those before, are where they are in the world; it stays where it began, `stood`
     struct Ending { Emitter of; double at; }; // a system the game has stopped, and when: what of it is in the air goes on until it has ended
     void stop(uint64_t id);
     void end(const Emitter& e);
     void go_on();
+    void set_free();
+    float covered_ = 0; // how many times over the view is covered by smoke (about)
+    gr::Vec3 burns_{2.8f, 0.075f, 0.01f}; // the great light of a flare in a hand, once it burns
     std::vector<Ending> endings_;
     gr::Vec3 faced_{1e9f, 0, 0}; // what the cards of particles and of beams face (gather_particles);
     double turned_at_ = 0;        // as of when
@@ -249,6 +257,10 @@ private:
     std::map<int, uint64_t> fogs_;     // by renderable: the features of those that can be drawn
     std::map<int, Shaft> shafts_;      // as well
     std::vector<Sheet> sheets_;
+    struct Glow { Haze of; gr::Vec3 off; };
+    std::vector<Glow> glows_; // of a flare that burns in a hand, from its great light,
+    gr::Vec3 great_at_{};     // which is here now,
+    int great_ = -1;          // and burns (Move::All), or is only struck yet (Begins); -1: there is none
     std::map<uint64_t, Haze> hazes_;   // those that are on, by the game's object
     struct ShownFog { float away; FogNumbers is; };
     struct ShownShaft { const Shaft* of; ShaftNumbers is; };

@@ -46,6 +46,9 @@ void main() {
 #ifdef LAID
     const float t = a_life.y, part = t / max(a_life.z, 1e-3);
     if (part <= 0.0 || part >= 1.0) return;
+    // Where smoke covers the view many times over only some of them are drawn, each the same ones all its life.
+    const float drawn = clamp((around.z * 1.1 - fract(a_seed * 57.31)) * 10.0, 0.0, 1.0), stronger = 1.0 / clamp(around.z * 1.1 - 0.05, 0.05, 1.0);
+    if (drawn <= 0.0) return;
 #else
     // How far through its life it is: one begins as the one before ends, but none after the system's end.
     const bool once = mod(swing.w, 2.0) > 0.5;
@@ -101,6 +104,10 @@ void main() {
         const float ahead = clamp(abs(dot(normalize(along), normalize(middle.xyz - at))) - 0.5, 0.0, 1.0);
         seen *= (1.0 - 2.0 * ahead) * (1.0 - 2.0 * ahead);
     }
+#ifdef LAID
+    seen *= drawn;
+    if (tint.w > 0.0) seen = min(seen * stronger, 1.0);
+#endif
     if (seen < 0.005) return;
 
     vec2 put = corner;
@@ -130,10 +137,18 @@ void main() {
     if (far.w > 0.5) place = middle.xyz + normalize(place - far.xyz) * 1900.0; // (short of the farthest there is)
     gl_Position = view_proj[view] * vec4(place, 1.0);
     v_depth = gl_Position.z;
+    // Out of this eye's sight as a whole, whichever of its corners this is: not lit. (Three in four are, and light is most of the work.)
+    const vec4 middle_at = view_proj[view] * vec4(at, 1.0);
+    const float reach = distance(place, at) + big * (length(x) * abs(shape.x) + length(y));
+    const vec3 right = vec3(view_proj[view][0].x, view_proj[view][1].x, view_proj[view][2].x), over = vec3(view_proj[view][0].y, view_proj[view][1].y, view_proj[view][2].y);
+    if (far.w < 0.5 && (middle_at.w < -reach || abs(middle_at.x) > middle_at.w + reach * (1.0 + length(right)) || abs(middle_at.y) > middle_at.w + reach * (1.0 + length(over)))) return;
     const vec3 hue = tint_end.w <= 0.0 ? mix(tint.rgb, tint_end.rgb, part) : part < tint_end.w ? mix(tint.rgb, tint_mid.rgb, part / tint_end.w)
                    : mix(tint_mid.rgb, tint_end.rgb, (part - tint_end.w) / max(1.0 - tint_end.w, 1e-3));
     v_mix.y = t;
     v_color = vec4((more.x > 0.5 ? light_at(at) * middle.w + light_around(around) : vec3(1.0)) * hue * mix(life.z, life.w, part), seen);
+#ifdef LAID
+    if (tint.w <= 0.0) v_color.rgb *= stronger;
+#endif
     v_uv = vec4(corner, corner);
     if (frames.x > 0.5) {
         const float through = more.z > 0.5 ? floor(fract(a.x + c.y) * frames.x) : frames.x * part * frames.z, now = floor(through), wide = floor(frames.x / frames.y);

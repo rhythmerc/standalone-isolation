@@ -20,7 +20,7 @@ layout(where, binding = 0) uniform System { \
     vec4 look;     /* exposure, 1: the target encodes sRGB itself; how strong its picture is; 1: what of it is seen shrinks as it fades */ \
     vec4 tint;     /* its color; w: how much of what is behind it it hides (0: it only adds its light) */ \
     vec4 more;     /* 1: lamps light it; how near to what is behind it it fades (m; 0: it does not); 1: each has one picture of the many and keeps it; over how far (m) it fades again beyond that (0: it does not) */ \
-    vec4 around;   /* where in the picture of the light that goes round its own is, below 0: nowhere; w: how much of that */ \
+    vec4 around;   /* where in the picture of the light that goes round its own is, below 0: nowhere; z: the share of them that is drawn, each the stronger for it; w: how much of that light */ \
     vec4 flow;     /* seconds to go round, how fast, the picture's scale, how far; first 0: none */ \
     vec4 tint_mid; /* its color at.. ; w: 1: it is not seen from ahead or behind */ \
     vec4 tint_end; /* and as it ends; w: ..this part of its life (0: no middle one) */ \
