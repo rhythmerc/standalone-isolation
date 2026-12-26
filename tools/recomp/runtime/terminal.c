@@ -13,8 +13,9 @@ enum { LAYERS = 0x4088C90, LAYER_CALLED = 0xCAA230, LOCK = 0x9238E0, UNLOCK = 0x
 
 // ---- its script ----
 // A link in the data: the script, the link's number, from whom (and of what kind), when, to whom (and of what kind), what.
-enum { SCRIPT = 0x985DE9EE, SHOWER = 0x1F30303E }; // (and the bunk room with the shower: TORRENS\COMPOSITES\BUNK_ROOM)
+enum { SCRIPT = 0x985DE9EE, SHOWER = 0x1F30303E, VENT = (int)0xD69F566E }; // (and the bunk room with the shower: TORRENS\COMPOSITES\BUNK_ROOM; and a vent's opening in a wall: ARCHETYPES\TRAVERSAL\VENT_Y075)
 enum { ICON = 0x023A6349, USED = 0x830C2104, ENABLE = 0x2B1E8456, GATE = 0x46B702F4, LEFT = 0xE99B26F6, FALSE = 0xD2B3CC2B };
+enum { VENT_BEFORE = 0x57D19E06, VENT_INSIDE = (int)0xB7C00CF8, VENT_BARRIER = 0x6E1B7DB3, VENT_ITSELF = (int)0x87AA09FD, BOX_ENTERED = (int)0x98678B2B, ENTERED = (int)0xAF66AD73, DISABLE = 0x300D495E, ENTER = (int)0x92A3D98F };
 enum { SHOWER_ICON = 0x4183E21A, SHOWER_USED = 0x06D322FB, SHOWER_HUD = 0x5346BA84, SHOWER_SWITCH = 0xD8362560 };
 typedef struct { uint32_t to, kind, what; } End;
 static const struct { uint32_t script, from, when, to; End instead; } links[] = {
@@ -24,6 +25,9 @@ static const struct { uint32_t script, from, when, to; End instead; } links[] = 
     {SCRIPT, GATE, LEFT, 0x5316FCA4, {ICON, 0, ENABLE}}, {SCRIPT, GATE, LEFT, 0x93F931EA, {0x7C68AF63, 0, 0}},
     // The shower's button, pressed by her own finger: not the animation at whose end the switch is thrown, but the switch; and the interface is not put away.
     {SHOWER, SHOWER_ICON, SHOWER_USED, 0xB27B202F, {SHOWER_SWITCH, 0, 0x539D4314}}, {SHOWER, SHOWER_ICON, SHOWER_USED, SHOWER_HUD, {SHOWER_HUD, 0, 0xC9AE9127}},
+    // A vent: as she steps on the floor before it, the barrier in its opening is not put up, so that she can walk in as she can walk out; and once she is inside,
+    // she is told to be in a vent there, not at the end of the animation of climbing in. (What that link did is done as she steps on that floor, too.)
+    {(uint32_t)VENT, VENT_BEFORE, (uint32_t)BOX_ENTERED, VENT_BARRIER, {VENT_BARRIER, 0, DISABLE}}, {(uint32_t)VENT, (uint32_t)VENT_INSIDE, (uint32_t)ENTERED, 0x3541C1CF, {(uint32_t)VENT_ITSELF, 0, (uint32_t)ENTER}},
 };
 enum { LINKS = sizeof links / sizeof *links };
 static uint32_t word(const uint8_t* at) { uint32_t v; memcpy(&v, at, 4); return v; }
@@ -35,7 +39,7 @@ int terminal_script(uint8_t* data, size_t size) {
     for (int pass = 0; pass < 2; pass++)
         for (size_t at = 0; at + 32 <= size; at += 4) {
             const uint32_t script = word(data + at);
-            if (script != SCRIPT && script != SHOWER) continue;
+            if (script != SCRIPT && script != SHOWER && script != (uint32_t)VENT) continue;
             uint8_t* const d = data + at;
             const uint32_t from = word(d + 8), when = word(d + 16), to = word(d + 20), kind = word(d + 24), what = word(d + 28);
             for (int i = 0; i < LINKS; i++) {
@@ -281,6 +285,7 @@ static void where(const float eye[3], double seconds) {
 }
 static int is_of(uint64_t record, uint32_t id) { return AT(uint32_t, record + 0x58) == id || AT(uint32_t, record + 0x5C) == id; }
 static int terminal_icon(uint64_t record) { return is_of(record, ICON); }
+int is_terminal(uint64_t record) { return terminal_icon(record); }
 // (The documents at the end of the first level are taken in the hand (src/viewer/moments.h), which uses them so, too.)
 // (Every button's icon is the same one of ARCHETYPES\GAMEPLAY\USE; what follows its id is made of where it is among the level's scripts.)
 // (That of the lockers for a space suit is their own: a lever pulled by hand. All that can be taken along has one of its own, too: REQUIRED_ASSETS\PICKUPS\PICKUP_COMMON.)
@@ -290,31 +295,73 @@ int by_hand(const LiveHead* h, uint64_t record, int which) {
     if (h->on && is_pickup(record)) for (int k = 0; k < LIVE_PICKUPS; k++) if (h->picks[k] == (uint32_t)which + 1) return 1;
     return 0;
 }
+int is_locker(uint64_t record) { return AT(uint32_t, record + 0x58) == SUIT_ICON; }
 int by_touch(uint64_t record) { return AT(uint32_t, record + 0x58) == SUIT_ICON || (AT(uint32_t, record + 0x58) == BUTTON_ICON && (AT(uint32_t, record + 0x5C) == (uint32_t)SHOWER_WHERE || AT(uint32_t, record + 0x5C) == (uint32_t)DOCUMENTS_WHERE)); }
 // (ARCHETYPES\TRAVERSAL\VENT_Y075: to climb in once its iris is open, and what it says while it has no power or is locked. The game shows the first only
-// as she stands on the floor before it, open; used, a scripted animation takes her in. A barrier keeps her from walking in.)
+// as she stands on the floor before it, open; used, a scripted animation takes her in, and until then a barrier keeps her out. Here there is neither: see its links above.)
 enum { VENT_ICON = 0x046A82A5, VENT_POWER = 0x50096612, VENT_LOCK = (int)0xE8767FC5 };
 int is_vent(uint64_t record) { const uint32_t is = AT(uint32_t, record + 0x58); return is == VENT_ICON || is == VENT_POWER || is == (uint32_t)VENT_LOCK; }
-int vent_step(const LiveHead* h, int pointed) {
-    static double since, began = -1e9;
-    static int let_go; // (as she comes out of one with the stick still held she does not go back in)
-    const uint64_t uses = AT(uint64_t, USES), all = AT(uint64_t, LAYERS), player = own_player();
-    const uint32_t doing = own_doing();
-    if (!call || !uses || !all || !player || !h->on || !own_first_person() || own_paused() || (doing != 0x10 && doing != 0x2E)) { let_go = 0; return h->at - began < 1.5; }
-    const uint64_t over = run(LAYER_CALLED, all, P("pickupOverlay"), 0);
-    if (pointed && over && AT(uint8_t, over + 0x46C)) began = h->at; // (the button is down, and used in this step)
+int is_open_vent(uint64_t record) { return AT(uint32_t, record + 0x58) == VENT_ICON; }
+// With nothing in the opening she walks in as she walks out (docs/SCENE.md), if she is low enough: so she crouches as she comes to it, and stands up again once she
+// has come out, unless she was crouched before. Its floor is 0.4 m over the room's: her feet go up to it, and down from it, over the last steps before it, instead
+// of her being caught at its edge. All of it is her own walk: she can stop in it and turn back.
+static const float kDucks = 1.6f, kClear = 1.2f, kRises = 1.15f, kUpThere = .5f, kStandsAt = .505f, kVentFloor = .4f, kStep = .06f; // metres from where it begins: she crouches, has room to stand, her feet begin to rise, are up; her body's place over its floor; the edge; in a step at most
+// Her body falls by itself (+0x26B), keeps to the floor, and hears nothing of what its step says of up and down; the game's own climbs switch that off for as long as they
+// last, and have it climb (+0x26F: Havok's state of climbing, which goes as it is told), and so does this.
+static uint64_t floats;
+void vent_falls(uint64_t player) { // (not one who is gone with her level, nor in a climb of the game's own that has begun since: +0x270)
+    if (floats && floats == player && !AT(uint8_t, player + 0x270)) AT(uint8_t, player + 0x26B) = 1, AT(uint8_t, player + 0x26F) = 0;
+    floats = 0;
+}
+// Climbing so, none of her nine shapes meets anything, and she would walk through the wall beside it and fall out of the level. So the one for
+// crouching is given back to what her body meets, the way the game does it for its other states (0xC7FFC0; which one: 0xC7FCF0, there only after a while).
+static void vent_meets(uint64_t player) {
+    enum { MOVERS = 0x4086F80, MOVER = 0xF8, MOVERS_END = 0x40880F0, SHAPE = 0xC7FF10, FILTERED = 0x20139B0, WORLD = 0x4086550, CLIMBS = 5, NOTHING = 0x12 };
+    static uint32_t meets = 0x19;
+    uint64_t one = MOVERS;
+    while (one < MOVERS_END && AT(uint64_t, one) != player) one += MOVER;
+    if (one >= MOVERS_END || !AT(uint64_t, one + 0x18)) return;
+    if (AT(uint32_t, one + 0xD4) != CLIMBS) { if (AT(uint32_t, one + 0xE4) != NOTHING) meets = AT(uint32_t, one + 0xE4); return; }
+    const uint64_t body = AT(uint64_t, AT(uint64_t, one + 0x18) + 0x20);
+    if (AT(uint32_t, body + 0x4C) != NOTHING) return;
+    AT(uint32_t, body + 0x4C) = meets;
+    run(SHAPE, one, AT(uint8_t, player + 0x2B4) ? 3 : 2, meets);
+    call(FILTERED, (const uint64_t[8]){AT(uint64_t, WORLD), body, 0, 1});
+}
+float vent_step(const LiveHead* h, uint64_t player, float by[2]) {
+    enum { CROUCH = 0xC14390, STAND = 0xC14410 };
+    static int ours, led;
+    static double toward_when;
+    const uint64_t uses = AT(uint64_t, USES);
+    const int crouched = AT(uint8_t, player + 0x2B3), in = AT(uint8_t, player + 0x2B8);
     const float* const body = (const float*)(uintptr_t)(player + 0x70);
     const float fast = sqrtf(h->wish[0] * h->wish[0] + h->wish[1] * h->wish[1]);
     uint64_t one = 0;
-    for (int i = 0; i < 1024 && !one && fast > .4f; i++) {
+    float far = 2.5f, to[2] = {0, 0};
+    for (int i = 0; uses && i < 1024; i++) {
         const uint64_t r = uses + 0x78 + 0xB0 * (uint64_t)i;
-        if ((AT(uint8_t, r + 0xA6) & 0x47) != 7 || AT(uint32_t, r + 0x58) != VENT_ICON) continue;
-        const float to[3] = {AT(float, r + 0x40) - body[0], AT(float, r + 0x44) - body[1], AT(float, r + 0x48) - body[2]}, far = sqrtf(to[0] * to[0] + to[2] * to[2]);
-        if (far < 1.1f && fabsf(to[1]) < 1 && to[0] * h->wish[0] + to[2] * h->wish[1] > .82f * far * fast && to[0] * sinf(h->yaw) + to[2] * cosf(h->yaw) > .5f * far) one = r; // (within 35 degrees; and seen)
+        if (!(AT(uint8_t, r + 0xA6) & 4) || !is_open_vent(r) || fabsf(AT(float, r + 0x44) + kStandsAt - body[1]) > 1) continue;
+        const float x = AT(float, r + 0x40) - body[0], z = AT(float, r + 0x48) - body[2], off = sqrtf(x * x + z * z);
+        if (off < far) far = off, one = r, to[0] = x, to[1] = z;
     }
-    if (!one) let_go = 1, since = h->at;
-    else if (let_go && over && h->at - since > .2) let_go = 0, began = h->at, AT(uint8_t, over + 0x46C) = 1, run(USE, uses, player, one);
-    return h->at - began < 1.5;
+    if (!call) return 0;
+    if (!crouched) ours = 0;
+    const int toward = one && fast > .4f && to[0] * h->wish[0] + to[1] * h->wish[1] > .82f * far * fast; // (within 35 degrees)
+    if (toward) toward_when = h->at;
+    if (toward && !crouched && !in && far < kDucks && (AT(uint8_t, one + 0xA6) & 0x47) == 7) run(CROUCH, player, 0, 0), ours = 1; // (it is open, and she stands before it)
+    else if (ours && !in && (!one || (far > kClear && h->at - toward_when > .3))) run(STAND, player, 0, 0), ours = 0;
+    if (!one || far > kRises || !AT(uint8_t, player + 0x2B3)) led = 0;
+    else if (in || (toward && (AT(uint8_t, one + 0xA6) & 0x47) == 7)) led = 1;
+    if (!led || in || !AT(uint8_t, player + 0x26B)) return 0;
+    AT(uint8_t, player + 0x26B) = 0, AT(uint8_t, player + 0x26F) = 1, floats = player;
+    const float long_ = sqrtf(by[0] * by[0] + by[1] * by[1]); // (and not quite at its middle she is taken towards that, instead of being caught on its frame)
+    if (long_ > .005f && far < .95f && to[0] * by[0] + to[1] * by[1] > 0) {
+        const float along = (to[0] * by[0] + to[1] * by[1]) / (long_ * long_), aside[2] = {to[0] - along * by[0], to[1] - along * by[1]}, off = sqrtf(aside[0] * aside[0] + aside[1] * aside[1]);
+        if (off > .001f && off < .45f) for (int k = 0; k < 2; k++) by[k] += aside[k] * fminf(1, .5f * long_ / off);
+    }
+    vent_meets(player);
+    const float x = fminf((kRises - far) / (kRises - kUpThere), 1), up = AT(float, one + 0x44) + kStandsAt + kVentFloor * x * x * (3 - 2 * x) - body[1];
+    return fminf(fmaxf(up, -kStep), kStep);
 }
 // A finger on the screen of one that is off, or on a button of the world, uses it as the pad's button would, if it can be used now.
 void terminal_press(const LiveHead* h) {

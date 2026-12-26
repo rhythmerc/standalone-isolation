@@ -163,7 +163,7 @@ void LevelRenderer::gather_haze(const Views& views, const std::function<bool(con
             std::copy_n(r, 12, b.rows);
             if (const float soft = s.softness * n[9]; soft > 0) b.dust[3] = 1 / soft;
             if (s.turns) { // its length stays; its face is turned to the eye
-                const gr::Vec3 along{r[2], r[6], r[10]}, to = middle - at, face = to - along * (gr::dot(to, along) / std::max(gr::dot(along, along), 1e-8f));
+                const gr::Vec3 along{r[2], r[6], r[10]}, to = (live_ ? faced_ : middle) - at, face = to - along * (gr::dot(to, along) / std::max(gr::dot(along, along), 1e-8f));
                 if (gr::dot(face, face) > 1e-6f) {
                     const float wide = std::sqrt(r[0] * r[0] + r[4] * r[4] + r[8] * r[8]), high = std::sqrt(r[1] * r[1] + r[5] * r[5] + r[9] * r[9]);
                     const gr::Vec3 y = gr::normalize(face), x = gr::normalize(gr::cross(y, along));

@@ -20,6 +20,7 @@
 #include "film_decoder.h"
 #include "own_view.h"
 #include "jump.h"
+#include "sounds.h"
 #include "terminal.h"
 #include <ctype.h>
 #include <dlfcn.h>
@@ -453,7 +454,7 @@ static void write_scene(void) {
     if (written > 200000000) fclose(scene_file), scene_file = NULL;
 }
 
-static void frame_begins(void) { own_wait(), jump_frame(); }
+static void frame_begins(void) { own_wait(), jump_frame(), sounds_frame(); }
 static int other_saves(void) {
     char path[4200];
     snprintf(path, sizeof path, "%s/libsteam_api.so", folder);
@@ -513,6 +514,7 @@ __attribute__((visibility("default"))) int game_run(int count, char** given, voi
         if (!IN_LIFTED(guest_around)(0xc269f0, own_uses, own_uses_after)) return SAY("no choice of what is used\n"), 1; // (docs/SCENE.md: the step that calls 0xc25ee0, as that is never called through a pointer)
         terminal_begin(IN_LIFTED(guest_call_with));
         jump_begin(IN_LIFTED(guest_call_with), other_saves);
+        sounds_begin(IN_LIFTED(guest_call_with));
         if (!IN_LIFTED(guest_around)(0xd000c0, terminal_roll, terminal_rolled) || !IN_LIFTED(guest_instead)(0xcd5270, NULL) || !IN_LIFTED(guest_instead)(0xcd5660, NULL)) return SAY("no terminals\n"), 1; // (docs/SCENE.md)
         if (getenv("ISO_SCENE")) scene_file = fopen(getenv("ISO_SCENE"), "wb");
         if (!IN_LIFTED(guest_around)(0xb99fa0, NULL, write_scene)) return SAY("no SORT_MAIN_RENDER_LIST\n"), 1; // (docs/SCENE.md)

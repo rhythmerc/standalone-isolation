@@ -119,6 +119,7 @@ void own_went(double out[2]) { out[0] = before[0], out[1] = before[1]; } // (the
 // She goes just as far as the eyes went since her last step, as the headset has shown it already: nothing is left to make up
 // for when they stop. Walls, doors and floors are the game's as ever.
 void own_view_step(void) {
+    vent_falls(own_player());
     const LiveHead h = now_given();
     heard = h.at;
     const float by[2] = {(float)(h.went[0] - moved[0]), (float)(h.went[1] - moved[1])};
@@ -131,20 +132,25 @@ void own_view_step(void) {
     // What she does: only a plain stand or walk is ours. Climbing, vaulting and the like stay the animation's.
     const uint8_t what = AT(uint8_t, doing + 0x32);
     if (what != STANDING && what != WALKING) return;
+    static int led;
     const float its = AT(float, doing + 0x60);
     if (what == WALKING && its > .1f && its < 12) pace = its;
     const int far = by[0] * by[0] + by[1] * by[1] > 1; // (a metre in one step: not walked)
-    const float x = far ? 0 : by[0], z = far ? 0 : by[1];
+    float step[2] = {far ? 0 : by[0], far ? 0 : by[1]};
+    const float up = vent_step(&h, player, step), x = step[0], z = step[1]; // (into a vent and out of it: over the edge of its floor)
     if (AT(uint8_t, player + 0x268)) { // moved by a step in her own space
         const float s = sinf(AT(float, player + 0x174)), c = cosf(AT(float, player + 0x174));
         AT(float, player + 0x830) = c * x - s * z;
         AT(float, player + 0x838) = s * x + c * z;
+        if (up || led) AT(float, player + 0x834) = up;
     } else { // by the animation: its speed over the world is left out (what it says of up and down is not), and how far added
         AT(float, player + 0x80) = AT(float, player + 0x88) = 0;
         AT(float, doing + 0x40) = x, AT(float, doing + 0x48) = z;
         if (!(AT(uint8_t, doing + 0x30) & 0x20)) AT(float, doing + 0x44) = 0;
+        if (up) AT(float, doing + 0x44) = up;
         AT(uint8_t, doing + 0x30) = (uint8_t)((AT(uint8_t, doing + 0x30) & ~0x40) | 0x20);
     }
+    led = up != 0;
 }
 
 // What can be used is in one table (0x4024C60): 1024 records of 0xB0 bytes from +0x78, each with its icon's place at +0x40, its thing's at +0x4C, and at
@@ -153,6 +159,7 @@ void own_view_step(void) {
 // prompted for and gets the button. It is told of one alone, what the hand points at, and the rays go there instead: so walls hide it and it is within
 // reach, as ever. A thing that takes the card is never that, until the card is in it.
 enum { USES = 0x4024C60, USE_COUNT = 1024, USE_SIZE = 0xB0, EYES = 0x4468320 + 0xF2B0 };
+static const float kVentUp = .88f; // metres
 static const float kKeeps = .25f, kTurn = .1f, kMissed = .8f; // seconds
 static uint8_t kept[USE_COUNT];
 static double missed[USE_COUNT]; // when the rays had not found it
@@ -161,7 +168,9 @@ static int turn;           // where at it they go,
 static double since, last; // since when; when they last met it, or were first sent
 static uint8_t ray_kept, glow_kept;
 static float far_kept, along_kept[3];
+static uint64_t use_at(int i) { return AT(uint64_t, USES) + 0x78 + USE_SIZE * (uint64_t)i; }
 uint32_t own_used(void) { return (uint32_t)(chosen + 1); }
+uint32_t own_used_is(void) { return chosen < 0 || !AT(uint64_t, USES) ? 0 : is_terminal(use_at(chosen)) ? LIVE_SCREEN : 0; }
 static double clock_now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (double)t.tv_sec + (double)t.tv_nsec * 1e-9; }
 static float apart(const float* a, const float* b) { return sqrtf((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2])); }
 // How far off the hand's line a thing is, 0 right on it; below 0: it is not pointed at.
@@ -172,16 +181,13 @@ static float off_line(const LiveHead* h, const float* at) {
     const float aside = sqrtf(fmaxf(far * far - ahead * ahead, 0));
     return ahead > 0 && (aside < .3f || aside < .36f * ahead) ? aside / far : -1; // (20 degrees; an icon need not be at its thing's middle)
 }
-static int climbs;
-int own_climbs(void) { return climbs; }
 static uint64_t eyes(void) { const uint64_t all = AT(uint64_t, EYES); return all ? AT(uint64_t, all + 0x10) : 0; } // the camera's place at +0xC0, the way it looks at +0xD0
-static uint64_t use_at(int i) { return AT(uint64_t, USES) + 0x78 + USE_SIZE * (uint64_t)i; }
 // Where a thing's icon is, or how far up a vent its opening's middle is: a little behind it as seen from `eye`, where the game's own box for the rays is.
 static void place_of(uint64_t one, const float* eye, float at[3]) {
     memcpy(at, (const void*)(uintptr_t)(one + 0x40), 12);
     if (!is_vent(one)) return;
     const float x = at[0] - eye[0], z = at[2] - eye[2], far = sqrtf(x * x + z * z), on = far > .05f ? .31f / far : 0;
-    at[0] += x * on, at[1] += .88f, at[2] += z * on;
+    at[0] += x * on, at[1] += kVentUp, at[2] += z * on;
 }
 int own_dark(float at[3]) {
     if (chosen < 0 || !AT(uint64_t, USES)) return 0;
@@ -191,17 +197,33 @@ int own_dark(float at[3]) {
     place_of(one, (const float*)(uintptr_t)(eyes() + 0xC0), at);
     return !(glows && AT(uint32_t, glows + 0xC));
 }
-// The nearest button for a finger (or lever for a hand) that is there to be used, across a room: a lever is to be seen from there (viewer/glow.h, Cue).
-int own_button(float at[3], float middle[3]) {
+// The nearest button for a finger (or lever for a hand) that is there to be used. A locker's lever is to be seen from across a hall (viewer/glow.h, Cue), and the game
+// lets it be used (1, 2) only from about 3 m: from farther off it is told all the same, unless it is known not to be of use: it was used (8), and with it all of
+// them are done with; or she stood at it (1) and it was not (2). `off`: that is so.
+int own_button(float at[3], float middle[3], int* off) {
+    static uint8_t spent[USE_COUNT];
+    static uint32_t of;
     const uint64_t uses = AT(uint64_t, USES), camera = eyes();
+    *off = 0;
     if (!uses || !camera || !own_first_person() || own_paused()) return 0;
-    float least = 6;
+    if (of != loads) memset(spent, 0, sizeof spent), of = loads;
+    for (int i = 0; i < USE_COUNT; i++) {
+        const uint8_t is = AT(uint8_t, use_at(i) + 0xA6);
+        if (!(is & 4) || !is_locker(use_at(i))) spent[i] = 0;
+        else if (is & 8 && spent[i] != 2) { for (int k = 0; k < USE_COUNT; k++) if (AT(uint8_t, use_at(k) + 0xA6) & 4 && is_locker(use_at(k))) spent[k] = 1; spent[i] = 2; }
+        else if (!(is & 8) && (is & 3) == 3) spent[i] = 0;
+        else if (!(is & 8) && (is & 3) == 1) spent[i] = 1;
+    }
+    float least = 20;
     int which = 0;
     for (int i = 0; i < USE_COUNT; i++) {
         const uint64_t one = use_at(i);
-        if ((AT(uint8_t, one + 0xA6) & 0x47) != 7 || !by_touch(one)) continue;
+        const uint8_t is = AT(uint8_t, one + 0xA6);
+        const int now = (is & 0x47) == 7;
+        if (!by_touch(one) || !(now || ((is & 0x4C) == 4 && is_locker(one) && !spent[i]))) continue;
         const float far = apart((const float*)(uintptr_t)(one + 0x40), (const float*)(uintptr_t)(camera + 0xC0));
-        if (far < least) least = far, which = i + 1, memcpy(at, (const void*)(uintptr_t)(one + 0x40), 12), memcpy(middle, (const void*)(uintptr_t)(one + 0x4C), 12);
+        if ((now && far > 6) || (*off ? !now && far >= least : which && (!now || far >= least)) || far >= 20) continue; // (what can be used now goes before all that cannot)
+        least = far, which = i + 1, *off = !now, memcpy(at, (const void*)(uintptr_t)(one + 0x40), 12), memcpy(middle, (const void*)(uintptr_t)(one + 0x4C), 12);
     }
     return which;
 }
@@ -230,7 +252,6 @@ void own_uses(void) {
     if (reach < 0) reach = getenv("ISO_REACH") != NULL;
     if (reach && uses) for (int i = 0; i < USE_COUNT; i++) if (AT(uint8_t, use_at(i) + 0xA6) & 4 && apart((const float*)(uintptr_t)(use_at(i) + 0x40), h.touch) < .5f) AT(uint8_t, use_at(i) + 0xA6) |= 3;
     terminal_press(&h);
-    climbs = vent_step(&h, uses && chosen >= 0 && is_vent(use_at(chosen)));
     terminal_step(&h, camera && own_first_person() && !own_paused() ? (const float*)(uintptr_t)(camera + 0xC0) : NULL);
     if (!uses || !camera || !h.on || !h.points || !own_first_person() || own_paused()) { chosen = asked = -1; return; }
     const float* const eye = (const float*)(uintptr_t)(camera + 0xC0);
@@ -239,7 +260,7 @@ void own_uses(void) {
     for (int i = 0; i < USE_COUNT; i++) {
         const uint8_t is = AT(uint8_t, use_at(i) + 0xA6);
         kept[i] = is & 4 ? is & 3 : 0;
-        if ((is & 0x47) != 7 || by_touch(use_at(i)) || by_hand(&h, use_at(i), i)) continue;
+        if ((is & 0x47) != 7 || by_touch(use_at(i)) || is_open_vent(use_at(i)) /* (walked into) */ || by_hand(&h, use_at(i), i)) continue;
         float at[3];
         place_of(use_at(i), eye, at);
         const int takes_card = h.card && apart(at, h.slot) < .9f && at[1] > h.slot[1]; // (what is below it is a cupboard)

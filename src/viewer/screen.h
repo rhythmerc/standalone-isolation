@@ -23,10 +23,10 @@ public:
 
     struct Triangle { std::array<V, 3> at; std::array<std::array<float, 2>, 3> uv; };
     // from, along: what it points at; tip: of its first finger, stretched out; press: its button; free: it holds nothing
-    struct Hand { bool is = false, free = true, press = false; V from, along, tip; };
+    struct Hand { bool is = false, free = true, press = false; V from, along, tip; bool ray = true; }; // ray: it may point
 
-    // Once a frame. `glass`: the screen's triangles (none: there is no screen about); `eye`: on the side it is seen from; `on`: it is lit,
-    // else only a touch counts.
+    // Once a frame. `glass`: the screen's triangles (none: there is no screen about); `eye`: on the side it is seen from; `on`: it is lit, or can be
+    // turned on from where she is, else only a touch counts.
     void frame(float dt, const std::vector<Triangle>& glass, const V& eye, bool on, const Hand (&hands)[2]) {
         using namespace gt3r::render;
         tapped_ = false;
@@ -41,7 +41,7 @@ public:
             touches_[h] = s.over && (was ? s.off < kOff && s.off > -kThrough : front_[h] && s.off < kTouch && s.off > -kThrough);
             front_[h] = s.over ? s.off >= kTouch || (front_[h] && !was && !touches_[h]) : false;
             if (touches_[h] && !was) tapped_ = true, tapper_ = h;
-            if (!on) s.ray = false;
+            if (!on || !hand.ray) s.ray = false;
         }
         const auto rank = [&](int h) { return touches_[h] ? 4 : finger(seen[h]) ? 3 : seen[h].ray ? 1 : 0; };
         const int best = rank(0) > rank(1) || (rank(0) == rank(1) && last_ == 0) ? 0 : 1;
@@ -68,6 +68,12 @@ public:
             for (int k = 0; k < 2; k++) spot_[size_t(k)] += (to[size_t(k)] - spot_[size_t(k)]) * share;
         }
         end_ = by_finger ? s.on : s.meets;
+        { // (from its first triangle: it is flat, or nearly)
+            const Triangle& t = glass[0];
+            const V a = t.at[1] - t.at[0], b = t.at[2] - t.at[0];
+            const float au = t.uv[1][0] - t.uv[0][0], av = t.uv[1][1] - t.uv[0][1], bu = t.uv[2][0] - t.uv[0][0], bv = t.uv[2][1] - t.uv[0][1], d = au * bv - av * bu;
+            if (std::abs(d) > 1e-9f) across_ = (a * bv - b * av) * (1 / d), below_ = (b * au - a * bu) * (1 / d);
+        }
         const float away = length(s.meets - hands[hand_].tip), x = std::clamp((away - kRayFrom) / (kRayAll - kRayFrom), 0.0f, 1.0f);
         const float wants = !on || by_finger || !s.ray ? 0 : x * x * (3 - 2 * x);
         ray_ += std::clamp(wants - ray_, -dt / 0.12f, dt / 0.12f);
@@ -82,6 +88,9 @@ public:
     float cursor() const { return ray_; }                       // and of the cursor, which goes with it
     bool lights() const { return hand_ >= 0 && ray_ > 0.1f; }    // what it is at lights up: not for a finger, which has no ray
     const V& end() const { return end_; }
+    // The glass there: a whole width and height of the picture, in the world.
+    const V& across() const { return across_; }
+    const V& down() const { return below_; }
     float points(int hand) const { return points_[hand]; }      // how far its first finger is stretched out, 0..1
     V back(int hand) const { return normal_[hand] * push_[hand]; } // what keeps a finger on the glass, not in it
     bool tapped() const { return tapped_; }                     // a finger has just touched it
@@ -129,7 +138,7 @@ private:
     bool front_[2] = {}, touches_[2] = {}, tapped_ = false, finger_ = false, down_ = false, held_ = false, drags_ = false;
     std::array<float, 2> spot_{}, kept_{};
     float ray_ = 0, points_[2] = {}, push_[2] = {};
-    V end_, normal_[2];
+    V end_, across_, below_, normal_[2];
 };
 
 // What we add to the film's picture: the cursor, a cross of blocks as such a terminal would have it, and a frame about what can be clicked and has

@@ -192,3 +192,11 @@ The first two were timed for longer than the last, whose first 20 s in the level
 A crash as the first level loaded (2026-12-24, one start of many): `0xCEE8F0` stores what it found at +8 of its object, waits for a
 lock, and reads it back empty: another thread had let it go meanwhile. The gap is there in the game's own code; whether
 our threads make it wider is not known.
+
+## The whole port on the PC, without a headset
+
+`lift_all.py` also links what the Quest's build has of ours (`PC_OWN`: her own steps, terminals, the scene) into `lifted.so`, by `runtime/pc_own.c`. With
+`ISO_LIVE=<path of a socket>` it takes the place in the viewer that the libraries have in the headset: `runtime/pc_live.c`, built as `libgame.so`, is what
+`viewer --game <folder>` loads, and the two speak through that socket. The game's own drawing is left out (`ISO_DRAWS` brings it back), so it needs no graphics
+card: Xvfb with Mesa's software drawing, 1280x720. The viewer runs in Monado with its null compositor and simulated headset, takes orders from a file
+(`--orders`: go here, pull that lever) and writes where she is each frame (`--trace`). From nothing to the second level's first vent takes 85 s.

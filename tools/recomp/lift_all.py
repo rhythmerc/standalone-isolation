@@ -12,6 +12,7 @@ from capstone.x86 import X86_OP_IMM
 from image import Image
 from lift import GameLifter, PRELUDE, RUNTIME
 HERE = os.path.dirname(os.path.abspath(__file__))
+PC_OWN = ('pc_own.c', 'own_view.c', 'terminal.c', 'scene.c', 'steps.c', 'jump.c', 'sounds.c') # (the headset's side of it, for work without one)
 EACH = 32768 # bytes of the original's code a file: by address, so that a function more or less leaves the others' files as they are
 FLAGS = '-O1 -fPIC -fvisibility=hidden -fwrapv -fno-strict-aliasing -ffp-contract=off -fno-stack-protector -w'.split()
 
@@ -139,6 +140,6 @@ if __name__ == '__main__':
     objects = ['"%s"' % os.path.join(a.out, 'obj', 'part%04d.o' % k).replace(os.sep, '/') for k in files] # (as compilers read such a list, spaces and all)
     with open(os.path.join(a.out, 'objects'), 'w') as f: f.write('\n'.join(objects))
     if arm64: sys.exit() # (runtime/quest.c is linked with them by itself)
-    subprocess.run([a.cc, *FLAGS, '-g', '-shared', '-I', RUNTIME, '-I', os.path.join(HERE, 'runtime'), table, os.path.join(HERE, 'runtime', 'pc.c'),
+    subprocess.run([a.cc, *FLAGS, '-g', '-shared', '-I', RUNTIME, '-I', os.path.join(HERE, 'runtime'), table, *(os.path.join(HERE, 'runtime', f) for f in ('pc.c', *PC_OWN)),
                     '@' + os.path.join(a.out, 'objects'), '-Wl,-z,noexecstack', '-lm', '-ldl', '-lpthread', '-o', os.path.join(a.out, 'lifted.so')], check=True)
     print('linked, %.0f s' % (time.time() - began))

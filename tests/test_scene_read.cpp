@@ -268,6 +268,23 @@ TEST(the_shower_is_used_without_its_animation) {
     CHECK((to(moves) == E{0xD8362560, 0x539D4314}) && (to(hides) == E{0x5346BA84, 0xC9AE9127}) && (to(sound) == E{0xD65740F7, 3}));
 }
 
+// A vent's opening: the barrier is not put up as she steps before it, and once inside she is told to be in it, by a link that was done already.
+TEST(a_vent_is_walked_into) {
+    std::vector<uint8_t> data;
+    auto link = [&](uint32_t from, uint32_t when, uint32_t to, uint32_t what, uint32_t script = 0xD69F566E) {
+        const uint32_t v[8] = {script, uint32_t(data.size()), from, 77, when, to, 5, what};
+        data.resize(data.size() + 32), std::memcpy(data.data() + data.size() - 32, v, 32);
+        return data.size() - 32;
+    };
+    auto to = [&](size_t at) { std::array<uint32_t, 3> e; std::memcpy(e.data(), data.data() + at + 20, 12); return e; };
+    using E = std::array<uint32_t, 3>;
+    const size_t barrier = link(0x57D19E06, 0x98678B2B, 0x6E1B7DB3, 0x2B1E8456), once = link(0x57D19E06, 0x98678B2B, 0x3541C1CF, 8), out = link(0x57D19E06, 0x98678B2B, 0x87AA09FD, 0x7B1942DD);
+    const size_t inside = link(0xB7C00CF8, 0xAF66AD73, 0x3541C1CF, 8), climbed = link(0x99, 0x98, 0x87AA09FD, 0x92A3D98F), down = link(0x99, 0x98, 0x6E1B7DB3, 0x300D495E), other = link(0x57D19E06, 0x98678B2B, 0x6E1B7DB3, 0x2B1E8456, 0x11111111);
+    CHECK(terminal_script(data.data(), data.size()) == 2);
+    CHECK((to(barrier) == E{0x6E1B7DB3, 5, 0x300D495E}) && (to(inside) == E{0x87AA09FD, 5, 0x92A3D98F}));
+    CHECK((to(once) == E{0x3541C1CF, 5, 8}) && (to(out) == E{0x87AA09FD, 5, 0x7B1942DD}) && (to(climbed) == E{0x87AA09FD, 5, 0x92A3D98F}) && (to(down) == E{0x6E1B7DB3, 5, 0x300D495E}) && (to(other) == E{0x6E1B7DB3, 5, 0x2B1E8456}));
+}
+
 // A script whose links are as those of the terminals': what plays the animation and moves the camera goes elsewhere, the rest stays.
 TEST(terminals_are_used_without_their_animation) {
     std::vector<uint8_t> data(3); // (what is before need not end on four bytes; its own begin so)

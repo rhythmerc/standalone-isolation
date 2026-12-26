@@ -28,21 +28,21 @@ private:
     float at_ = 0;
 };
 
-// What has to be found for the way to go on, a lever or a handle: it shines all the while it can be used, beating a little from afar, brighter the nearer a hand
-// is, and full at it. (What there is a choice of glows only as a hand points at it: Glow.)
+// What has to be found for the way to go on, a lever or a handle: it shines all the while it can be used, brighter the nearer a hand is, and beats all the
+// while, too, to less than half of that and back: what only shines could be a lamp of its own. (What there is a choice of glows only as a hand points at it: Glow.)
 class Cue {
 public:
     static constexpr float kNear = 0.3f, kFar = 1.6f, kBeat = 2.2f, kIn = 0.5f; // metres from a hand; seconds
-    static constexpr float kLeast = 0.3f, kBeats = 0.22f, kMost = 0.9f;
+    static constexpr float kLeast = 0.45f, kMost = 1, kBeats = 0.6f; // how bright from afar, and at it, at the top of a beat; what a beat takes of that
     // Once a frame; there: it can be used, and nobody has it; away: the nearest hand's distance, metres.
     void frame(float dt, bool there, float away) {
         seen_ = std::clamp(seen_ + (there ? dt / kIn : -dt / 0.12f), 0.0f, 1.0f);
         if (seen_ <= 0) at_ = 0;
-        if ((at_ += dt) > kBeat) at_ -= kBeat;
+        if ((at_ += dt * (1 + 0.35f * near_)) > kBeat) at_ -= kBeat;
         const float x = std::clamp((kFar - away) / (kFar - kNear), 0.0f, 1.0f);
         near_ += (x * x * (3 - 2 * x) - near_) * (1 - std::exp(-dt / 0.08f));
     }
-    float now() const { return seen_ * (kLeast + (kMost - kLeast) * near_ + kBeats * (1 - 0.6f * near_) * (0.5f - 0.5f * std::cos(at_ / kBeat * 6.2831853f))); }
+    float now() const { return seen_ * (kLeast + (kMost - kLeast) * near_) * (1 - kBeats * (0.5f - 0.5f * std::cos(at_ / kBeat * 6.2831853f))); }
 
 private:
     float seen_ = 0, at_ = 0, near_ = 0;

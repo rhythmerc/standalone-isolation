@@ -19,7 +19,7 @@ together later.
 | Into the second level | The end of the first | It froze as it loaded | Built: the game's bounce light waited for a buffer that a step we leave out empties (QUEST.md) |
 | Waking on the floor | The second level's start | The game holds her head: lying in smoke, two heavy blinks, then she gets up | Built: lying is kept still as first seen, the head free, the game's own blinks in it; as she stirs the eyes shut, the game goes 8 times as fast, and they open once she stands (about 1.6 s) |
 | The spacesuit's helmet | The second level | Fixed to the game's camera | Built: below, "The helmet" |
-| Terminals with text | Every level | An animation takes her to the screen and a camera holds her there; the pad steps through the folders, B leaves | Built: no animation, her own eyes, and she can walk. Touch the screen or press A to start it. The first finger points at whatever hand is at the screen; beyond 12 cm a faint green ray and a cursor of blocks on the film show where, and both go as the hand comes near. A (X for the left hand) or a tap clicks; what the ray is at shines or has a frame; a finger lights nothing but the key it presses. The right stick scrolls a page the hand is at, or it is dragged. 2.1 m away it goes out by itself. From 80 cm before the screen the eyes come down level with it, as in a crouch, and go up again 90 cm away; and where the game's walls stop her, within 1.5 m of it, the stick takes the eyes on, to 38 cm from it (`FirstPerson::screen`). The game's bar of buttons is hidden; its "Access terminal" stays, at the hand (`viewer/screen.h`, `terminal.c`) |
+| Terminals with text | Every level | An animation takes her to the screen and a camera holds her there; the pad steps through the folders, B leaves | Built: no animation, her own eyes, and she can walk. Touch the screen or press A to start it; one that is off (1.6 m off at most) already has the green ray and the cross on it, and no orange: pointing at it is the same before and after. The first finger points at whatever hand is at the screen; beyond 12 cm a faint green ray and a cursor of blocks on the film show where, and both go as the hand comes near. A (X for the left hand) or a tap clicks; what the ray is at shines or has a frame; a finger lights nothing but the key it presses. The right stick scrolls a page the hand is at, or it is dragged. 2.1 m away it goes out by itself. From 80 cm before the screen the eyes come down level with it, as in a crouch, and go up again 90 cm away; and where the game's walls stop her, within 1.5 m of it, the stick takes the eyes on, to 38 cm from it (`FirstPerson::screen`). The game's bar of buttons is hidden; its "Access terminal" stays, at the hand (`viewer/screen.h`, `terminal.c`) |
 
 ## What shines, and what it asks for
 
@@ -101,7 +101,9 @@ Most of them are in no file of the level: the game makes them as it goes. The re
 ## Levers
 
 A lever's bar shines blue all the while it can be used (see What has to be found). A hand at it (15 cm), or one that points at it from no farther than 90 cm, takes it with a grip. It goes with the hand about its hinge, with a tick every 15 degrees;
-the hand is seen round the bar wherever the real one is. Let go of early it goes back by itself. At its end the hand feels it, and the game is told that the thing was used (`src/viewer/lever.h`).
+the hand is seen round the bar wherever the real one is. Let go of early it goes back by itself. 43 degrees before its end it is pulled, and goes the rest alone, as a wrist does not: the hand feels it, and the game is told that the thing was used (`src/viewer/lever.h`).
+A hand feels it, too, as it comes within reach of a lever or a door, as it takes hold, every 15 degrees, and at a door's stop. And it is heard: the game's own sounds for its animation of the same, begun
+by their events' names as the hand does each part (`tools/recomp/runtime/sounds.c`): the hand on the lever, the lever pulled, a locker's door.
 
 The lockers for a space suit have one: CLOSE at the top, OPEN at the bottom. Getting out of a suit takes two steps, as it does in the game's own animation: the lever down lets go the door on the side where no suit hangs, which springs
 ajar by 3 degrees, the middle of its free edge shining, as it has no handle; and that is swung open, taken anywhere along that edge (`src/viewer/swing.h`). It goes with the hand and swings on with the speed it had when it is let go: thrown, all the way to its stop. Past 46 degrees, once it has slowed down (1.6 s at most), the game is told. Whoever walks off (3.5 m)
@@ -111,8 +113,8 @@ once she stands before it again (she is herself 0.8 seconds before that, over a 
 
 ## What has to be found
 
-What the way on hangs on, and is worked by hand, shines from afar and not only when a hand points at it (`viewer/glow.h`, `Cue`): in the colour of what it is, a third of its light with a slow beat across the room,
-brighter from 1.6 m of a hand on, full at 30 cm, and never out until it is taken. Only the part to take shines: a handle, not its door; where there is none, a soft spot at the middle of the edge to pull. The game says what can be used up to 6 m off. So far: the suit
+What the way on hangs on, and is worked by hand, shines from afar and not only when a hand points at it (`viewer/glow.h`, `Cue`): in the colour of what it is, not half as bright across the room,
+brighter from 1.6 m of a hand on, full at 30 cm, and never out until it is taken. It beats all the while, at the hand too and a little faster there, down to 40% and back: what only shines could be a lamp. Only the part to take shines: a handle, not its door; where there is none, a soft spot at the middle of the edge to pull. The game says what can be used up to 6 m off. So far: the suit
 lockers' lever and door. For whatever comes next (levers, braces, wheels, handles) this is the rule. What there is a choice of (loose things, what is only looked at) glows when pointed at, as before.
 
 ## How a thing sits in the hand
@@ -152,7 +154,7 @@ missions that come back here later). Nothing past the first room has been played
 | Levers, one and two hands | 7 | A button, an animation | Blue: take hold and pull; at its end the game is told. A camera animation goes away with it |
 | Braces on doors | 4 | Animation, with a tool | Blue at the brace: grip and turn. Until then orange, with a blink |
 | Vents in walls and floors | 9 and 4 | Animated in and out, then crawling | Orange and a blink to go in and out. Crawling is hers already; the eyes' height has to follow, whether one sits or stands |
-| **Done: vents in walls** | | | Walking into an open one climbs in, eyes shut over the game's animation (1.7 s); or point at it, orange, and press A. The game's icon for it lies under the floor, 0.9 m below the opening: a hand that points at the opening is taken to mean it (`own_view.c`, `place_of`). Vents in floors are not done |
+| **Done: vents in walls** | | | She walks in, and out, like through any door: no animation, no glow, no prompt, and at no moment is she not the player's. She crouches by herself 1.6 m before an open one, her feet go up over its edge while she walks, and once out again she stands up, unless she was crouched before. What the game does instead, and what is changed: docs/SCENE.md. Vents in floors are not done |
 | Ladders | 2 | Animated, the camera with it | Hand over hand; at first orange and the view kept level |
 | Lifts, wall switches, the transit's call boxes | 8, 3, 2 | A button, some with an animation | Green, by finger, as the shower's |
 | Keypads | 2 | A screen of its own, by pad | Green, by finger, on the keys |

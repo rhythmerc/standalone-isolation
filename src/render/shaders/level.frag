@@ -366,8 +366,8 @@ void main() {
     if (glows == 2) color += vec3(0.05, 0.36, 1.0) * (round.w * cover); // (the same over all of it, as the game's selection_overlay)
     else if (glows == 1 && (has & BLENDED) == 0u) color += vec3(1.0, 0.32, 0.04) * round.w;
     else if (glows == 4) { // (a spot is as bright on a door's pane as on its frame)
-        const half off = cue.w > 0.0 ? max(1.0 - dot(v_pos - cue.xyz, v_pos - cue.xyz) / (cue.w * cue.w), 0.0) : 1.0;
-        color += vec3(0.05, 0.36, 1.0) * (button.y * off * off * (cue.w > 0.0 ? 1.0 : cover));
+        const half off = cue.w > 0.0 ? 1.0 - smoothstep(0.6, 1.0, length(v_pos - cue.xyz) / cue.w) : 1.0;
+        color += vec3(0.05, 0.36, 1.0) * (button.y * off * (cue.w > 0.0 ? 1.0 : cover));
     }
     else if (glows == 3) color += vec3(0.02, 0.5, 0.075) * button.x * button.x; // (squared: its pulse is seen as even)
     if (look.w > 0.5) color = albedo * cover;

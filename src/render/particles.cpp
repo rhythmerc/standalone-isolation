@@ -238,6 +238,22 @@ void LevelRenderer::gather_particles(SDL_GPUCommandBuffer* cmd, const Views& vie
     }
     puffs_new_ = false;
     const gr::Vec3 middle = views.count > 1 ? (views.eye[0] + views.eye[1]) * 0.5f : views.eye[0];
+    // Cards face where she stands, not her very eyes: those move with each turn and lean of the head, and what is near would swing about with them. So what they
+    // face goes with the eyes on a leash; and each cloud turns after it only so fast, the nearer the slower: gone by, it stays as it is in the world.
+    constexpr float kLeash = 0.35f, kTurns = 0.9f, kStill = 0.6f, kFree = 2.5f; // metres; radians a second; metres: nearer it does not turn, from there on as fast as that
+    if (const gr::Vec3 off = middle - faced_; gr::length(off) > 2) faced_ = middle; // (put elsewhere)
+    else if (gr::length(off) > kLeash) faced_ = middle - gr::normalize(off) * kLeash;
+    const float passed = float(std::clamp(clock_ - turned_at_, 0.0, 0.1));
+    turned_at_ = clock_;
+    const auto faces = [&](gr::Vec3& now, const gr::Vec3& at, float away) {
+        const gr::Vec3 to = gr::normalize(faced_ - at);
+        if (gr::dot(now, now) < 0.5f) now = to;
+        const float angle = std::acos(std::clamp(gr::dot(now, to), -1.0f, 1.0f)), near = std::clamp((away - kStill) / (kFree - kStill), 0.0f, 1.0f), by = kTurns * passed * near;
+        if (angle < 1e-3f) return now;
+        const float share = std::min(by / angle, 1.0f), s = std::sin(angle);
+        now = s < 0.02f ? (share > 0 ? to : now) : gr::normalize(now * (std::sin((1 - share) * angle) / s) + to * (std::sin(share * angle) / s));
+        return now;
+    };
     const auto show = [&](uint64_t id, const Emitter& e, double stopped) {
         const Particles& p = particles_.at(e.renderable);
         const float* const n = e.numbers; // PARTICLE_GPU_CONSTANTS: its end, its start, its random number, -, width over height, ...
@@ -254,10 +270,11 @@ void LevelRenderer::gather_particles(SDL_GPUCommandBuffer* cmd, const Views& vie
         if (!p.laid) std::copy_n(n + 20, 3, s.wind);
         s.middle[0] = middle.x, s.middle[1] = middle.y, s.middle[2] = middle.z, s.middle[3] = s.tint[3] > 0 ? kSmoke : kLight;
         if (s.across[3] == 1 && s.upward[0] == 0) { // (a level one says how it lies itself)
-            const gr::Vec3 to = gr::normalize(middle - at), x = gr::normalize(gr::cross({0, 1, 0}, to)), y = gr::cross(to, x);
+            const gr::Vec3 to = live_ ? faces(e.faces, at, away) : gr::normalize(middle - at), x = gr::normalize(gr::cross({0, 1, 0}, to)), y = gr::cross(to, x);
             s.across[0] = x.x, s.across[1] = x.y, s.across[2] = x.z, s.upward[0] = y.x, s.upward[1] = y.y, s.upward[2] = y.z;
             if (p.upright) s.upward[0] = 0, s.upward[1] = 1, s.upward[2] = 0;
         }
+        if (s.across[3] == 0 || s.across[3] == 3) { const gr::Vec3 to = live_ ? faced_ : middle; s.across[0] = to.x, s.across[1] = to.y, s.across[2] = to.z; }
         std::copy_n(grid_, 4, s.grid), std::copy_n(grid_size_, 4, s.cells);
         round_of(s.around, id | uint64_t(1) << 62, at, s.tint[3] > 0 && s.more[0] > 0);
         s.around[3] *= kRoundInSmoke, s.kind[2] = effects.smoke_shadows, s.kind[3] = stopped > 0 && !p.laid ? float(std::max(stopped - double(n[1]), 1e-3)) : 0;

@@ -194,7 +194,12 @@ private:
     void rise(float dt) {
         at_[1] += (last_[1] - at_[1]) * (1 - std::exp(-dt / 0.09f));
         const float stands = crouched_ ? kCrouched : kStanding, height = levels_ ? std::min(stands, level_) : stands;
-        height_ = height_ <= 0 ? height : height_ + (height - height_) * (1 - std::exp(-dt / 0.09f));
+        if (height_ <= 0) height_ = height, sinks_ = 0;
+        else { // (a crouch begins and ends softly: 0.55 m in 0.35 s, never faster than 3 m/s)
+            constexpr float kQuick = 14;
+            const float off = height_ - height, turns = sinks_ + kQuick * off, fades = std::exp(-kQuick * dt);
+            height_ = height + (off + turns * dt) * fades, sinks_ = (sinks_ - kQuick * turns * dt) * fades;
+        }
     }
     // Before a terminal's screen nothing that she stands against is felt: the eyes go where the head and the stick take them, though not
     // nearer to the screen by the stick than kNearest, and nothing draws them back. She comes after them as well as the desk and the chair
@@ -222,7 +227,7 @@ private:
         from_[0] = head.x - (c * off[0] - s * off[1]), from_[2] = head.z + (s * off[0] + c * off[1]);
     }
     Head was_;
-    float facing_ = 0, height_ = 0;
+    float facing_ = 0, height_ = 0, sinks_ = 0; // (and how fast that changes, m/s)
     float from_[3] = {}, at_[3] = {}, last_[3] = {}, wish_[2] = {};
     double went_[2] = {}, moved_[2] = {}; // metres: the eyes', and hers of them
     float since_stick_ = 1, carried_ = 2; // seconds: since the stick walked her, or something else moved her

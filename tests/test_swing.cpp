@@ -71,9 +71,11 @@ TEST(a_cue_is_always_there_and_brighter_near) {
     CHECK(c.now() == 0);
     float low = 1, high = 0;
     for (int i = 0; i < 400; i++) { c.frame(kFrame, true, 4); if (i > 72) low = std::min(low, c.now()), high = std::max(high, c.now()); }
-    CHECK(low > 0.2f && high < 0.7f && high - low > 0.1f); // (far off: there, and beating a little)
+    CHECK(low > 0.12f && high < 0.6f && high > 2 * low); // (far off: there, and beating)
     for (int i = 0; i < 72; i++) c.frame(kFrame, true, 0.1f);
-    CHECK(c.now() > 0.85f);
+    low = 1, high = 0;
+    for (int i = 0; i < 400; i++) c.frame(kFrame, true, 0.0f), low = std::min(low, c.now()), high = std::max(high, c.now());
+    CHECK(high > 0.95f && low < 0.45f && low > 0.3f); // (at it: brighter, and beating as much)
     for (int i = 0; i < 72; i++) c.frame(kFrame, false, 0.1f);
     CHECK(c.now() == 0);
 }

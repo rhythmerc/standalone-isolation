@@ -99,3 +99,17 @@ TEST(screen_marks_are_within_the_picture) {
     for (const float x : {0.0f, 959.0f}) for (const float y : {0.0f, 719.0f}) m.x = x, m.y = y, m.draw(p.data(), w, h);
     CHECK(std::all_of(p.end() - 8, p.end(), [](uint8_t b) { return !b; }));
 }
+
+// One that is off: only the hand that may turn it on points at it; and what a whole width and height of its picture are, for a cursor laid over it.
+TEST(screen_that_is_off_is_pointed_at_by_one_hand) {
+    const auto g = glass();
+    ScreenHands s;
+    ScreenHands::Hand left = at(-0.06f, 0, 0.5f), right = at(0.06f, 0, 0.5f);
+    left.ray = false;
+    for (int i = 0; i < 40; i++) s.frame(kFrame, g, kEye, true, {left, right});
+    CHECK(s.hand() == 1 && s.cursor() > 0.9f);
+    using namespace gt3r::render;
+    const auto& t = g[0];
+    const auto by = [&](int k) { return t.at[0] + s.across() * (t.uv[size_t(k)][0] - t.uv[0][0]) + s.down() * (t.uv[size_t(k)][1] - t.uv[0][1]); };
+    CHECK(length(by(1) - t.at[1]) < 1e-4f && length(by(2) - t.at[2]) < 1e-4f);
+}

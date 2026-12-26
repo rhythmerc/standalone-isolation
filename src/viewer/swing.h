@@ -15,7 +15,7 @@ public:
     using V = gt3r::render::Vec3;
     static constexpr float kGrip = 0.55f, kLoose = 0.35f;             // a grip closes, and opens
     static constexpr float kNear = 0.15f, kFar = 0.9f, kLost = 0.35f; // metres: a hand is at the edge; points at it from no farther; has gone too far from its way to have it still
-    static constexpr float kAjar = 0.06f, kOpen = 0.8f, kMost = 2.0f; // radians: as it springs free; so far, and it is open; and no farther
+    static constexpr float kAjar = 0.06f, kSwung = 0.12f, kOpen = 0.8f, kMost = 2.0f; // radians: as it springs free; it is heard; so far, and it is open; and no farther
     static constexpr float kInner = 0.85f;                            // of the way from the hinge to the edge: a hand takes it from there on
     static constexpr float kNotch = 0.17f, kGlide = 0.9f;            // a tick for each; seconds, how long it keeps its speed:
     static constexpr float kDrag = 0.6f, kFastest = 6, kBack = 0.25f; // and what its hinge takes of that (radians a second, a second); no faster; what is left of it at the stop
@@ -28,15 +28,18 @@ public:
     void clear() { *this = Swing{}; }
     // Once a frame; there: it can be taken now. True, once: it is open.
     bool frame(float dt, bool there, const Hand (&hands)[2]) {
-        ticks_ = -1;
+        ticks_ = -1, moved_ = false;
         if (!on_) return false;
         for (int h = 0; h < 2; h++) {
             const Hand& hand = hands[h];
             const bool was = closed_[h];
             closed_[h] = hand.is && hand.grip > (was ? kLoose : kGrip);
-            takes_[h] = there && holder_ < 0 && !open_ && hand.is && hand.free && (away(hand.at) < kNear || points(hand));
+            const bool near = there && holder_ < 0 && !open_ && hand.is && hand.free && away(hand.at) < kNear;
+            if (near && !near_[h] && !closed_[h]) ticks_ = h, strength_ = 0.3f; // (there it is)
+            near_[h] = near;
+            takes_[h] = near || (there && holder_ < 0 && !open_ && hand.is && hand.free && points(hand));
             if (!takes_[h] || was || !closed_[h]) continue; // (a hand closed elsewhere takes nothing as it passes)
-            holder_ = h, ticks_ = h, strength_ = 0.4f;
+            holder_ = h, ticks_ = h, strength_ = 0.65f;
             const V d = level(hand.at - shape_.hinge);
             off_ = angle_ - angle_of(d), reach_ = gt3r::render::length(d); // (from wherever it was taken, it is its way that counts)
             slid_ = std::clamp(gt3r::render::dot(hand.at - shape_.hinge, shape_.up), -shape_.half, shape_.half), part_ = part_of(hand.at);
@@ -50,7 +53,8 @@ public:
             else {
                 angle_ += (std::clamp(angle_of(d) + off_, kAjar, kMost) - angle_) * (1 - std::exp(-dt / 0.03f));
                 if (dt > 0) speed_ += ((angle_ - before) / dt - speed_) * (1 - std::exp(-dt / 0.05f));
-                if (const int n = int(angle_ / kNotch); n != notch_) notch_ = n, ticks_ = holder_, strength_ = 0.15f;
+                if (const int n = int(angle_ / kNotch); n != notch_) notch_ = n, ticks_ = holder_, strength_ = 0.4f;
+                if (angle_ > kMost - 0.03f && before <= kMost - 0.03f) ticks_ = holder_, strength_ = 1; // (its stop)
             }
         }
         if (holder_ < 0) {
@@ -63,12 +67,14 @@ public:
                 if (angle_ < kAjar) angle_ = kAjar, speed_ = 0;
             }
         }
+        if (!swung_ && angle_ > kSwung) swung_ = moved_ = true;
         // (Its swing is to be seen to its end: what comes next has her eyes shut.)
         past_ = angle_ < kOpen ? 0 : past_ + dt;
         if (open_ || past_ <= 0 || (std::abs(speed_) > kSlow && past_ < kWait)) return false;
         return open_ = true;
     }
 
+    bool moved() const { return moved_; } // it has just begun to open: once
     void throw_open() { angle_ = kOpen, speed_ = 1, open_ = true; }
     bool on() const { return on_; }
     bool opened() const { return open_; }
@@ -116,7 +122,7 @@ private:
     Shape shape_;
     float angle_ = 0, speed_ = 0, off_ = 0, reach_ = 0, slid_ = 0, part_ = 1, strength_ = 0, past_ = 0;
     int holder_ = -1, ticks_ = -1, notch_ = 0;
-    bool on_ = false, open_ = false, closed_[2] = {true, true}, takes_[2] = {};
+    bool on_ = false, open_ = false, closed_[2] = {true, true}, takes_[2] = {}, near_[2] = {}, swung_ = false, moved_ = false;
 };
 
 } // namespace iso

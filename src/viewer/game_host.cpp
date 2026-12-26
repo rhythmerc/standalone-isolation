@@ -16,6 +16,7 @@ unsigned (*screen_shown)(int*);
 void (*say_head)(const LiveHead*);
 void (*say_pace)(double);
 void (*say_jump)(const char*, const char*);
+void (*say_sound)(const char*);
 } // namespace
 
 GameHost& GameHost::start(const std::string& libraries, const std::string& player, const std::vector<std::string>& settings, void* screen) {
@@ -27,6 +28,7 @@ GameHost& GameHost::start(const std::string& libraries, const std::string& playe
     run = reinterpret_cast<decltype(run)>(dlsym(library, "game_run"));
     if (!run) throw std::runtime_error("libgame.so without game_run");
     say_head = reinterpret_cast<decltype(say_head)>(dlsym(library, "game_head"));
+    say_sound = reinterpret_cast<decltype(say_sound)>(dlsym(library, "game_sound"));
     say_jump = reinterpret_cast<decltype(say_jump)>(dlsym(library, "game_jump"));
     if (void* const player_parts = dlopen((libraries + "/libplayer.so").c_str(), RTLD_NOW)) {
         say_pad = reinterpret_cast<decltype(say_pad)>(dlsym(player_parts, "player_pad"));
@@ -75,6 +77,8 @@ std::vector<GameHost::Film> GameHost::films() {
 void GameHost::pad(const Pad& pad) { if (say_pad) say_pad(pad.axes, pad.buttons); }
 
 void GameHost::head(const LiveHead& head) { if (say_head) say_head(&head); }
+
+void GameHost::sound(const char* event) { if (say_sound) say_sound(event); }
 
 void GameHost::jump(const std::string& level, const std::string& start) { if (say_jump) say_jump(("Production\\" + level).c_str(), start.c_str()); }
 

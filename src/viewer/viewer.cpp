@@ -431,6 +431,31 @@ void at_hands(gt3r::xr::Session& session, int screen, float alpha, bool prompt) 
     }
 }
 
+// A picture in space, by the way its right, its top and its face look.
+gt3r::xr::Pose facing_pose(const gr::Vec3& at, const gr::Vec3& x, const gr::Vec3& y, const gr::Vec3& z) {
+    gt3r::xr::Pose p;
+    p.pos = at;
+    float q[4] = {1 + x.x + y.y + z.z, 1 + x.x - y.y - z.z, 1 - x.x + y.y - z.z, 1 - x.x - y.y + z.z}; // 4 w w, 4 x x...
+    int most = 0;
+    for (int k = 1; k < 4; k++) if (q[k] > q[most]) most = k;
+    const float r = std::sqrt(q[most]) / 2, s = 0.25f / r;
+    if (most == 0) p.qw = r, p.qx = (y.z - z.y) * s, p.qy = (z.x - x.z) * s, p.qz = (x.y - y.x) * s;
+    else if (most == 1) p.qx = r, p.qw = (y.z - z.y) * s, p.qy = (y.x + x.y) * s, p.qz = (z.x + x.z) * s;
+    else if (most == 2) p.qy = r, p.qw = (z.x - x.z) * s, p.qx = (y.x + x.y) * s, p.qz = (z.y + y.z) * s;
+    else p.qz = r, p.qw = (x.y - y.x) * s, p.qx = (z.x + x.z) * s, p.qy = (z.y + y.z) * s;
+    return p;
+}
+
+constexpr int kCross = 48; // the terminal's cursor as a picture of its own: as many of the film's pixels wide
+int cross_picture(gt3r::xr::Session& session) {
+    std::vector<uint8_t> film(960 * 720 * 4, 0), part(size_t(kCross * kCross) * 4);
+    ScreenMarks m;
+    m.x = 480, m.y = 360, m.cursor = 1;
+    m.draw(film.data(), 960, 720);
+    for (int j = 0; j < kCross; j++) std::copy_n(&film[size_t((362 - kCross / 2 + j) * 960 + 482 - kCross / 2) * 4], kCross * 4, &part[size_t(j * kCross) * 4]);
+    return session.add_picture(part.data(), kCross, kCross);
+}
+
 int run_headset(Options& o) {
     gr::GpuOptions go;
     go.xr = go.xr_multiview = true;
@@ -512,6 +537,7 @@ int run_headset(Options& o) {
     double follow_ms = 0;
     FirstPerson person;
     Moments moments;
+    const int cross = cross_picture(*session);
     std::vector<std::pair<int, gr::Mat4>> worn; // what is on her head (a helmet), each with where it is before the game's eye
     std::map<int, gr::Mat4> sits; // and where that is as nothing moves it: so it is fixed to the head
     std::FILE* const trace = o.trace.empty() ? nullptr : std::fopen(o.trace.c_str(), "w");
@@ -930,6 +956,7 @@ int run_headset(Options& o) {
                 const gr::Vec3 looks{-facing.at(0, 2), -facing.at(1, 2), -facing.at(2, 2)};
                 const Moments::Buzz buzz = moments.hands(*level, dt, held, (views.eye[0] + views.eye[1]) * 0.5f, looks, person.on() && !moments.stays() && !(live.flags & LIVE_PAUSED) && !panel_open, person.on() && !(live.flags & LIVE_PAUSED), display.comfort);
                 if (buzz.hand >= 0) session->vibrate(buzz.hand, buzz.strength, 0, buzz.seconds);
+                if (buzz.sound && game) game->sound(buzz.sound);
                 // What is on her head goes with it and does not move on it.
                 const gr::Mat4 inside = to_game * session->head().matrix() * gr::scale({1, 1, -1}); // (the game's ahead is z)
                 for (const auto& [place, within] : worn) {
@@ -950,6 +977,7 @@ int run_headset(Options& o) {
             Look seen = o.look;
             if (level) { const gr::Vec3 use{live.use[0], live.use[1], live.use[2]}; bool lights = game && live.flags >> LIVE_USES && person.on() && !(live.flags & LIVE_PAUSED) && !moments.stays();
                 for (const auto& s : level->card_slots()) lights = lights && !(gr::length(s.at - use) < 0.9f && use.y > s.at.y); // (what takes a card does not glow: its card does)
+                lights = lights && !(live.flags & LIVE_SCREEN); // (nor a terminal, on or off: it is pointed at by its screen, as green as that is)
                 level->light_up(lights && live.dark ? &use : nullptr);
                 // From her hand to what glows to be used: faint, and over all else, as the panel's beam is.
                 gt3r::xr::Pose aim;
@@ -958,6 +986,11 @@ int run_headset(Options& o) {
                 if (aims && !panel_open) session->show_pointer(aim.pos, seated.transform_point({ray.at()[0], ray.at()[1], ray.at()[2]}), false, kBeam, {1.0f, 0.42f, 0.08f}, ray.alpha() * moments.light());
                 for (int h = 0; h < 2 && !panel_open; h++) if (session->aim(h, aim)) { // and to the terminal's screen, as green as that is
                     if (moments.screen().hand() == h) session->show_pointer(aim.pos, seated.transform_point(moments.screen().end()), false, kBeam, {0.45f, 1.0f, 0.6f}, moments.screen().ray() * moments.light());
+                }
+                if (const float much = panel_open ? 0 : moments.bare_cursor() * moments.light(); much > 0.02f && cross >= 0) { // (as large as it is in the film once that is on)
+                    const gr::Vec3 end = moments.screen().end(), middle = seated.transform_point(end), x = seated.transform_point(end + moments.screen().across()) - middle, y = middle - seated.transform_point(end + moments.screen().down());
+                    const gr::Vec3 a = gr::normalize(x), n = gr::normalize(gr::cross(a, y)), b = gr::cross(n, a);
+                    session->show_picture(cross, facing_pose(middle + n * 0.004f, a, b, n), gr::length(x) * float(kCross) / ScreenHands::kWide, much);
                 }
                 mark_film();
             }
@@ -968,7 +1001,7 @@ int run_headset(Options& o) {
             seen.exposure = (o.exposure > 0 ? o.exposure : seen.graded ? eyes.now() : Exposure::kPlain) * (seen.graded ? shown : light);
             const bool measured = level && !dark && seen.graded && shown > 0.3f;
             seen.cue = seen.glow * light * (game ? moments.cue() : 1);
-            seen.glow *= light * (game ? moments.glow(dt, live.flags >> LIVE_USES) : Glow::course(float(SDL_GetTicksNS() % 1800000000) / 1e9f));
+            seen.glow *= light * (game ? moments.glow(dt, live.flags & LIVE_SCREEN ? 0 : live.flags >> LIVE_USES) : Glow::course(float(SDL_GetTicksNS() % 1800000000) / 1e9f));
             const Uint64 began = SDL_GetTicksNS();
             auto pass_into = [&](SDL_GPUCommandBuffer* cmd, const Views& drawn_views, SDL_GPUTexture* into) {
                 SDL_GPUColorTargetInfo c{};

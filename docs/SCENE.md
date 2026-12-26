@@ -201,3 +201,25 @@ The game's time goes 0x40254C0 (a double) times as fast as real time while the b
 slowed time set both (0x108c650, 0x108c670). `own_view.c` uses it to get through a scene while the player's eyes are shut. Eight times as fast is well while an animation moves her,
 but not once she stands (+0x380 → 0x10): the following camera's height is a spring worked out once a frame, unstable from about seven times at 36
 frames a second (it went off to a million metres, and took 1.7 s to come back). From there on it is three times.
+
+## Into a vent, on foot
+
+The game: before a vent's opening in a wall (the prefab `ARCHETYPES\TRAVERSAL\VENT_Y075`) is a patch of floor. Stepping on it puts up a barrier in the opening
+and shows an icon; the icon, used, plays an animation that carries her in, at whose end the barrier goes and she is told to be in a vent (`Logic_Vent_Entrance`).
+Out again she simply walks. Here (`runtime/terminal.c`):
+
+- **Two links of that script** are changed as it is read: the patch takes the barrier down instead of putting it up, and the box right behind the opening tells
+  her that she is in the vent. Nothing else of it is touched; stepping back on the patch says "out", as ever.
+- **She crouches** (0xC14390) when she walks towards an open one, within 1.6 m and 35 degrees, and stands (0xC14410) once she is 1.2 m off again.
+- **Its floor is 0.4 m over the room's.** Walking against that edge she was caught on it for 0.9 s. So between 1.15 and 0.5 m before it her step also goes up (or
+  down, on the way out). The body does not listen to that as long as it falls: `+0x26B` (it falls) is off and `+0x26F` (it climbs, Havok's state 5) on for those
+  steps, as in the game's own climbs, and back right after.
+- **In that state none of her nine shapes meets anything**: she walked through the wall beside the opening and fell out of the level. The crouched one (2, or 3
+  with `+0x2B4`) gets its layer back the way the game does it for the other states.
+- Up to 0.45 m off its middle her step bends towards it, by half its length at most.
+
+Measured on the PC: 2.4 m/s all the way in and out; stopping in the opening, turning back in it, coming at an angle and 0.35 m off its middle all work, the
+walls beside it hold, and walking past does not make her crouch.
+
+Fields of the player: `+0x2B3` crouched, `+0x2B8` in a vent, `+0x26B` falls, `+0x26F` climbs, `+0x270` in a climb of the game's own, `+0x70` where her body is.
+Its mover: one of 0x4086F80 (0xF8 bytes each): `+0` whose, `+0x18` its Havok body, `+0xD4` the state and shape, `+0xE4` the layer.

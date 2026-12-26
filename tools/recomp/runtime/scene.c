@@ -186,8 +186,9 @@ int scene_read(LiveFrame* f, LiveLists* lists) {
         f->heard = own_heard();
         f->dark = (uint32_t)own_dark(f->use);
         own_pickups(f->pickups);
-        f->button = (uint32_t)own_button(f->button_at, f->button_middle);
-        f->flags = (own_first_person() ? LIVE_FIRST_PERSON : 0) | (own_paused() ? LIVE_PAUSED : 0) | (own_climbs() ? LIVE_CLIMBS : 0) | own_used() << LIVE_USES;
+        int off;
+        f->button = (uint32_t)own_button(f->button_at, f->button_middle, &off);
+        f->flags = (own_first_person() ? LIVE_FIRST_PERSON : 0) | (own_paused() ? LIVE_PAUSED : 0) | (off ? LIVE_FAR : 0) | own_used_is() | own_used() << LIVE_USES;
     }
     for (uint32_t b = 0; b < AT(uint32_t, BUCKET_COUNT); b++) {
         const uint64_t bucket = AT(uint64_t, BUCKETS + 8 * (uint64_t)b);

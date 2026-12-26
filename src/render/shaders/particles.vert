@@ -115,7 +115,7 @@ void main() {
     vec3 x, y;
     if (across.w < 0.5 || across.w > 2.5) { // along its way, by its speed drawn out or not
         y = across.w < 0.5 ? goes : goes * inversesqrt(max(dot(goes, goes), 1e-12));
-        x = cross(goes, middle.xyz - at);
+        x = cross(goes, across.xyz - at); // (across: what cards face, for these)
         x *= inversesqrt(max(dot(x, x), 1e-12));
     } else {
         if (across.w < 1.5) x = across.xyz, y = upward.xyz;

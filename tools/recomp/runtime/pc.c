@@ -6,6 +6,7 @@
 // Two stacks a thread: the game's (the thread's own; lifted code's rsp points into it), and one for the C functions.
 #define _GNU_SOURCE
 #include "guest.h"
+#include "pc_own.h"
 #include <cpuid.h>
 #include <dlfcn.h>
 #include <execinfo.h>
@@ -100,9 +101,57 @@ __attribute__((noreturn)) static void stop(CPU* c, const char* what, uint64_t at
 }
 void guest_trap(CPU* c, uint64_t at, const char* what) { stop(c, what, at); }
 
+// ---- what is ours before, after and in place of the game's functions (as in quest.c, for pc_own.c): where they are called through a pointer ----
+static uint8_t* hooked; // for each function: which of these it has, and 1
+static struct { void (*before)(void); void (*after)(void); int instead; } hooks[200];
+static int hook_count;
+static __thread const CPU* here; // the registers at the function around which ours is called
+static void around(CPU* c, int k) {
+    const int h = hooked[k] - 1;
+    const CPU was = *c, *const outer = here;
+    here = &was;
+    if (hooks[h].before) hooks[h].before();
+    here = outer;
+    if (hooks[h].instead) c->rax = 0;
+    else guest_lifted[k](c);
+    here = &was;
+    if (hooks[h].after) hooks[h].after();
+    here = outer;
+}
+static int hook(uint64_t to, void (*before_it)(void), void (*after_it)(void), int instead) {
+    const int k = find(to);
+    if (k < 0 || hook_count == 200) return 0;
+    if (!hooked) hooked = calloc(guest_count, 1);
+    if (hooked[k]) return 0;
+    hooks[hook_count].before = before_it, hooks[hook_count].after = after_it, hooks[hook_count].instead = instead;
+    hooked[k] = (uint8_t)++hook_count;
+    return 1;
+}
+int guest_around(uint64_t to, void (*before_it)(void), void (*after_it)(void)) { return hook(to, before_it, after_it, 0); }
+uint64_t guest_first(void) { return here ? here->rdi : 0; }
+int guest_instead(uint64_t to, void (*other)(void)) { return hook(to, other, NULL, 1); }
+void dispatch(CPU* c, uint64_t to);
+uint64_t guest_call_with(uint64_t to, const uint64_t with[8]) { // from such a one of ours only, on the game's stack below what is in use
+    if (!here) return 0;
+    CPU c = *here;
+    const CPU* const outer = here;
+    c.rdi = with[0], c.rsi = with[1], c.rdx = with[2], c.rcx = with[3], c.r8 = with[4], c.r9 = with[5];
+    c.rsp = (c.rsp - 256) & ~15ull;
+    uint64_t* const stack = (uint64_t*)(uintptr_t)(c.rsp -= 24);
+    stack[0] = 0, stack[1] = with[6], stack[2] = with[7];
+    dispatch(&c, to);
+    here = outer;
+    return c.rax;
+}
+uint64_t guest_call(uint64_t to, uint64_t a, uint64_t b, uint64_t c) { return guest_call_with(to, (const uint64_t[8]){a, b, c}); }
+
 void dispatch(CPU* c, uint64_t to) {
     const int k = find(to);
-    if (__builtin_expect(k >= 0, 1)) { guest_lifted[k](c); return; }
+    if (__builtin_expect(k >= 0, 1)) {
+        if (__builtin_expect(!hooked || !hooked[k], 1)) guest_lifted[k](c);
+        else around(c, k);
+        return;
+    }
     if (to >= guest_plt[0] && to < guest_plt[1]) { call_import(c, to + 6 + (int64_t)*(int32_t*)(to + 2)); return; }
     if (to - guest_text[0] < guest_text[1] - guest_text[0]) stop(c, "no function starts", to);
     if (to < 4096) stop(c, "a call to nothing", to);
@@ -242,4 +291,5 @@ __attribute__((constructor)) static void start(void) {
     const uint64_t stubs = (guest_plt[0] + 4095) & ~4095ull, after = guest_plt[1] & ~4095ull;
     if (after > stubs) mprotect((void*)(uintptr_t)stubs, after - stubs, PROT_READ | PROT_EXEC);
     SAY("%u functions in place of the original's\n", guest_count);
+    pc_own_begin();
 }
