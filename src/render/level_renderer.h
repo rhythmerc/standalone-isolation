@@ -141,7 +141,7 @@ public:
     struct Button { int place; gr::Vec3 at, out; float radius; float in = 0, glow = 0; };
     std::vector<Button>& buttons() { return buttons_; }
     // The levers that a hand pulls (viewer/lever.h): what moves of each, and the middle of its hinge; side: along the bar; out: towards who pulls it.
-    struct Pull { std::vector<int> places; gr::Vec3 hinge, side, up, out; std::vector<int> doors; }; // doors: which of doors() it lets go
+    struct Pull { std::vector<int> places; gr::Vec3 hinge, side, up, out; std::vector<int> doors; std::vector<float> middles = {}; }; // doors: which of doors() it lets go; middles: how far along `side` each of places is
     const std::vector<Pull>& levers() const { return levers_; }
     // The suit lockers' doors (viewer/swing.h): what moves of each; from its hinge, at half its height, to its latches; along: from there to its free edge; in: into the locker.
     struct Door { std::vector<int> places; gr::Vec3 hinge, latch, up, along, in; float way = 1; };

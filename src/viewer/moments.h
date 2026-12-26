@@ -368,7 +368,21 @@ private:
             if (const float away = std::hypot(l.hinge.x - icon_.x, l.hinge.z - icon_.z); away < nearest && std::abs(l.hinge.y - icon_.y) < 2.2f && level.place_shown(l.places[0])) nearest = away, best = &l;
         if (door_.on() && !changes_ && gr::length(eye - shape_.hinge) > 3.5f) door_.clear(), lever_.clear(); // (she left it)
         if (door_.on()) best = nullptr;
-        else if (best) lever_places_ = best->places, shape_.hinge = best->hinge, shape_.side = best->side, shape_.up = best->up, shape_.out = best->out;
+        else if (best) {
+            // Of its two halves the one on the side that is to be opened: where no suit hangs as she comes in one, else where one does.
+            const bool wears = suited_ || !level.helmets(eye_).empty();
+            const LevelRenderer::Door* opens = nullptr;
+            lets_ = -1;
+            for (const int d : best->doors) if (const auto& one = level.doors()[size_t(d)]; level.place_shown(one.places[0]) && level.has_suit(one) != wears) { opens = &one, lets_ = wears ? d : -1; break; }
+            shape_.side = best->side, shape_.up = best->up, shape_.out = best->out;
+            const float whole = Lever::Shape{}.half;
+            const int half = opens ? (gr::dot((opens->hinge + opens->latch * 0.5f) - best->hinge, best->side) > 0 ? 1 : -1) : 0;
+            float middle = 0;
+            lever_places_.clear();
+            for (size_t i = 0; i < best->places.size(); i++) if (!half || best->middles[i] * float(half) > 0) lever_places_.push_back(best->places[i]), middle = half ? best->middles[i] : 0;
+            if (lever_places_.empty()) lever_places_ = best->places;
+            shape_.half = middle != 0 ? whole / 2 : whole, shape_.hinge = best->hinge + best->side * middle;
+        }
         else if (!lever_.moved()) { lever_.clear(), cue_.frame(dt, false, 1e9f); return {}; }
         Lever::Hand hands[2];
         for (int h = 0; h < 2; h++) hands[h] = {hand[h].is, things_.held(h) < 0 && things_.near(h) < 0 && card_.holder() != h, hand[h].at.at, hand[h].from, hand[h].along, hand[h].grip};
@@ -377,12 +391,10 @@ private:
         const bool pulled = lever_.frame(dt, can || door_.on(), shape_, hands) || (tried && can);
         if (pulled) {
             std::printf("moment: a lever pulled\n");
-            int lets = -1;
-            if (suited_ || !level.helmets(eye_).empty()) for (const int d : best->doors) if (level.place_shown(level.doors()[size_t(d)].places[0]) && !level.has_suit(level.doors()[size_t(d)])) { lets = d; break; }
-            if (lets < 0) told(icon_);
+            if (lets_ < 0) told(icon_);
             else {
-                const LevelRenderer::Door& d = level.doors()[size_t(lets)];
-                which_ = lets, used_at_ = icon_, door_.begin({d.hinge, d.latch, d.up, d.way});
+                const LevelRenderer::Door& d = level.doors()[size_t(lets_)];
+                which_ = lets_, used_at_ = icon_, door_.begin({d.hinge, d.latch, d.up, d.way});
             }
         }
         Swing::Hand holds[2];
@@ -397,7 +409,7 @@ private:
         for (int h = 0; h < 2; h++) if (hands[h].is) away = std::min(away, door ? door_.away(hands[h].at) : gr::length(lever_.bar() - hands[h].at));
         for (int h = 0; h < 2; h++) if (door ? door_.takes(h) : lever_.takes(h)) away = 0;
         cue_.frame(dt, door || bar, away);
-        if (const int shines = door ? 2 : bar ? 1 : 0; shines != std::exchange(shines_, shines)) std::printf("moment: %s, %.1f m off\n", shines == 2 ? "a door shines" : shines ? "a lever shines" : "neither lever nor door shines", double(gr::length(eye - shape_.hinge)));
+        if (const int shines = door ? 2 : bar ? 1 : 0; shines != std::exchange(shines_, shines)) std::printf("moment: %s, %.1f m off\n", shines == 2 ? "a door shines" : shines ? (shape_.half < Lever::Shape{}.half ? "half a lever shines" : "a lever shines") : "neither lever nor door shines", double(gr::length(eye - shape_.hinge)));
         level.cue_at[3] = 0;
         const bool lit = cue_.now() > 0;
         if (lever_.moved() || (lit && !door_.on())) for (const int place : lever_places_) {
@@ -643,6 +655,7 @@ private:
     Cue cue_;
     bool suited_ = false;
     Lever::Shape shape_;
+    int lets_ = -1; // the door that it lets go
     std::vector<int> lever_places_;
     bool pulls_ = false;     // try_lever
     float pulled_ = 0;       // seconds more in which the game may take what a lever does

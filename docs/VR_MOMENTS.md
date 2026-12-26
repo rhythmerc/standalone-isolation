@@ -105,7 +105,8 @@ the hand is seen round the bar wherever the real one is. Let go of early it goes
 A hand feels it, too, as it comes within reach of a lever or a door, as it takes hold, every 15 degrees, and at a door's stop. And it is heard: the game's own sounds for its animation of the same, begun
 by their events' names as the hand does each part (`tools/recomp/runtime/sounds.c`): the hand on the lever, the lever pulled, a locker's door.
 
-The lockers for a space suit have one: CLOSE at the top, OPEN at the bottom. Getting out of a suit takes two steps, as it does in the game's own animation: the lever down lets go the door on the side where no suit hangs, which springs
+The lockers for a space suit have one: CLOSE at the top, OPEN at the bottom. It is two half bars on one hinge, one for each bay, and only one of them is asked for: the one on the side of the door that this pull opens
+(in a suit the bay that has none, else the one that has). That half alone shines, is taken and moves. Getting out of a suit takes two steps, as it does in the game's own animation: the lever down lets go the door on the side where no suit hangs, which springs
 ajar by 3 degrees, the middle of its free edge shining, as it has no handle; and that is swung open, taken anywhere along that edge (`src/viewer/swing.h`). It goes with the hand and swings on with the speed it had when it is let go: thrown, all the way to its stop. Past 46 degrees, once it has slowed down (1.6 s at most), the game is told. Whoever walks off (3.5 m)
 finds both as they were. Getting into one is the lever alone still: not reached yet. The game's own go at it (a camera of its own for 4.5 seconds as she gets out of the suit, 13 and more as she gets into
 one; black; and she stands there) is not seen: the eyes shut as the lever is down, the game hurries through it, and they open 0.9 seconds later,

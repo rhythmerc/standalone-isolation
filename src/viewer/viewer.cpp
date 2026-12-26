@@ -1823,7 +1823,7 @@ int main(int argc, char** argv) try {
                 for (int i = 0; i < 100; i++) {
                     Moments::Hand hands[2];
                     const float comes = std::max(0.3f - float(i) * 0.02f, 0.0f), a = shape.rest + std::clamp(float(i - 25) / 60, 0.0f, 1.0f) * std::max(to, 0.0f) * 0.0174533f;
-                    const gr::Vec3 at = l->hinge + (l->up * std::cos(a) + l->out * std::sin(a)) * shape.reach + l->out * comes;
+                    const gr::Vec3 at = l->hinge + (l->up * std::cos(a) + l->out * std::sin(a)) * shape.reach + l->out * comes + l->side * std::clamp(gr::dot(moments.pull().bar() - l->hinge, l->side), -0.1f, 0.1f);
                     hands[1] = {true, {at, gr::cross(ahead, thumb), ahead * -1.0f, thumb * -1.0f}};
                     hands[1].from = at, hands[1].along = ahead, hands[1].grip = i > 18 && to >= 0 ? 1.0f : 0.0f;
                     moments.scene(said, none, comfort);

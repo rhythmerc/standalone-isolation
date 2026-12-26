@@ -131,12 +131,15 @@ int guest_around(uint64_t to, void (*before_it)(void), void (*after_it)(void)) {
 uint64_t guest_first(void) { return here ? here->rdi : 0; }
 int guest_instead(uint64_t to, void (*other)(void)) { return hook(to, other, NULL, 1); }
 void dispatch(CPU* c, uint64_t to);
+static float first_floats[2]; // what the next call has in its first two registers for them
+void guest_floats(float a, float b) { first_floats[0] = a, first_floats[1] = b; }
 uint64_t guest_call_with(uint64_t to, const uint64_t with[8]) { // from such a one of ours only, on the game's stack below what is in use
     if (!here) return 0;
     CPU c = *here;
     const CPU* const outer = here;
     c.rdi = with[0], c.rsi = with[1], c.rdx = with[2], c.rcx = with[3], c.r8 = with[4], c.r9 = with[5];
     c.rsp = (c.rsp - 256) & ~15ull;
+    memcpy(&c.xmm[0], &first_floats[0], 4), memcpy(&c.xmm[1], &first_floats[1], 4), first_floats[0] = first_floats[1] = 0;
     uint64_t* const stack = (uint64_t*)(uintptr_t)(c.rsp -= 24);
     stack[0] = 0, stack[1] = with[6], stack[2] = with[7];
     dispatch(&c, to);

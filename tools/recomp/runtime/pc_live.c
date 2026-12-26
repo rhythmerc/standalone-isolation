@@ -19,6 +19,12 @@ static void says(const PcSays* what) {
 OUT void game_head(const LiveHead* head) { PcSays s = {.kind = PC_HEAD}; s.is.head = *head, says(&s); }
 OUT void game_jump(const char* level, const char* start) { PcSays s = {.kind = PC_JUMP}; snprintf(s.is.names[0], 64, "%s", level), snprintf(s.is.names[1], 64, "%s", start), says(&s); }
 OUT void game_sound(const char* event) { PcSays s = {.kind = PC_SOUND}; snprintf(s.is.names[0], 64, "%s", event), says(&s); }
+OUT void player_pad(const int16_t* axes, uint32_t buttons) { // (told as it changes alone)
+    static PcSays last;
+    PcSays s = {.kind = PC_PAD};
+    memcpy(s.is.pad.axes, axes, sizeof s.is.pad.axes), s.is.pad.buttons = buttons;
+    if (memcmp(&s, &last, sizeof s)) last = s, says(&s);
+}
 static int all_of(void* data, size_t size) {
     for (char* p = data; size;) { const ssize_t n = recv(game, p, size, 0); if (n <= 0) return 0; p += n, size -= (size_t)n; }
     return 1;

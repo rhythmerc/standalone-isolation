@@ -223,3 +223,36 @@ walls beside it hold, and walking past does not make her crouch.
 
 Fields of the player: `+0x2B3` crouched, `+0x2B8` in a vent, `+0x26B` falls, `+0x26F` climbs, `+0x270` in a climb of the game's own, `+0x70` where her body is.
 Its mover: one of 0x4086F80 (0xF8 bytes each): `+0` whose, `+0x18` its Havok body, `+0xD4` the state and shape, `+0xE4` the layer.
+
+## What she carries: flares, and the wheel to choose them
+
+Looked into on 2026-12-26 for flares held in the hand; none of it is built yet. All of it was seen working in the second level on the PC, by calling the
+game's functions (`runtime/pc_probe.c`), but for what is said to be open.
+
+`W` = `*0x4024F60`; her inventory `I` = `*(W+0x88)`; the kinds of items `*(W+0x80)`; `0xBEEEB0(items, "flare", 0)` is an item by its name.
+
+| what | where |
+| --- | --- |
+| slots | 34 of 0x20 from `I+0x68`: the item, +0x10 how many |
+| the item in her hand | `I+0x5110`, and `I+0x50E0`; `I+0x50E8` its entity in the world |
+| a flare | +0xA8 it burns; +0xAC seconds left (float, from 120); +0x90 what it is once thrown |
+| how many she has | `0xBBE500(I, item)` |
+| put into her pockets | `0xC20020(I, item, count, ...)` |
+| into her hand | `0xC1F860(I, slot)`: the slot's number, not the item's. The wheel calls this one too |
+| lit | `0xBC1680(I)`: one fewer, +0xA8 set, sparks and light. What X does on the pad |
+| where it is held | `0xBBF550(I, float[3])` |
+| into the world, burning | `0xC06550(M, seconds, seconds, M+8+0x18*n, *(item+0x90), rows, velocity)` and then its entity's `place_item`, as `0xC070D0` does; `M` = `*0x4024C80`, 128 of them |
+
+- **A throw can be the hand's own.** `0xC06550` takes a place (three rows of four) and a velocity in metres a second, and the game's physics do the rest. With
+  2 m/s aside and 3 up it rose 0.4 m, fell, and lay still on the floor 1.5 m below. No aiming, no animation. The game's own way (`0xC1EB00`, for a burning flare that
+  is changed for something else) is the same with a velocity of nothing.
+- **Unlit ones** have no such way: put down, one is a thing to be picked up (`0xC131E0`), which has no velocity. The viewer's own loose things (docs/VR_MOMENTS.md) can carry it
+  until it lies still.
+- **Seen in the hand.** The held flare is `WEAPONS\FLARE\BASE\BASE_DISPLAY`, lit it has `FLARE_VFX\FLARE_DEBRIS` as well. The renderer has no place for either ("no place left for it"): names for
+  `add_spares`, not tried. The game holds it at its own idea of her hand; the model, its light and its sparks all have to be moved to the real one. **Open**, and the part most likely to
+  take time.
+- **The wheel** is the interface's layer `radial_menu` (`0xCAA230(*0x4088C90, name)`): +0x18 it is up, +0x193 it may be, +0x1B0 the entry it is at. B held on the pad has it up, and it closes when B is let
+  go. The game goes on meanwhile and she can walk. It is drawn into a texture of its own (1270x619 for a picture of 1280x720; 1905x929 for 1080 rows, by that measure) that is
+  then drawn onto the picture, as the prompt and the health are (docs/QUEST.md), so it can be shown at the hand the same way. The entries lie about its middle; what is at the left is
+  the chosen thing's panel, which a square cut from the middle leaves out. Seen with flares alone in it: where the others lie is not known yet.
+- **The hint** ("light it") should go once she has ever lit one. That is known from +0xA8 whichever way it is lit. The game's saves have no room of ours; the viewer's own settings do.

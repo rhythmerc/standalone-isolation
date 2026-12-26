@@ -785,7 +785,7 @@ bool LevelRenderer::box_of(const std::vector<int>& places, gr::Vec3& low, gr::Ve
     return high.x > low.x;
 }
 
-// The lockers for a space suit: a bar on two arms, which go through their own middle, its hinge. It is of two halves, side by side.
+// The lockers for a space suit: a bar on two arms, which go through their own middle, its hinge. It is of two halves, side by side, one for the suit on either side: each is a lever of its own.
 void LevelRenderer::find_levers(const Level& level) {
     for (size_t i = 0; i < level.placements.size(); i++) {
         const Placement& p = level.placements[i];
@@ -799,7 +799,7 @@ void LevelRenderer::find_levers(const Level& level) {
         Pull* of = nullptr;
         for (Pull& l : levers_) if (gr::length(l.hinge - at) < 0.01f) of = &l;
         if (!of) levers_.push_back({{}, at, gr::normalize({r[0], r[4], r[8]}), gr::normalize({r[1], r[5], r[9]}), gr::normalize({r[2], r[6], r[10]}) * -1.0f}), of = &levers_.back();
-        of->places.push_back(int(i));
+        of->places.push_back(int(i)), of->middles.push_back((low.x + high.x) / 2);
         of_phone_[i] = true; // (as the phones: blue for a hand, never the game's orange)
     }
     // And their doors, one to either side of a lever: a shell with the hinge at its own place and two latches at its free edge, and what goes with it (panes, lamps).

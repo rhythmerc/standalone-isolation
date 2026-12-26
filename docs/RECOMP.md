@@ -200,3 +200,7 @@ our threads make it wider is not known.
 `viewer --game <folder>` loads, and the two speak through that socket. The game's own drawing is left out (`ISO_DRAWS` brings it back), so it needs no graphics
 card: Xvfb with Mesa's software drawing, 1280x720. The viewer runs in Monado with its null compositor and simulated headset, takes orders from a file
 (`--orders`: go here, pull that lever) and writes where she is each frame (`--trace`). From nothing to the second level's first vent takes 85 s.
+The game has a controller there too: the viewer's pad (`press` among the orders) through SDL's functions, which `pc_own.c` answers itself.
+
+`ISO_PROBE=<file>` (`runtime/pc_probe.c`) reads the game's memory and calls its functions while it runs, by lines written to that file; `watch:N` says what moves near her, `draws:N` what
+is drawn into what (and keeps the radial menu's picture beside that file: the game's art, not for the repository).

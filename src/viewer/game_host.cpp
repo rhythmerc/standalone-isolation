@@ -37,6 +37,7 @@ GameHost& GameHost::start(const std::string& libraries, const std::string& playe
         const auto give = reinterpret_cast<void (*)(void*)>(dlsym(player_parts, "player_screen"));
         if (give && screen) give(screen), screen_shown = reinterpret_cast<decltype(screen_shown)>(dlsym(player_parts, "player_screen_shown"));
     }
+    if (!say_pad) say_pad = reinterpret_cast<decltype(say_pad)>(dlsym(library, "player_pad")); // (on the PC it is all one)
     given[0] = "game", given[1] = libraries, given[2] = player;
     pthread_attr_t a;
     pthread_attr_init(&a);
