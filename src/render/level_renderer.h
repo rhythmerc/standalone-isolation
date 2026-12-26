@@ -47,7 +47,7 @@ struct Missing {
     int family = 0;               // -1: its material is not one of the level's own
     const char* what = "";        // the family's name and what is known of it
     bool placeless = false;       // the game made it as it went, and there was no place left for it: always New
-    std::set<uint64_t> features;  // of its shaders
+    std::map<uint64_t, std::unordered_map<uint64_t, gr::Vec3>> features; // of its shaders, and the objects with each
     std::map<std::string, int> models; // whose they are, and how many of each
     std::unordered_map<uint64_t, gr::Vec3> at; // each object: where it was last
     float nearest = 1e9f;         // it was to the eyes, metres: missing_near
@@ -184,8 +184,8 @@ private:
     void swap_parts(const LivePart* parts, uint32_t count);
 
     // A system of particles (particles.cpp): what its shaders are told (particles.glsl), and one of them in the level.
-    struct ParticleSystem { float rows[12], time[4], life[4], size[4], shape[4], area[4], launch[4], fall[4], turn[4], near[4], frames[4], wind[4], middle[4], across[4], upward[4], grid[4]; Sint32 cells[4]; float look[4], tint[4], more[4], around[4], flow[4]; };
-    struct Particles { ParticleSystem is; SDL_GPUTexture *picture, *flow; Uint32 count; bool laid; }; // laid: moved by the processor
+    struct ParticleSystem { float rows[12], time[4], life[4], size[4], shape[4], area[4], launch[4], fall[4], turn[4], near[4], frames[4], wind[4], middle[4], across[4], upward[4], grid[4]; Sint32 cells[4]; float look[4], tint[4], more[4], around[4], flow[4], tint_mid[4], tint_end[4], speeds[4], sway[4], swing[4], bounds[4], ramp[4], far[4], kind[4]; };
+    struct Particles { ParticleSystem is; SDL_GPUTexture *picture, *flow, *ramp; Uint32 count; bool laid, upright; }; // laid: moved by the processor; upright: faces the eyes, but only about the vertical
     struct Emitter { int renderable; float rows[12], numbers[24]; Uint32 first = 0, count = 0; }; // (which of puffs_)
     void find_particles(gr::Uploader& up, const Level& level);
     bool follow_particles(const LiveObject& object);
@@ -296,7 +296,7 @@ private:
     void find_levers(const Level& level);
     void add_spares(Level& level);
     void note(const LiveObject& o); // into missing_, if there is something of it that is not drawn
-    std::map<std::pair<int, bool>, Missing> missing_;
+    std::map<std::pair<int, int>, Missing> missing_;
     std::set<std::tuple<uint32_t, uint32_t, bool>> judged_;
     size_t spares_from_ = 0; // the placements from here on are for what the game makes as it goes
     bool box_of(const std::vector<int>& places, gr::Vec3& low, gr::Vec3& high) const; // in the first one's own space, metres

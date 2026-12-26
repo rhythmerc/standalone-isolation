@@ -16,10 +16,11 @@ layout(location = 0) in float a_seed;
 #endif
 layout(set = 1, binding = 1) uniform Views { mat4 view_proj[2]; };
 PARTICLES(set = 1);
+#define LAMP_SHADOWS (kind.z > 0.5)
 #include "light_by.glsl"
 layout(location = 0) out vec4 v_color;
 layout(location = 1) out vec4 v_uv; // in this picture of its film and in the next
-layout(location = 2) out float v_mix;
+layout(location = 2) out vec2 v_mix; // how much of the next one; its age (s)
 layout(location = 3) out float v_depth;
 layout(location = 4) flat out int v_view;
 
@@ -32,7 +33,7 @@ void main() {
     const int view = 0;
 #endif
     const vec2 corner = vec2(gl_VertexIndex & 1, gl_VertexIndex >> 1);
-    v_color = vec4(0.0), v_uv = vec4(0.0), v_mix = v_depth = 0.0, v_view = view;
+    v_color = vec4(0.0), v_uv = vec4(0.0), v_mix = vec2(0.0), v_depth = 0.0, v_view = view;
     gl_Position = vec4(0.0, 0.0, -1.0, 1.0);
     // Its random numbers, as the game has each.
     const float own = time.z;
@@ -47,8 +48,9 @@ void main() {
     if (part <= 0.0 || part >= 1.0) return;
 #else
     // How far through its life it is: one begins as the one before ends, but none after the system's end.
-    const float whole = mix(life.x, life.y, c.x), first = b.z * whole, since = time.x - first;
-    if (since <= 0.0 || floor((time.y - first) / whole) * whole + first <= time.x) return;
+    const bool once = mod(swing.w, 2.0) > 0.5;
+    const float whole = mix(life.x, life.y, c.x), first = once ? 0.0 : b.z * whole, since = time.x - first;
+    if (since <= 0.0 || (once ? since >= whole : floor((time.y - first) / whole) * whole + first <= time.x)) return;
     const float part = fract(since / whole), t = part * whole;
 #endif
     const float big = mix(mix(size.x, size.y, c.y), mix(size.z, size.w, c.y), part);
@@ -60,36 +62,59 @@ void main() {
 #else
     vec3 from;
     const vec2 about = vec2(sin(b.x * kRound), cos(b.x * kRound));
-    if (area.w > 2.5) from = (a.xyz - 0.5) * area.xyz;
+    if (area.w > 3.5) from = (a.xyz - 0.5) * area.xyz;
     else if (area.w > 1.5) {
         const float up = 2.0 * c.y - 1.0, left = 1.0 - a.x;
-        from = vec3(about * sqrt(max(1.0 - up * up, 0.0)), up) * area.xyz * (1.0 - left * left * left);
+        from = vec3(about * sqrt(max(1.0 - up * up, 0.0)), up) * area.xyz * (area.w > 2.5 ? 1.0 : 1.0 - left * left * left);
     } else from = vec3(about * area.xy * (area.w > 0.5 ? 1.0 : 1.0 - (1.0 - a.x) * (1.0 - a.x)), (a.z - 0.5) * area.z);
     vec3 at = from * turned + vec3(row0.w, row1.w, row2.w);
     const float pull = mix(fall.x, fall.y, b.y);
     vec3 goes = wind.xyz * (2.0 * t) - vec3(0.0, 2.0 * pull * t, 0.0);
     if (launch.w > 0.5) {
         const float round_ = (a_seed * 16.0 + own) * kRound, straight = 1.0 - 2.0 * mix(fall.z, fall.w, a.z), slowed = t * launch.z + 1.0;
-        const vec3 thrown = vec3(vec2(sin(round_), cos(round_)) * sqrt(max(1.0 - straight * straight, 0.0)), straight) * turned * mix(launch.x, launch.y, a.w);
-        at += thrown * (t / slowed);
-        goes += thrown / (slowed * slowed);
+        vec3 way = vec3(vec2(sin(round_), cos(round_)) * sqrt(max(1.0 - straight * straight, 0.0)), straight);
+        if (swing.w > 1.5) { // out from where it begins: what turns the z axis that way turns this
+            const vec3 out_ = normalize(area.w > 1.5 ? from : vec3(from.xy, 0.0)), about_ = vec3(-out_.y, out_.x, 0.0);
+            way = way * out_.z + cross(about_, way) + about_ * (dot(about_, way) / max(1.0 + out_.z, 1e-3));
+        }
+        way = way * turned;
+        if (launch.w > 1.5) { // from the first speed to the second in half its life, to the third in the rest
+            const vec3 at_ = vec3(mix(launch.x, launch.y, a.w), mix(speeds.x, speeds.y, a.w), mix(speeds.z, speeds.w, a.w));
+            const float early = min(2.0 * part, 1.0), late = max(2.0 * part - 1.0, 0.0), a_half = 0.5 * whole;
+            at += way * (a_half * (early * mix(at_.x, 0.5 * (at_.x + at_.y), early) + late * mix(at_.y, 0.5 * (at_.y + at_.z), late)));
+            goes += way * (part < 0.5 ? mix(at_.x, at_.y, early) : mix(at_.y, at_.z, late));
+        } else {
+            const vec3 thrown = way * mix(launch.x, launch.y, a.w);
+            at += thrown * (t / slowed);
+            goes += thrown / (slowed * slowed);
+        }
     } else goes.y += 2.0 * a.y;
     at += wind.xyz * (t * t) - vec3(0.0, pull * t * t, 0.0);
 
 #endif
-    const float far = distance(at, middle.xyz);
-    float seen = 1.0 - clamp((far - 0.9 * shape.y) / (0.1 * shape.y), 0.0, 1.0);
-    if (near.y > 0.0) seen *= clamp((far - near.z) / (near.y - near.z), 0.0, 1.0);
+    const float away = distance(at, middle.xyz);
+    float seen = far.w > 0.5 ? 1.0 : 1.0 - clamp((away - 0.9 * shape.y) / (0.1 * shape.y), 0.0, 1.0);
+    if (near.y > 0.0) seen *= clamp((away - near.z) / (near.y - near.z), 0.0, 1.0);
     seen *= part < shape.z ? part / shape.z : part >= shape.w ? (1.0 - part) / (1.0 - shape.w) : 1.0;
+    if (tint_mid.w > 0.5) {
+        const vec3 along = across.w > 0.5 && across.w < 2.5 ? vec3(row0.z, row1.z, row2.z) : goes;
+        const float ahead = clamp(abs(dot(normalize(along), normalize(middle.xyz - at))) - 0.5, 0.0, 1.0);
+        seen *= (1.0 - 2.0 * ahead) * (1.0 - 2.0 * ahead);
+    }
     if (seen < 0.005) return;
 
     vec2 put = corner;
     if (upward.w > 0.5 && fract(c.x + a.y) > 0.5) put.x = 1.0 - put.x;
     if (upward.w > 1.5 && fract(b.x + a.y) > 0.5) put.y = 1.0 - put.y;
-    put = vec2((put.x - 0.5) * shape.x, put.y - 0.5 - 0.5 * frames.w);
+    put = vec2((put.x - 0.5 - 0.5 * swing.z) * shape.x, put.y - 0.5 - 0.5 * frames.w);
+    if (swing.y != 0.0 || sway.y != 0.0) {
+        const vec3 k = fract(a_seed * vec3(7817.0, 4157.0, 5137.0) - own);
+        put += mix(sway.x, sway.y, k.x);
+        put.x += sin(part * mix(sway.z, sway.w, k.y) * kRound) * mix(swing.x, swing.y, k.z);
+    }
     vec3 x, y;
-    if (across.w < 0.5) { // drawn out along its way
-        y = goes;
+    if (across.w < 0.5 || across.w > 2.5) { // along its way, by its speed drawn out or not
+        y = across.w < 0.5 ? goes : goes * inversesqrt(max(dot(goes, goes), 1e-12));
         x = cross(goes, middle.xyz - at);
         x *= inversesqrt(max(dot(x, x), 1e-12));
     } else {
@@ -98,14 +123,19 @@ void main() {
         const float spin = near.w * a.w * kRound + t * (mix(turn.x, turn.y, b.w) + (turn.z + turn.w * (2.0 * b.w - 1.0)) / (1.0 + t * near.x));
         put = vec2(put.x * cos(spin) - put.y * sin(spin), put.y * cos(spin) + put.x * sin(spin));
     }
-    gl_Position = view_proj[view] * vec4(at - (x * put.x + y * put.y) * big, 1.0);
+    vec3 place = at - (x * put.x + y * put.y) * big;
+    if (far.w > 0.5) place = middle.xyz + normalize(place - far.xyz) * 1900.0; // (short of the farthest there is)
+    gl_Position = view_proj[view] * vec4(place, 1.0);
     v_depth = gl_Position.z;
-    v_color = vec4((more.x > 0.5 ? (light_at(at) + light_around(around)) * middle.w : vec3(1.0)) * tint.rgb * mix(life.z, life.w, part), seen);
+    const vec3 hue = tint_end.w <= 0.0 ? mix(tint.rgb, tint_end.rgb, part) : part < tint_end.w ? mix(tint.rgb, tint_mid.rgb, part / tint_end.w)
+                   : mix(tint_mid.rgb, tint_end.rgb, (part - tint_end.w) / max(1.0 - tint_end.w, 1e-3));
+    v_mix.y = t;
+    v_color = vec4((more.x > 0.5 ? light_at(at) * middle.w + light_around(around) : vec3(1.0)) * hue * mix(life.z, life.w, part), seen);
     v_uv = vec4(corner, corner);
     if (frames.x > 0.5) {
         const float through = more.z > 0.5 ? floor(fract(a.x + c.y) * frames.x) : frames.x * part * frames.z, now = floor(through), wide = floor(frames.x / frames.y);
         const vec2 k = mod(vec2(now, now + 1.0), frames.x), row = floor(k / wide), column = k - row * wide;
         v_uv = vec4((corner.x + column.x) / wide, (corner.y + row.x) / frames.y, (corner.x + column.y) / wide, (corner.y + row.y) / frames.y);
-        v_mix = through - now;
+        v_mix.x = through - now;
     }
 }

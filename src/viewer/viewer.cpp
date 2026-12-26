@@ -159,6 +159,7 @@ Options read_options(int argc, char** argv) {
         else if (a == "--torch-map") { const int side = std::atoi(next()); o.shadows.torch_side = side < 768 ? 512 : side < 1536 ? 1024 : 2048; }
         else if (a == "--shadow-filter") { const std::string how = next(); if (how != "sharp" && how != "soft") throw std::runtime_error("--shadow-filter sharp or soft"); o.shadows.filter = how == "soft"; }
         else if (a == "--no-particles") o.effects.particles = false;
+        else if (a == "--no-smoke-shadows") o.effects.smoke_shadows = false;
         else if (a == "--no-fog") o.effects.fog = false;
         else if (a == "--no-shafts") o.effects.shafts = false;
         else if (a == "--no-clothes") o.effects.clothes = false;
@@ -1274,10 +1275,13 @@ int tell_missing(LevelRenderer& level, const Options& o) {
         std::sort(models.rbegin(), models.rend());
         for (size_t i = 0; i < models.size() && i < 12; i++) std::printf("          %5d  %s\n", models[i].first, models[i].second.c_str());
         if (models.size() > 12) std::printf("                 and %zu more models\n", models.size() - 12);
-        std::printf("          features");
-        size_t told = 0;
-        for (const uint64_t f : m.features) if (told++ < 6) std::printf(" %llx", static_cast<unsigned long long>(f));
-        std::printf("%s\n", told > 6 ? " ..." : "");
+        std::vector<std::pair<size_t, uint64_t>> features;
+        for (const auto& [which, of] : m.features) features.push_back({of.size(), which});
+        std::sort(features.rbegin(), features.rend());
+        for (size_t i = 0; i < features.size() && i < 60; i++) {
+            const gr::Vec3 at = m.features.at(features[i].second).begin()->second;
+            std::printf("          features %llx, %zu things, one at %.1f %.1f %.1f\n", static_cast<unsigned long long>(features[i].second), features[i].first, double(at.x), double(at.y), double(at.z));
+        }
     }
     std::printf("missing: %zu kinds, %zu of them new, in %zu frames of %s\n", level.missing().size(), news, frames, o.level.filename().string().c_str());
     return news ? 2 : 0;

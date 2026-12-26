@@ -1,5 +1,5 @@
 // The game's particles (CA_PARTICLE): those its GPU moves by itself, and those its processor moves, which come laid out (LivePuff). They add light,
-// or hide what is behind them as smoke does, and lie one of three ways. docs/RENDERER.md, "Particles".
+// or hide what is behind them as smoke does, and lie one of six ways. docs/RENDERER.md, "Particles".
 #include "render/level_renderer.h"
 
 #include "render/shaders/spirv/particles_frag.h"
@@ -18,15 +18,22 @@
 namespace iso {
 namespace {
 // The features' numbers (CathodeLib's ShaderTypes.cs), and those that are drawn here: a system with any other is left out.
-enum Feature { LowRes = 1, Looping = 3, AnimatedAlpha = 4, FlipX = 5, FlipY = 6, Facing = 10, Flat = 14, Along = 15, Stretched = 16, Hiding = 18, Additive = 20, LitSystem = 25, LitEach = 26, Processor = 27, DepthTest = 30, Launched = 32, Rim = 34,
-               Box = 36, Ball = 37, Disc = 38, Tinted = 40, RandomTurn = 44, NearFade = 46, Animated = 47, OnePicture = 50, FilmBlend = 51, Soft = 52, Flow = 59, Ambient = 62 };
+enum Feature { LowRes = 1, Looping = 3, AnimatedAlpha = 4, FlipX = 5, FlipY = 6, OnAxisFade = 8, Facing = 10, Upright = 11, Horizontal = 13, Flat = 14, Along = 15, Stretched = 16, Hiding = 18, AlphaRef = 19, Additive = 20, Premultiplied = 21,
+               LitSystem = 25, LitEach = 26, Processor = 27, DepthTest = 30, Speeds = 31, Launched = 32, Rim = 34, FromSurface = 35, Box = 36, Ball = 37, Disc = 38, Tinted = 40, MiddleTint = 41, RandomTurn = 44, NearFade = 46, Animated = 47,
+               OnePicture = 50, FilmBlend = 51, Soft = 52, SoftBeyond = 53, Sways = 54, Bounds = 55, Ramp = 56, RampAlpha = 57, RampDown = 58, Flow = 59, Sky = 60, Ambient = 62 };
 constexpr uint64_t bit(int k) { return uint64_t(1) << k; }
-constexpr uint64_t kNeeded = bit(DepthTest), kWays = bit(Facing) | bit(Flat) | bit(Along) | bit(Stretched), kBlends = bit(Hiding) | bit(Additive);
-constexpr uint64_t kKnown = kNeeded | kWays | kBlends | bit(0) | bit(LowRes) | bit(Looping) | bit(AnimatedAlpha) | bit(FlipX) | bit(FlipY) | bit(7) | bit(LitSystem) | bit(LitEach) | bit(Processor) | bit(28) /* by cells */ | bit(Launched) | bit(33) /* an area */ |
-                            bit(Rim) | bit(Box) | bit(Ball) | bit(Disc) | bit(39) /* gravity */ | bit(Tinted) | bit(41) /* its middle tint */ | bit(42) /* spread */ | bit(43) /* rotation */ | bit(RandomTurn) | bit(NearFade) | bit(Animated) |
-                            bit(48) /* from any picture */ | bit(49) /* its pictures go round */ | bit(OnePicture) | bit(FilmBlend) | bit(Soft) | bit(Flow) | bit(Ambient);
+// How they lie; Facing with another is that other (the game's shaders are the same with it and without).
+constexpr uint64_t kWays = bit(Upright) | bit(Horizontal) | bit(Flat) | bit(Along) | bit(Stretched), kBlends = bit(Hiding) | bit(AlphaRef) | bit(Additive) | bit(Premultiplied);
+constexpr uint64_t kKnown = kWays | kBlends | bit(Facing) | bit(0) | bit(LowRes) | bit(2) /* drawn early */ | bit(Looping) | bit(AnimatedAlpha) | bit(FlipX) | bit(FlipY) | bit(7) | bit(OnAxisFade) | bit(24) /* "none": nothing */ | bit(LitSystem) | bit(LitEach) |
+                            bit(Processor) | bit(28) /* by cells */ | bit(29) /* a random number of the processor's */ | bit(DepthTest) | bit(Speeds) | bit(Launched) | bit(33) /* an area */ | bit(Rim) | bit(FromSurface) | bit(Box) | bit(Ball) | bit(Disc) |
+                            bit(39) /* gravity */ | bit(Tinted) | bit(MiddleTint) | bit(42) /* spread */ | bit(43) /* rotation */ | bit(RandomTurn) | bit(NearFade) | bit(Animated) | bit(48) /* from any picture */ | bit(49) /* its pictures go round */ |
+                            bit(OnePicture) | bit(FilmBlend) | bit(Soft) | bit(SoftBeyond) | bit(Sways) | bit(Bounds) | bit(Ramp) | bit(RampAlpha) | bit(RampDown) | bit(Flow) | bit(Sky) | bit(Ambient) | bit(63) /* a nearer near plane */;
+bool drawn_here(uint64_t f) {
+    return !(f & ~kKnown) && f & (bit(DepthTest) | bit(Sky)) && std::popcount(f & kBlends) == 1 && (std::popcount(f & kWays) == 1 || (!(f & kWays) && f & bit(Facing)));
+}
 constexpr Uint32 kMostPuffs = 3600;
-constexpr float kSmoke = 0.5f; // (by eye too) and by smoke, which hides what is behind it, and has the light that goes round too
+constexpr float kSmoke = 1; // and smoke, which hides what is behind it: all of it, as in the game
+constexpr float kRoundInSmoke = 0.5f; // and of what goes round, by eye; the game's own number in the second level's first room is a quarter over what this gives
 constexpr float kLight = 0.3f; // how much of the light that comes by a drop sends to the eye: by eye, against the original, added as light (an sRGB target)
 void fail(const char* what) { throw std::runtime_error(std::string("particles: ") + what + ": " + SDL_GetError()); }
 } // namespace
@@ -38,7 +45,7 @@ void LevelRenderer::find_particles(gr::Uploader& up, const Level& level) {
         if (r.material_source || r.model_source || r.material < 0 || r.model < 0 || size_t(r.material) >= materials_.materials.size()) continue;
         const size_t m = size_t(r.material);
         const Shader& s = materials_.shaders[size_t(materials_.materials[m].shader)];
-        if (s.family != 12 || (s.features & kNeeded) != kNeeded || (s.features & ~kKnown) || std::popcount(s.features & kWays) != 1 || std::popcount(s.features & kBlends) != 1 || !(s.features & (bit(Looping) | bit(Processor)))) continue;
+        if (s.family != 12 || !drawn_here(s.features)) continue;
         auto has = [&](int f) { return (s.features & bit(f)) != 0; };
         auto number = [&](size_t parameter, float otherwise) { const float* p = materials_.vertex_parameter(m, parameter, 1); return p ? *p : otherwise; };
         auto pixel = [&](size_t parameter, float otherwise) { const float* p = materials_.parameter(m, parameter, 1); return p ? *p : otherwise; };
@@ -51,29 +58,49 @@ void LevelRenderer::find_particles(gr::Uploader& up, const Level& level) {
         };
         Particles p{};
         p.laid = has(Processor);
-        p.picture = picture(has(Flow) ? 3 : 0), p.flow = has(Flow) ? picture(2) : flat_;
+        p.picture = picture(has(Flow) ? 3 : 0), p.flow = has(Flow) ? picture(2) : flat_, p.ramp = has(Ramp) ? picture(1) : flat_;
         p.count = Uint32(std::clamp(number(3, 0), 0.0f, 1000.0f));
-        if (!p.picture || !p.flow || !p.count) continue;
+        if (!p.picture || !p.flow || !p.ramp || !p.count) continue;
         const Submesh& mesh = level.submeshes[size_t(r.model)];
         if (seeds.empty()) { // the one mesh they all are: four corners each, 8 bytes a corner, with the particle's own number in the third two
             if (mesh.data.size() < 1000 * 32) continue;
             for (size_t i = 0; i < 1000; i++) { int16_t x; std::memcpy(&x, mesh.data.data() + i * 32 + 4, 2); seeds.push_back(float(x) / 32767); }
         }
         ParticleSystem& to = p.is;
-        const float set[][4] = {{number(48, 0), number(49, 0), number(50, 0), has(Box) ? 3.0f : has(Ball) ? 2.0f : has(Rim) ? 1.0f : 0.0f},
-                                {number(45, 0), number(46, 0), number(47, 0), has(Launched) ? 1.0f : 0.0f},
+        const float set[][4] = {{number(48, 0), number(49, 0), number(50, 0), has(Box) ? 4.0f : has(Ball) ? has(Rim) ? 3.0f : 2.0f : has(Rim) ? 1.0f : 0.0f},
+                                {number(45, 0), number(46, 0), number(47, 0), has(Launched) ? 1.0f : has(Speeds) ? 2.0f : 0.0f},
                                 {number(51, 0), number(52, 0), number(57, 0), number(58, 0)},
                                 {number(59, 0), number(60, 0), number(61, 0), number(62, 0)},
                                 {number(65, 0), has(NearFade) ? number(66, 0) : 0.0f, number(67, 0), has(RandomTurn) ? 1.0f : 0.0f},
                                 {has(Animated) ? number(68, 0) : 0.0f, std::max(number(69, 1), 1.0f), number(70, 1), number(28, 0)}};
         std::memcpy(to.area, set, sizeof set);
-        to.across[3] = has(Flat) ? 2.0f : has(Facing) ? 1.0f : 0.0f, to.upward[3] = float(has(FlipX) + has(FlipY));
+        if (has(Speeds) && !has(Launched)) to.launch[0] = number(39, 0), to.launch[1] = number(40, 0), to.launch[2] = 0;
+        p.upright = has(Upright);
+        if (has(Horizontal)) to.across[2] = 1, to.upward[0] = -1;
+        to.across[3] = has(Flat) ? 2.0f : has(Stretched) ? 0.0f : has(Along) ? 3.0f : 1.0f, to.upward[3] = float(has(FlipX) + has(FlipY));
         to.look[2] = pixel(72, 1), to.look[3] = has(AnimatedAlpha);
         const float* const tint = has(Tinted) ? materials_.vertex_parameter(m, 53, 3) : nullptr;
         const float* const ambient = has(Ambient) ? materials_.parameter(m, 94, 3) : nullptr;
         for (int c = 0; c < 3; c++) to.tint[c] = (tint ? tint[c] : 1) * (ambient ? ambient[c] : 1);
-        to.tint[3] = has(Hiding);
-        to.more[0] = (has(LitSystem) || has(LitEach)) && !ambient, to.more[1] = has(Soft) ? std::max(pixel(71, 0), 0.0f) : 0, to.more[2] = has(OnePicture);
+        to.tint[3] = !has(Additive);
+        const float* const last = has(Tinted) ? materials_.vertex_parameter(m, 54, 3) : nullptr;
+        const float* const between = has(Tinted) && has(MiddleTint) ? materials_.vertex_parameter(m, 55, 3) : nullptr;
+        for (int c = 0; c < 3; c++) {
+            const float by = ambient ? ambient[c] : 1;
+            to.tint_end[c] = last ? last[c] * by : to.tint[c], to.tint_mid[c] = between ? between[c] * by : to.tint[c];
+        }
+        to.tint_end[3] = between ? std::clamp(number(56, 0.5f), 0.001f, 1.0f) : 0;
+        to.tint_mid[3] = has(OnAxisFade) && (has(Along) || has(Stretched) || (has(Flat) && has(Facing))); // (its other shaders do not look)
+        const float moves[][4] = {{number(41, 0), number(42, 0), number(43, 0), number(44, 0)},
+                                  {has(Sways) ? number(75, 0) : 0, has(Sways) ? number(76, 0) : 0, has(Sways) ? number(77, 0) : 0, has(Sways) ? number(78, 0) : 0},
+                                  {has(Sways) ? number(79, 0) : 0, has(Sways) ? number(80, 0) : 0, number(27, 0), float(!has(Looping)) + (has(FromSurface) && (has(Launched) || has(Speeds)) && !has(Box) ? 2.0f : 0.0f)},
+                                  {pixel(83, 0), pixel(84, 0), pixel(85, 0), pixel(86, 0)},
+                                  {has(RampAlpha) ? 2.0f : has(Ramp) ? 1.0f : 0.0f, has(Bounds) ? std::max(pixel(81, 1), 1e-3f) : 0, 1 / (std::max(pixel(82, 0), 0.0f) + 1e-6f), has(RampDown) ? std::max(pixel(88, 0), 1e-6f) : 0}};
+        std::memcpy(to.speeds, moves, sizeof moves);
+        const float* const sky = has(Sky) ? materials_.vertex_parameter(m, 93, 3) : nullptr;
+        if (sky) std::copy_n(sky, 3, to.far);
+        to.far[3] = has(Sky), to.kind[0] = has(AlphaRef) ? std::max(pixel(21, 0.5f), 1e-3f) : 0, to.kind[1] = has(Premultiplied);
+        to.more[0] = (has(LitSystem) || has(LitEach)) && !ambient, to.more[1] = has(Soft) ? std::max(pixel(71, 0), 0.0f) * 10 : 0, to.more[3] = has(SoftBeyond) ? std::max(pixel(74, 0), 1e-4f) * 10 : 0, to.more[2] = has(OnePicture);
         if (p.laid) { // (what a system the GPU moves has of these in its own numbers)
             const float whole[3][4] = {{number(14, 1), number(15, 1), number(16, 1), number(17, 1)}, {number(5, 0), number(6, 0), number(7, 0), number(8, 0)}, {number(1, 1), number(2, 1000), number(9, 0.1f), number(10, 0.9f)}};
             std::memcpy(to.life, whole[0], 16), std::memcpy(to.size, whole[1], 16), std::memcpy(to.shape, whole[2], 16);
@@ -108,11 +135,11 @@ void LevelRenderer::make_particle_pipeline(int over, SDL_GPUTextureFormat color,
     for (const bool laid : {false, true}) {
     const bool onto = over == 1 || over == 2;
     const bool small = over == 3;
-    const auto vertex = [&](const auto& one, const auto& both) { return views > 1 ? gpu_.create_shader({both, sizeof both, "", "", "", ""}, true, 1, 2, 3) : gpu_.create_shader({one, sizeof one, "", "", "", ""}, true, 1, 2, 3); };
+    const auto vertex = [&](const auto& one, const auto& both) { return views > 1 ? gpu_.create_shader({both, sizeof both, "", "", "", ""}, true, 4, 2, 3) : gpu_.create_shader({one, sizeof one, "", "", "", ""}, true, 4, 2, 3); };
     SDL_GPUShader* const vs = laid ? vertex(shaders::particles_vert_laid_spv, shaders::particles_vert_laid_multiview_spv) : vertex(shaders::particles_vert_spv, shaders::particles_vert_multiview_spv);
-    SDL_GPUShader* const fs = onto ? gpu_.create_shader({shaders::particles_frag_over_spv, sizeof shaders::particles_frag_over_spv, "", "", "", ""}, false, 4, 2, 0)
-                            : small ? gpu_.create_shader({shaders::particles_frag_small_spv, sizeof shaders::particles_frag_small_spv, "", "", "", ""}, false, 4, 2, 0)
-                                    : gpu_.create_shader({shaders::particles_frag_spv, sizeof shaders::particles_frag_spv, "", "", "", ""}, false, 3, 1, 0);
+    SDL_GPUShader* const fs = onto ? gpu_.create_shader({shaders::particles_frag_over_spv, sizeof shaders::particles_frag_over_spv, "", "", "", ""}, false, 5, 2, 0)
+                            : small ? gpu_.create_shader({shaders::particles_frag_small_spv, sizeof shaders::particles_frag_small_spv, "", "", "", ""}, false, 5, 2, 0)
+                                    : gpu_.create_shader({shaders::particles_frag_spv, sizeof shaders::particles_frag_spv, "", "", "", ""}, false, 4, 1, 0);
     if (!vs || !fs) fail("a shader");
     const SDL_GPUVertexBufferDescription buffer{0, laid ? Uint32(sizeof(LivePuff)) : 4, SDL_GPU_VERTEXINPUTRATE_INSTANCE, 0};
     const SDL_GPUVertexAttribute seed{0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT, 0};
@@ -183,19 +210,22 @@ void LevelRenderer::gather_particles(SDL_GPUCommandBuffer* cmd, const Views& vie
         const gr::Vec3 at{e.rows[3], e.rows[7], e.rows[11]};
         const float away = gr::length(at - middle);
         ParticleSystem s = p.is;
-        if (away > (p.laid ? s.shape[1] : n[5]) + 4) continue;
+        const bool sky = s.far[3] > 0;
+        if (!sky && away > (p.laid ? s.shape[1] : n[5]) + 4) continue;
         std::memcpy(s.rows, e.rows, sizeof s.rows);
         const float set[][4] = {{float(since), float(whole), n[2], float(std::fmod(now, 1000.0))}, {n[16], n[17], n[18], n[19]}, {n[8], n[9], n[10], n[11]}, {n[4], n[5], n[6], n[7]}};
         std::memcpy(s.time, set, p.laid ? sizeof set[0] : sizeof set);
         if (!p.laid) std::copy_n(n + 20, 3, s.wind);
         s.middle[0] = middle.x, s.middle[1] = middle.y, s.middle[2] = middle.z, s.middle[3] = s.tint[3] > 0 ? kSmoke : kLight;
-        if (s.across[3] == 1) {
+        if (s.across[3] == 1 && s.upward[0] == 0) { // (a level one says how it lies itself)
             const gr::Vec3 to = gr::normalize(middle - at), x = gr::normalize(gr::cross({0, 1, 0}, to)), y = gr::cross(to, x);
             s.across[0] = x.x, s.across[1] = x.y, s.across[2] = x.z, s.upward[0] = y.x, s.upward[1] = y.y, s.upward[2] = y.z;
+            if (p.upright) s.upward[0] = 0, s.upward[1] = 1, s.upward[2] = 0;
         }
         std::copy_n(grid_, 4, s.grid), std::copy_n(grid_size_, 4, s.cells);
         round_of(s.around, id | uint64_t(1) << 62, at, s.tint[3] > 0 && s.more[0] > 0);
-        shown_particles_.push_back({&p, s, p.laid ? e.first : 0, p.laid ? e.count : p.count, away});
+        s.around[3] *= kRoundInSmoke, s.kind[2] = effects.smoke_shadows;
+        shown_particles_.push_back({&p, s, p.laid ? e.first : 0, p.laid ? e.count : p.count, sky ? 1e6f : away});
     }
     std::stable_sort(shown_particles_.begin(), shown_particles_.end(), [](const ShownParticles& a, const ShownParticles& b) { return a.away > b.away; });
 }
@@ -213,8 +243,8 @@ void LevelRenderer::draw_particles(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass*
     const gr::Mat4 matrices[2] = {views.view_proj[0], views.view_proj[views.count > 1 ? 1 : 0]};
     SDL_GPUBuffer* const storage[3] = {lights_, cells_, lists_};
     SDL_BindGPUVertexStorageBuffers(pass, 0, storage, 3);
-    const SDL_GPUTextureSamplerBinding round{bounce_ ? bounce_->light() : gpu_.white_texture(), gpu_.sampler(true, true, true)};
-    SDL_BindGPUVertexSamplers(pass, 0, &round, 1);
+    const SDL_GPUTextureSamplerBinding lit[4] = {{bounce_ ? bounce_->light() : gpu_.white_texture(), gpu_.sampler(true, true, true)}, {maps_->lamps(), maps_->sampler()}, {maps_->torch(), maps_->sampler()}, {gobos_, gpu_.sampler(false, false)}};
+    SDL_BindGPUVertexSamplers(pass, 0, lit, 4);
     SDL_PushGPUVertexUniformData(cmd, 1, matrices, sizeof matrices);
     const SDL_GPUTextureSamplerBinding tone = grade();
     SDL_BindGPUFragmentSamplers(pass, over ? 3 : 2, &tone, 1);
@@ -229,6 +259,8 @@ void LevelRenderer::draw_particles(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass*
         s.look[0] = look_.exposure, s.look[1] = look_.srgb_target;
         const SDL_GPUTextureSamplerBinding t[2] = {{p->picture, gpu_.sampler(false, false)}, {p->flow, gpu_.sampler(false, false)}};
         SDL_BindGPUFragmentSamplers(pass, 0, t, 2);
+        const SDL_GPUTextureSamplerBinding ramp{p->ramp, gpu_.sampler(true, true)};
+        SDL_BindGPUFragmentSamplers(pass, over ? 4 : 3, &ramp, 1);
         SDL_PushGPUFragmentUniformData(cmd, 0, &s, sizeof s);
         SDL_PushGPUVertexUniformData(cmd, 0, &s, sizeof s);
         SDL_DrawGPUPrimitives(pass, 4, count, 0, first);

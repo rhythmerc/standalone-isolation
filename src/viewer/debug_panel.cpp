@@ -184,7 +184,7 @@ bool DebugPanel::draw(Display& d, const Facts& facts, const Pointer& pointer, in
         ImGui::PopID();
         ImGui::TextDisabled("(water, maps, small things)");
     } else if (tab_ == 3) {
-        const std::tuple<const char*, const char*, bool*> all[] = {{"Water, smoke", "", &d.effects.particles}, {"Fog", "", &d.effects.fog}, {"Light shafts", "", &d.effects.shafts},
+        const std::tuple<const char*, const char*, bool*> all[] = {{"Water, smoke", "", &d.effects.particles}, {"  In shadow", "the lamps' shadows fall in them", &d.effects.smoke_shadows}, {"Fog", "", &d.effects.fog}, {"Light shafts", "", &d.effects.shafts},
             {"  Mixed as light", "what glows shows through all three", &d.mixed}, {"Clothes", "their dirt, wear, folds and fuzz", &d.effects.clothes}, {"Things lit", "and people, by the walls about them", &d.effects.probes}};
         for (const auto& [name, what, on] : all) {
             row(name);

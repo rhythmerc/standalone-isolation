@@ -187,11 +187,20 @@ same, over 64 x 64 places in the middle of the left eye's picture (`meter.*`), r
 "Colours" in the panel, brings the old look back. Checked: the game's three numbers to five digits, its final picture from its unprocessed one
 to 0.7% (`tests/test_grade.cpp` has the numbers).
 
+## Where it differs on purpose
+
+The original's picture is what is aimed at, not a limit. What is kept though the original has it otherwise:
+
+- Rooms far from the player stay lit. The original leaves them dark: the second level's gas flame burns there in a black room; here its fire lights the pipes and the steam about it.
+- No glare of the lens, grain or darkened corners: they belong to a camera, not to eyes.
+- Particles that hang before the camera wherever it looks are not drawn: not for a headset.
+
 ## Particles
 
 `render/particles.cpp`. The systems that the game's own vertex shader moves (the shower's water, its splashes and drips): one mesh of a thousand cards, each with a random
 number, from which and the time all of a particle's way follows: where it starts, how it is thrown, its weight and drag, its turning, its pictures one after
-another, and how it fades. Nothing is kept from frame to frame. Its lamps are summed at each corner, without their shadows or pictures; how much of that light it takes
+another, and how it fades. Nothing is kept from frame to frame. Its lamps are summed at each corner, with their shadows (asked once a corner, from the maps
+the surfaces have; `--no-smoke-shadows`, or "In shadow" in the panel: without) and the pictures in their beams; how much of that light it takes
 (`kLight`) was set by eye against the original.
 
 They are kept out of the temporal smoothing, which turned falling water to haze. Drawn onto the finished picture they were far too dear on the Quest: always as
@@ -207,9 +216,30 @@ particle's place, way, random number and age; size, turning, picture and fading 
 
 Two ways to blend: what adds its light (feature 20, water), and what hides what is behind it (feature 18, smoke). So the small picture's alpha says how much is hidden,
 and the systems are drawn the farthest first; within one, in the game's order. Smoke also gets the light that goes round, at its system's place: with lamps alone it
-was nearly black and blue where the original's is brown. Against walls it fades by its softness (feature 52).
+was nearly black and blue where the original's is brown. The game has each system's light in a small part of one picture (its families 47 to 49), lamps and what goes round
+together. Read from its running copy: a lamp counts in full (at its brightest 2.74, 3.03, 2.90 for a lamp of 0.98, 1.08, 1.03 there), and in the second level's first room the light
+that goes round is 0.021, 0.009, 0.010. Without shadows and the beams' pictures, steam behind a wall was lit by the lamp on its other side. Against walls it fades by its softness (feature 52).
 
-Left out: what bends the light behind it, ribbons (family 13), and the lamps' shadows in smoke. What smoke costs on the Quest is not measured yet.
+What each feature does was read from pairs of the game's shaders that differ by it alone (the first two levels need all of these):
+
+| Feature | What it does |
+|---|---|
+| 24, 29 | nothing: the shaders are the same with it and without |
+| 11, 13 | faces the eyes but stands upright; lies level |
+| 15, 16 | along its way: as long as its size says; as long as it is fast |
+| 8 | not seen from ahead or behind (only along its way, or flat with 10) |
+| no 3 | all begin at once, and only once |
+| 31 | three speeds: as it begins, at half its life, as it ends |
+| 34, 35 | begins on the surface of its area; is thrown out from it |
+| 40, 41 | its color as it begins and as it ends; and one between, at a time of its own |
+| 52, 53 | fades near what is behind it, and far from it (10 times the parameter, in metres) |
+| 54 | beside its place, and swaying |
+| 55 | only a band of the picture's strengths is seen, which moves with its age: flames that are eaten away |
+| 56, 57, 58 | its color is picked from another picture by the first's strength; how solid it is too; by how far down the picture it is |
+| 19, 21 | seen wholly or not at all; its picture is as strong as it is to be already |
+| 60 | against the sky: only which way it is counts |
+
+Left out: what hangs before the camera wherever it looks (feature 9: not for a headset), what bends the light behind it, and ribbons (family 13). What smoke costs on the Quest is not measured yet.
 
 The small picture holds light, not yet toned: what lies in it is mixed with the frame as light and toned once, together (`curve.glsl`, `temporal.frag`).
 

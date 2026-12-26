@@ -5,14 +5,17 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <iterator>
 
 namespace iso {
 namespace {
 
 // What was looked at. Anything else is news. (The names are CathodeLib's, ShaderTypes.cs.)
-struct Known { int family; Missing::State state; const char* what; };
+struct Known { int family; Missing::State state; const char* what; uint64_t with = 0; }; // with: only if its shader has one of these features; the first that fits counts
 constexpr Known kKnown[] = {
-    {12, Missing::ToDo, "PARTICLE: smoke, sparks and drops with a feature particles.cpp does not know"},
+    {12, Missing::Settled, "PARTICLE that hangs before the camera, wherever it looks: not in a headset", uint64_t(1) << 9},
+    {12, Missing::ToDo, "PARTICLE that bends what is behind it", uint64_t(1) << 22},
+    {12, Missing::ToDo, "PARTICLE with a feature particles.cpp does not know"},
     {13, Missing::ToDo, "RIBBON"},
     {24, Missing::ToDo, "SKIN_OCCLUSION, on characters' heads"},
     {30, Missing::ToDo, "DECAL: blood, burns, acid, cracks"},
@@ -57,13 +60,14 @@ void LevelRenderer::note(const LiveObject& o) {
         if (family == 64 && place && std::any_of(visors_.begin(), visors_.end(), [&](const Visor& v) { return v.place == owned->second; })) continue;
         const Renderable& r = level_.renderables[size_t(c.renderable)];
         const std::string model = r.model < 0 ? "(no model)" : r.model_source ? "(a model all levels share)" : level_.submeshes[size_t(r.model)].model;
-        Missing& m = missing_[{family, placeless}];
+        const Known* const known = placeless ? std::end(kKnown) : std::find_if(std::begin(kKnown), std::end(kKnown), [&](const Known& k) { return k.family == family && (!k.with || (s && s->features & k.with)); });
+        Missing& m = missing_[{family, placeless ? -1 : int(known - std::begin(kKnown))}];
         if (m.at.empty()) {
             m.family = family, m.placeless = placeless;
-            if (!placeless) for (const Known& k : kKnown) if (k.family == family) m.state = k.state, m.what = k.what;
+            if (known != std::end(kKnown)) m.state = known->state, m.what = known->what;
         }
-        if (s) m.features.insert(s->features);
         const gr::Vec3 at{o.rows[3], o.rows[7], o.rows[11]};
+        if (s) m.features[s->features].insert_or_assign(o.id, at);
         const bool fresh = m.at.insert_or_assign(o.id, at).second;
         const auto [it, news] = m.models.try_emplace(model, 0);
         it->second += fresh;

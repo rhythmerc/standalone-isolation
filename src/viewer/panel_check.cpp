@@ -80,11 +80,12 @@ int main(int argc, char** argv) {
         expect("own body", [](Display& w) { w.comfort.body = true; }, [&] { click(279, 308); });
         expect("effects' tab", [](Display&) {}, [&] { click(896, 76); });
         expect("no water", [](Display& w) { w.effects.particles = false; }, [&] { click(279, 128); });
-        expect("no fog", [](Display& w) { w.effects.fog = false; }, [&] { click(279, 173); });
-        expect("no light shafts", [](Display& w) { w.effects.shafts = false; }, [&] { click(279, 218); });
-        expect("not mixed as light", [](Display& w) { w.mixed = false; }, [&] { click(279, 263); });
-        expect("plain clothes", [](Display& w) { w.effects.clothes = false; }, [&] { click(279, 308); });
-        expect("no probes", [](Display& w) { w.effects.probes = false; }, [&] { click(279, 353); });
+        expect("no shadows in smoke", [](Display& w) { w.effects.smoke_shadows = false; }, [&] { click(279, 173); });
+        expect("no fog", [](Display& w) { w.effects.fog = false; }, [&] { click(279, 218); });
+        expect("no light shafts", [](Display& w) { w.effects.shafts = false; }, [&] { click(279, 263); });
+        expect("not mixed as light", [](Display& w) { w.mixed = false; }, [&] { click(279, 308); });
+        expect("plain clothes", [](Display& w) { w.effects.clothes = false; }, [&] { click(279, 353); });
+        expect("no probes", [](Display& w) { w.effects.probes = false; }, [&] { click(279, 398); });
         expect("defaults", [](Display& w) { w = {}; }, [&] { click(80, 676); });
     }
     SDL_DestroyRenderer(renderer);
