@@ -143,6 +143,7 @@ public:
     // The levers that a hand pulls (viewer/lever.h): what moves of each, and the middle of its hinge; side: along the bar; out: towards who pulls it.
     struct Pull { std::vector<int> places; gr::Vec3 hinge, side, up, out; };
     const std::vector<Pull>& levers() const { return levers_; }
+    double try_stop = 0;      // (and they are stopped so many seconds after it; 0: they are not)
     double try_particles = 0; // (of a level that is not live: its systems of particles, as they are so many seconds after their start; 0: none)
     bool own_body = true; // the running game's player: her own body drawn, too
 
@@ -186,7 +187,12 @@ private:
     // A system of particles (particles.cpp): what its shaders are told (particles.glsl), and one of them in the level.
     struct ParticleSystem { float rows[12], time[4], life[4], size[4], shape[4], area[4], launch[4], fall[4], turn[4], near[4], frames[4], wind[4], middle[4], across[4], upward[4], grid[4]; Sint32 cells[4]; float look[4], tint[4], more[4], around[4], flow[4], tint_mid[4], tint_end[4], speeds[4], sway[4], swing[4], bounds[4], ramp[4], far[4], kind[4]; };
     struct Particles { ParticleSystem is; SDL_GPUTexture *picture, *flow, *ramp; Uint32 count; bool laid, upright; }; // laid: moved by the processor; upright: faces the eyes, but only about the vertical
-    struct Emitter { int renderable; float rows[12], numbers[24]; Uint32 first = 0, count = 0; }; // (which of puffs_)
+    struct Emitter { int renderable; float rows[12], numbers[24]; Uint32 first = 0, count = 0; std::vector<LivePuff> puffs; }; // (which of puffs_; those of the frame before)
+    struct Ending { Emitter of; double at; }; // a system the game has stopped, and when: what of it is in the air goes on until it has ended
+    void stop(uint64_t id);
+    void end(const Emitter& e);
+    void go_on();
+    std::vector<Ending> endings_;
     void find_particles(gr::Uploader& up, const Level& level);
     bool follow_particles(const LiveObject& object);
     void make_particle_pipeline(int over, SDL_GPUTextureFormat color, SDL_GPUTextureFormat depth, SDL_GPUSampleCount samples, int views, bool foveated);
@@ -237,6 +243,7 @@ private:
     void gather_visors();
     void draw_visors(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Views& views, int over, SDL_GPUTextureFormat color, SDL_GPUTextureFormat second, const SDL_GPUTextureSamplerBinding& frame);
     SDL_GPUGraphicsPipeline* particle_pipelines_[4][2] = {}; // by make_particle_pipeline's `over`; those the GPU moves, those that are laid out
+    double clock_was_ = 0;                 // and in the frame before
     double clock_ = 0;                      // the game's
 
     gr::GpuContext& gpu_;

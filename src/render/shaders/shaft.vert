@@ -18,11 +18,12 @@ layout(location = 3) in vec4 a_color;
 layout(set = 0, binding = 0) uniform mediump sampler3D t_grade;
 layout(set = 1, binding = 0) uniform Beams { Beam beams[MOST]; };
 VIEWS;
+#define TONE highp // (what adds up to much, or is next to nothing, is wrong in half: whole patches black, others of one pure color)
 #include "tone.glsl"
 #include "as_light.glsl"
 layout(location = 0) out vec4 v_uv; // its own picture's; its dust's
-layout(location = 1) out mediump vec4 v_light;
-layout(location = 2) flat out mediump vec2 v_more; // how opaque; one over how softly
+layout(location = 1) out vec4 v_light;
+layout(location = 2) flat out vec2 v_more; // how opaque; one over how softly
 layout(location = 3) flat out int v_view;
 
 void main() {

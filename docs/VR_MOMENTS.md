@@ -143,6 +143,7 @@ missions that come back here later). Nothing past the first room has been played
 | Levers, one and two hands | 7 | A button, an animation | Blue: take hold and pull; at its end the game is told. A camera animation goes away with it |
 | Braces on doors | 4 | Animation, with a tool | Blue at the brace: grip and turn. Until then orange, with a blink |
 | Vents in walls and floors | 9 and 4 | Animated in and out, then crawling | Orange and a blink to go in and out. Crawling is hers already; the eyes' height has to follow, whether one sits or stands |
+| **Done: vents in walls** | | | Walking into an open one climbs in, eyes shut over the game's animation (1.7 s); or point at it, orange, and press A. The game's icon for it lies under the floor, 0.9 m below the opening: a hand that points at the opening is taken to mean it (`own_view.c`, `place_of`). Vents in floors are not done |
 | Ladders | 2 | Animated, the camera with it | Hand over hand; at first orange and the view kept level |
 | Lifts, wall switches, the transit's call boxes | 8, 3, 2 | A button, some with an animation | Green, by finger, as the shower's |
 | Keypads | 2 | A screen of its own, by pad | Green, by finger, on the keys |

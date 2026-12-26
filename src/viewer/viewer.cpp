@@ -36,7 +36,7 @@ using namespace iso;
 namespace {
 constexpr const char* kKept = "display.txt"; // (the Quest app's, in its files)
 
-struct Options { Effects effects; bool missing = false; float exposure = 0; /* 0: as the game finds it */ std::filesystem::path level; std::string shot, live, game, player; std::vector<std::string> game_settings; std::string press, go, orders, try_hands, try_moves, try_thing, try_screen, try_use, try_grips; double try_particles = 0; float try_button[2] = {}; Quality quality = kHere; int live_at = 0, live_run = 0, try_scroll = 0; std::string shot_motion; bool movers = true; gr::Vec3 at; float heading = 0, pitch = 0; int width = 1600, height = 900, msaa = 4, frames = 0, foveation = 0; float eye_scale = 1; int check = 0; bool xr = false, half_rate = true; bool taa = false, space_warp = false, check_shimmer = false, panel = false, check_display = false, dynamic = false, check_dynamic = false, made_head = false, still = false; bool upscale = false; float dynamic_least = 0.5f, part = 0; Sharpening sharpening = Sharpening::Off; float rcas = 0.5f; bool qsr_quality = true; std::string trace; Comfort comfort; TemporalOptions temporal; Culling culling; int bounce_parts = 8; Look look; ShadowOptions shadows; bool torch = false; int refresh = 72; };
+struct Options { Effects effects; bool missing = false; float exposure = 0; /* 0: as the game finds it */ std::filesystem::path level; std::string shot, live, people, game, player; std::vector<std::string> game_settings; std::string press, go, orders, try_hands, try_moves, try_thing, try_screen, try_use, try_grips; double try_particles = 0, try_stop = 0; float try_button[2] = {}; Quality quality = kHere; int live_at = 0, live_run = 0, try_scroll = 0; std::string shot_motion; bool movers = true; gr::Vec3 at; float heading = 0, pitch = 0; int width = 1600, height = 900, msaa = 4, frames = 0, foveation = 0; float eye_scale = 1; int check = 0; bool xr = false, half_rate = true; bool taa = false, space_warp = false, check_shimmer = false, panel = false, check_display = false, dynamic = false, check_dynamic = false, made_head = false, still = false; float enlarge = 1.5f; bool upscale = false; float dynamic_least = 0.5f, part = 0; Sharpening sharpening = Sharpening::Off; float rcas = 0.5f; bool qsr_quality = true; std::string trace; Comfort comfort; TemporalOptions temporal; Culling culling; int bounce_parts = 8; Look look; ShadowOptions shadows; bool torch = false; int refresh = 72; };
 
 // What a quality says, where it is used.
 void use(Options& o) {
@@ -61,6 +61,7 @@ Options read_options(int argc, char** argv) {
         else if (a == "--live-run") o.live_run = std::atoi(next()); // so many of its last frames drawn one after another
         else if (a == "--missing") o.missing = true; // lists what the game shows and we do not draw: in a recording (--live), else of all that the level's files place
         else if (a == "--no-movers") o.movers = false;
+        else if (a == "--people") o.people = next(); // (put_people, at --live-at)
         else if (a == "--live-at") o.live_at = std::atoi(next());
         else if (a == "--heading") o.heading = std::strtof(next(), nullptr);
         else if (a == "--pitch") o.pitch = std::strtof(next(), nullptr);
@@ -81,6 +82,7 @@ Options read_options(int argc, char** argv) {
         else if (a == "--no-space-warp") o.space_warp = false;
         else if (a == "--upscale") o.upscale = true;
         else if (a == "--no-upscale") o.upscale = false;
+        else if (a == "--enlarge") o.enlarge = std::strtof(next(), nullptr);
         else if (a == "--up-near") o.temporal.up_near = std::strtof(next(), nullptr);
         else if (a == "--taa-blend") o.temporal.blend = std::strtof(next(), nullptr);
         else if (a == "--taa-moving") o.temporal.moving = std::strtof(next(), nullptr);
@@ -136,6 +138,7 @@ Options read_options(int argc, char** argv) {
         else if (a == "--try-grips") o.try_grips = next(); // (a folder: a picture of every loose thing of the level in the right hand, from two sides)
         else if (a == "--still") o.still = true; // (on the headset: the eyes stay where --at and --heading have them, whatever the head does, to measure one picture)
         else if (a == "--try-button") { if (std::sscanf(next(), "%f,%f", &o.try_button[0], &o.try_button[1]) != 2) throw std::runtime_error("--try-button MILLIMETRES,GLOW"); } // (without the game: the buttons for a finger so far in, and shining so much)
+        else if (a == "--try-stop") o.try_stop = std::strtod(next(), nullptr); // (with the next: they are stopped then)
         else if (a == "--try-particles") o.try_particles = std::strtod(next(), nullptr); // (without the game: every system of particles that can be drawn, so many seconds after its start, going on with --frames)
         else if (a == "--try-use") o.try_use = next(); // (X,Y,Z: what can be used there, in the game's world, glows)
         else if (a == "--try-thing") o.try_thing = next(); // (NAME,near|held|far|drop|throw[,left]: a hand goes to the nearest loose thing of that name; the picture is of it then)
@@ -224,6 +227,54 @@ struct Recording {
         return bool(file);
     }
 };
+
+// How large a side is shown that is drawn at `drawn`, of `whole` chosen. To enlarge costs by what is shown, not by what is drawn: a Quest that drew 75% for a picture
+// of 130% spent a third of its frame on that alone, and had to draw even less for it.
+int shown_side(int drawn, int whole, float most) { return most > 0 ? std::min(whole, int(float(drawn) * std::max(most, 1.0f) / 8 + 0.01f) * 8) : whole; }
+
+// The GPU's clock now, MHz (a Quest's; 0 where an app may not read it): the same frame takes 640/492 as long at 492 as at 640.
+int gpu_clock() {
+    std::ifstream in("/sys/class/kgsl/kgsl-3d0/gpuclk");
+    long long hz = 0;
+    return in >> hz ? int(hz / 1000000) : 0;
+}
+
+// All that a level's files place, as if the game showed it.
+std::vector<LiveObject> all_placed(const std::filesystem::path& folder) {
+    const Level all = load_level(folder);
+    const Materials materials = load_materials(folder);
+    std::vector<LiveObject> objects;
+    for (const Placement& p : all.placements) {
+        if (p.count <= 0 || p.cull & 4) continue; // (4: not rendered)
+        const Renderable& r = all.renderables[size_t(p.first)];
+        const int family = r.material < 0 || r.material_source ? 0 : materials.shaders[size_t(materials.materials[size_t(r.material)].shader)].family;
+        LiveObject x{};
+        x.id = objects.size() + 1, x.first = uint32_t(p.first), x.count = uint8_t(p.count);
+        x.type = family == 27 ? 0 : family == 12 ? 1 : r.model >= 0 && !r.model_source && !all.submeshes[size_t(r.model)].bones.empty() ? 4 : 3;
+        for (size_t a = 0; a < 3; a++) for (size_t k = 0; k < 4; k++) x.rows[a * 4 + k] = p.transform[k * 4 + a];
+        std::memcpy(x.constants, p.constants.data(), sizeof x.constants);
+        objects.push_back(x);
+    }
+    return objects;
+}
+
+// The people of a moment of a recording, in a level that is otherwise as its files have it: all its lamps lit, whichever of them the game had on.
+void put_people(LevelRenderer& level, const std::filesystem::path& folder, const std::string& path, int at) {
+    Recording r(path);
+    std::map<uint64_t, LiveObject> all;
+    while (r.frame.number < uint32_t(at) && r.next()) {
+        for (const uint64_t id : r.removed) all.erase(id);
+        for (const LiveObject& o : r.changed) if (o.type == 4) all[o.id] = o; else all.erase(o.id);
+    }
+    std::vector<LiveObject> people = all_placed(folder);
+    std::erase_if(people, [](const LiveObject& o) { return o.type == 1 || o.type == 4; });
+    const size_t things = people.size();
+    for (const auto& [id, o] : all) people.push_back(o);
+    LiveFrame f = r.frame;
+    f.changed = uint32_t(people.size()), f.removed = f.parts = f.clouds = f.puffs = 0;
+    level.follow(f, {people.data(), nullptr, r.bones.data(), nullptr, nullptr, nullptr});
+    std::printf("people: %zu parts of theirs\n", people.size() - things);
+}
 
 // The game's own camera; `aspect`: ours.
 Views view_from(const LiveFrame& f, float aspect) {
@@ -356,7 +407,7 @@ void write_picture(gr::GpuContext& gpu, const Target& t, const std::string& path
 // What the options ask of the picture, as the debug panel has it.
 Display display_of(const Options& o) {
     Display d;
-    d.msaa = o.msaa, d.taa = o.taa, d.fall = o.temporal.fall, d.blend = o.temporal.blend, d.scale = o.eye_scale, d.upscale = o.upscale, d.dynamic = o.dynamic, d.least = o.dynamic_least;
+    d.msaa = o.msaa, d.taa = o.taa, d.fall = o.temporal.fall, d.blend = o.temporal.blend, d.scale = o.eye_scale, d.upscale = o.upscale, d.enlarge = o.enlarge, d.dynamic = o.dynamic, d.least = o.dynamic_least;
     d.sharpening = o.sharpening, d.rcas = o.rcas, d.qsr_quality = o.qsr_quality, d.space_warp = o.space_warp, d.foveation = o.foveation, d.reflections = int(o.look.reflections), d.quality = o.quality, d.effects = o.effects, d.mixed = o.temporal.mixed, d.graded = o.look.graded, d.bounce = o.look.bounce > 0, d.shadows = o.shadows, d.torch = o.torch, d.refresh = o.refresh, d.comfort = o.comfort;
     return d;
 }
@@ -414,12 +465,18 @@ int run_headset(Options& o) {
         eyes = {}, meter.restart();
         const Uint64 began = SDL_GetTicksNS();
         level.reset();
-        level = std::make_unique<LevelRenderer>(*gpu, folder, Temporal::kColor, gpu->depth_format(), gpu->sample_count(), 2, session->foveated(), !o.game.empty(), o.shadows);
+        level = std::make_unique<LevelRenderer>(*gpu, folder, Temporal::kColor, gpu->depth_format(), gpu->sample_count(), 2, session->foveated(), !o.game.empty() || !o.live.empty() || !o.people.empty(), o.shadows);
         level->culling = o.culling, level->shadows = o.shadows, level->try_torch = display.torch, level->cards = display.comfort.cards, level->effects = o.effects;  level->bounce_parts = o.look.bounce > 0 ? o.bounce_parts : 0;
         std::printf("%s in %.1f s: %s\n", folder.filename().c_str(), double(SDL_GetTicksNS() - began) / 1e9, level->summary().c_str());
     };
     std::printf("%s; eyes %d x %d\n", session->runtime_name().c_str(), facts.width, facts.height);
     if (o.game.empty()) load(o.level);
+    if (o.game.empty() && !o.people.empty()) put_people(*level, o.level, o.people, o.live_at);
+    if (o.game.empty() && !o.live.empty()) { // a moment of a recording, to time it: it stands still
+        Recording r(o.live);
+        while (r.frame.number < uint32_t(o.live_at) && r.next()) level->follow(r.frame, r.lists());
+        std::printf("live: frame %u, she stands at %.2f %.2f %.2f\n", r.frame.number, double(r.frame.eye[0]), double(r.frame.eye[1]), double(r.frame.eye[2]));
+    }
     // The game's own frames, when it runs here: its camera, and the level it is in.
     // Its menus, films and on-screen text go to a layer of their own (tools/recomp/runtime/quest_ui.c), as large as its window.
     int screen = -1;
@@ -572,9 +629,10 @@ int run_headset(Options& o) {
             else if (line.starts_with("look ")) look_up = std::stof(line.substr(5)) * 0.0174533f;
             else if (line.starts_with("water ")) o.try_particles = std::stod(line.substr(6)); // (as --try-particles)
             else if (line.starts_with("movers ")) o.movers = line.substr(7) == "1";
-            else if (line.starts_with("set ")) { // what the debug panel sets, by the options' names
-                std::vector<std::string> all = display.options();
-                std::istringstream more(line.substr(4));
+            else if (line.starts_with("set ") || line.starts_with("fresh ")) { // what the debug panel sets, by the options' names: beside what is set now, or what was at the start
+                static const std::vector<std::string> first = display.options();
+                std::vector<std::string> all = line[0] == 'f' ? first : display.options();
+                std::istringstream more(line.substr(line.find(' ')));
                 for (std::string word; more >> word;) all.push_back(word);
                 all.insert(all.begin(), {"viewer", "--game", "-", "-"});
                 std::vector<char*> given;
@@ -583,6 +641,8 @@ int run_headset(Options& o) {
                 wanted = display_of(as);
             }
             else if (line == "card") moments.try_card();
+            else if (line == "documents") moments.try_documents();
+            else if (line == "lever") moments.try_lever();
             else if (line.starts_with("press ")) ordered = Presses(line.substr(6)), ordered_since = now;
             std::printf("--orders: %s\n", line.c_str());
         } catch (const std::exception& error) { std::printf("--orders: %s\n", error.what()); }
@@ -628,8 +688,9 @@ int run_headset(Options& o) {
             facts.now = o.check_dynamic ? full * (1 - 0.05f * float(drawn / 8 % 8)) : o.part > 0 ? std::min(o.part, full) : display.dynamic ? full * share : full;
             const int pw = std::min(int(float(facts.width) * facts.now / 8 + 0.01f) * 8, w), ph = std::min(int(float(facts.height) * facts.now / 8 + 0.01f) * 8, h);
             const bool upscale = display.upscale && display.taa;
-            temporal->set_part(pw, ph, upscale ? w : 0, upscale ? h : 0);
+            temporal->set_part(pw, ph, upscale ? shown_side(pw, w, display.enlarge) : 0, upscale ? shown_side(ph, h, display.enlarge) : 0);
             session->set_eye_array_area(temporal->shown_width(), temporal->shown_height());
+            session->set_drawn_size(display.dynamic ? pw : 0, display.dynamic ? ph : 0); // (as drawn, not as enlarged: by it the headset knows that the size follows the load, and gives the GPU its highest clocks)
             o.look.bias = temporal->bias(o.temporal);
         }
         auto stick = [&](SDL_GamepadAxis a) { // the one pushed farthest
@@ -741,7 +802,8 @@ int run_headset(Options& o) {
             const FirstPerson::Head by{at_head.x, at_head.y, at_head.z, hand_left};
             const float ahead = person.heading(by), s = std::sin(ahead), c = std::cos(ahead);
             if (moments.stays()) walk[0] = walk[1] = 0;
-            person.wish((c * walk[0] + s * walk[1]) * live.pace, (-s * walk[0] + c * walk[1]) * live.pace);
+            const float wish[2] = {(c * walk[0] + s * walk[1]) * live.pace, (-s * walk[0] + c * walk[1]) * live.pace};
+            person.wish(wish[0], wish[1]);
             const bool carries = (live.flags & LIVE_FIRST_PERSON) && !(live.flags & LIVE_PAUSED) && !moments.stays() && (live.doing == 0x10 || live.doing == 0x2E); // (else the game drops a step: own_view.c)
             float middle[3], faces[2], from[3];
             person.eyes(at_head, from);
@@ -752,15 +814,15 @@ int run_headset(Options& o) {
             const auto& picks = moments.picks();
             game->head({1, person.heading(at_head), look_up < 5 ? look_up : head_up, {person.went()[0], person.went()[1]}, double(SDL_GetTicksNS()) / 1e9, moments.clock(),
                         points.is, {points.from.x, points.from.y, points.from.z}, {points.along.x, points.along.y, points.along.z}, uint32_t(takes.is) + takes.in, {takes.at.x, takes.at.y, takes.at.z},
-                        panel_open ? 0 : moments.screen().state(), {moments.screen().x(), moments.screen().y()}, screen_roll, moments.touched(), {moments.touched_at().x, moments.touched_at().y, moments.touched_at().z}, !panel_open && moments.screen().lights(), {picks[0], picks[1], picks[2], picks[3], picks[4], picks[5]}});
-        } else if (game) game->head({0, 0, 0, {person.went()[0], person.went()[1]}, double(SDL_GetTicksNS()) / 1e9, moments.clock(), 0, {}, {}, 0, {}, 0, {}, 0, moments.touched(), {}, 0, {}});
+                        panel_open ? 0 : moments.screen().state(), {moments.screen().x(), moments.screen().y()}, screen_roll, moments.touched(), {moments.touched_at().x, moments.touched_at().y, moments.touched_at().z}, !panel_open && moments.screen().lights(), {picks[0], picks[1], picks[2], picks[3], picks[4], picks[5]}, {wish[0], wish[1]}});
+        } else if (game) game->head({0, 0, 0, {person.went()[0], person.went()[1]}, double(SDL_GetTicksNS()) / 1e9, moments.clock(), 0, {}, {}, 0, {}, 0, {}, 0, moments.touched(), {}, 0, {}, {}});
         if (game && moments.frame(dt, live.flags & LIVE_FIRST_PERSON, SDL_GetTicksNS() - last_scene > 500'000'000)) temporal->restart();
         if (const auto* at = moments.stands()) { // (seen from there as the game still brings her to it)
             person.begin(at->heading + scripted.left, at_head), own_since = double(SDL_GetTicksNS()) / 1e9;
             person.scene(at->body, FirstPerson::kStanding, person.went());
         }
         if (moments.came_back() && person.on()) person.stay();
-        if (level) level->own_body = display.comfort.body, level->scene_hands = game && !moments.in_pod() && (!(live.flags & LIVE_FIRST_PERSON) || moments.stays());
+        if (level) level->own_body = display.comfort.body, level->scene_hands = game && !moments.in_pod() && !moments.at_card() && (!(live.flags & LIVE_FIRST_PERSON) || moments.stays());
         // A film or a wait: the game draws no world, and neither do we.
         const bool interface = game && game->interface_shown(), film = game && interface && SDL_GetTicksNS() - last_scene > 500'000'000, dark = film || moments.dark();
         if (interface && screen >= 0) {
@@ -882,10 +944,10 @@ int run_headset(Options& o) {
             // Not asked as she sees little or nothing: her eyes do not follow a blink.
             if (float mean; meter.read(mean)) eyes.look(mean);
             eyes.frame(dt);
-            const float shown = Exposure::faded(moments.light());
-            seen.exposure = (o.exposure > 0 ? o.exposure : seen.graded ? eyes.now() : Exposure::kPlain) * (seen.graded ? shown : moments.light());
+            const float light = game ? moments.light() : 1, shown = Exposure::faded(light); // (a level without the game has nobody whose eyes are shut)
+            seen.exposure = (o.exposure > 0 ? o.exposure : seen.graded ? eyes.now() : Exposure::kPlain) * (seen.graded ? shown : light);
             const bool measured = level && !dark && seen.graded && shown > 0.3f;
-            seen.glow *= moments.light() * (game ? moments.glow(dt, live.flags >> LIVE_USES) : Glow::course(float(SDL_GetTicksNS() % 1800000000) / 1e9f));
+            seen.glow *= light * (game ? moments.glow(dt, live.flags >> LIVE_USES) : Glow::course(float(SDL_GetTicksNS() % 1800000000) / 1e9f));
             const Uint64 began = SDL_GetTicksNS();
             auto pass_into = [&](SDL_GPUCommandBuffer* cmd, const Views& drawn_views, SDL_GPUTexture* into) {
                 SDL_GPUColorTargetInfo c{};
@@ -941,7 +1003,7 @@ int run_headset(Options& o) {
             // The GPU: the time it was busy over the frames drawn (the compositor's work in it). The runtime's own time a
             // frame averages in the frames shown twice.
             const int n = drawn - said;
-            std::printf("viewer: %.1f frames/s, GPU %.1f ms a drawn frame (busy %.0f%%), its own %.1f, eyes %.3f, recording %.2f ms (culling %.2f), %zu draws, %zuk triangles; --at %.2f,%.2f,%.2f --heading %.0f\n", n * 1e9 / double(now - since), loads ? busy / loads * double(now - since) / 1e6 / n : -1.0, loads ? busy / loads * 100 : -1.0, timed ? gpu_ms / timed : -1.0, double(facts.now),
+            std::printf("viewer: %.1f frames/s, GPU %.1f ms a drawn frame (busy %.0f%%), its own %.1f, eyes %.3f, clock %d MHz, recording %.2f ms (culling %.2f), %zu draws, %zuk triangles; --at %.2f,%.2f,%.2f --heading %.0f\n", n * 1e9 / double(now - since), loads ? busy / loads * double(now - since) / 1e6 / n : -1.0, loads ? busy / loads * 100 : -1.0, timed ? gpu_ms / timed : -1.0, double(facts.now), gpu_clock(),
                         (record_ms - before.record) / n, (cull_ms - before.cull) / n, (draws - before.draws) / size_t(n), (triangles - before.triangles) / size_t(n) / 1000, double(o.at.x), double(o.at.y), double(o.at.z), double(o.heading));
             if (game) {
                 const LiveStats now_live = level ? level->live_stats() : LiveStats{};
@@ -1243,20 +1305,7 @@ int tell_missing(LevelRenderer& level, const Options& o) {
             if (frames % 30 == 0) level.missing_near({r.frame.eye[0], r.frame.eye[1], r.frame.eye[2]});
         }
     } else { // as if the game showed all that the level's files place
-        const Level all = load_level(o.level);
-        const Materials materials = load_materials(o.level);
-        std::vector<LiveObject> objects;
-        for (const Placement& p : all.placements) {
-            if (p.count <= 0 || p.cull & 4) continue; // (4: not rendered)
-            const Renderable& r = all.renderables[size_t(p.first)];
-            const int family = r.material < 0 || r.material_source ? 0 : materials.shaders[size_t(materials.materials[size_t(r.material)].shader)].family;
-            LiveObject x{};
-            x.id = objects.size() + 1, x.first = uint32_t(p.first), x.count = uint8_t(p.count);
-            x.type = family == 27 ? 0 : family == 12 ? 1 : r.model >= 0 && !r.model_source && !all.submeshes[size_t(r.model)].bones.empty() ? 4 : 3;
-            for (size_t a = 0; a < 3; a++) for (size_t k = 0; k < 4; k++) x.rows[a * 4 + k] = p.transform[k * 4 + a];
-            std::memcpy(x.constants, p.constants.data(), sizeof x.constants);
-            objects.push_back(x);
-        }
+        const std::vector<LiveObject> objects = all_placed(o.level);
         LiveFrame f{};
         f.magic = LIVE_MAGIC, f.number = 1, f.objects = f.changed = uint32_t(objects.size());
         LiveLists lists{};
@@ -1331,9 +1380,10 @@ int main(int argc, char** argv) try {
         const Uint64 began = SDL_GetTicksNS();
         const bool blended = o.taa || o.check_shimmer;
         const SDL_GPUTextureFormat drawn_format = blended ? Temporal::kColor : gr::GpuContext::kColorFormat;
-        const auto level_held = std::make_unique<LevelRenderer>(*gpu, o.level, drawn_format, gpu->depth_format(), gpu->sample_count(), 1, false, !o.live.empty() || !o.try_use.empty() || o.missing, o.shadows); // (large: not for a thread's stack)
+        const auto level_held = std::make_unique<LevelRenderer>(*gpu, o.level, drawn_format, gpu->depth_format(), gpu->sample_count(), 1, false, !o.live.empty() || !o.people.empty() || !o.try_use.empty() || o.missing, o.shadows); // (large: not for a thread's stack)
         LevelRenderer& level = *level_held;
         std::printf("read in %.1f s: %s\n", double(SDL_GetTicksNS() - began) / 1e9, level.summary().c_str());
+        if (!o.people.empty()) put_people(level, o.level, o.people, o.live_at);
         level.culling = o.culling, level.shadows = o.shadows, level.try_torch = o.torch, level.cards = o.comfort.cards, level.effects = o.effects;  level.bounce_parts = o.look.bounce > 0 ? o.bounce_parts : 0;
         if (o.missing) return tell_missing(level, o);
         Target target;
@@ -1738,7 +1788,7 @@ int main(int argc, char** argv) try {
                     level.film(rolls_on.first, rolls_on.second, 960, 720, rolled.data());
                 }
                 if (o.try_button[0] > 0 || o.try_button[1] > 0) for (auto& b : level.buttons()) b.in = o.try_button[0] / 1000, b.glow = o.try_button[1];
-                if (o.try_particles > 0) level.try_particles = o.try_particles + double(f) / 36;
+                if (o.try_particles > 0) level.try_particles = o.try_particles + double(f) / 36, level.try_stop = o.try_stop;
                 if (!o.try_moves.empty() && !held && !o.try_moves.starts_with("poke") && !o.try_moves.starts_with("pull") && !o.try_moves.starts_with("stow")) pose_hands(float(f - frames));
                 if (o.try_moves == "look") views = view_from(o.at + gr::Vec3{std::cos(o.heading * 0.0174533f), 0, -std::sin(o.heading * 0.0174533f)} * (0.015f * float(f - frames)), o.heading, o.pitch, float(o.width) / float(o.height));
                 SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(gpu->device());

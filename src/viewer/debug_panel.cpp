@@ -10,12 +10,12 @@
 namespace iso {
 
 std::vector<std::string> Display::options() const {
-    std::vector<std::string> all = {"--msaa", std::to_string(msaa), taa ? "--taa" : "--no-taa", upscale ? "--upscale" : "--no-upscale", "--taa-fall", std::to_string(fall), "--taa-blend", std::to_string(blend), "--eye-scale", std::to_string(scale), dynamic ? "--dynamic" : "--no-dynamic", "--dynamic-least", std::to_string(least),
+    std::vector<std::string> all = {"--msaa", std::to_string(msaa), taa ? "--taa" : "--no-taa", upscale ? "--upscale" : "--no-upscale", "--enlarge", std::to_string(enlarge), "--taa-fall", std::to_string(fall), "--taa-blend", std::to_string(blend), "--eye-scale", std::to_string(scale), dynamic ? "--dynamic" : "--no-dynamic", "--dynamic-least", std::to_string(least),
             "--sharpen", sharpening == Sharpening::Rcas ? "rcas" : sharpening == Sharpening::Qsr ? "qsr" : "off", "--rcas", std::to_string(rcas), qsr_quality ? "--qsr-quality" : "--qsr-fast",
             space_warp ? "--space-warp" : "--no-space-warp", "--foveation", std::to_string(foveation), "--grade", graded ? "game" : "plain", "--reflections", reflections == 0 ? "off" : reflections == 1 ? "game" : "room",
             "--particles", std::to_string(quality.particles), "--anisotropy", std::to_string(quality.anisotropy), "--cell-lamps", std::to_string(quality.lamps), "--lamp-map", std::to_string(quality.lamp_map), "--samples", std::to_string(quality.samples), "--smallest", std::to_string(quality.smallest), "--movement", quality.movement ? "whole" : "half", "--bounce", bounce ? "1" : "0", "--turn", comfort.snap ? "snap" : "smooth", "--turn-step", std::to_string(comfort.step), "--turn-speed", std::to_string(comfort.turn_speed), comfort.body ? "--body" : "--no-body", comfort.hands ? "--hands" : "--no-hands", comfort.blink ? "--blink" : "--no-blink", comfort.cards ? "--cards" : "--no-cards", comfort.things ? "--things" : "--no-things", "--hand-lean", std::to_string(comfort.hand_lean), "--hand-size", std::to_string(comfort.hand_size),
             "--refresh", std::to_string(refresh), torch ? "--torch" : "--no-torch", "--walk-straight", std::to_string(comfort.straight), "--walk-by", comfort.walk_by == 0 ? "head" : comfort.walk_by == 1 ? "off" : "primary", "--shadows", shadows.lamps ? "1" : "0", "--torch-shadows", shadows.torch ? "1" : "0", "--torch-map", std::to_string(shadows.torch_side), "--shadow-filter", shadows.filter ? "soft" : "sharp"};
-    const std::pair<const char*, bool> on[] = {{"--no-particles", effects.particles}, {"--no-fog", effects.fog}, {"--no-shafts", effects.shafts}, {"--no-mixed", mixed}, {"--no-clothes", effects.clothes}, {"--no-probes", effects.probes}};
+    const std::pair<const char*, bool> on[] = {{"--no-particles", effects.particles}, {"--no-smoke-shadows", effects.smoke_shadows}, {"--no-fog", effects.fog}, {"--no-shafts", effects.shafts}, {"--no-mixed", mixed}, {"--no-clothes", effects.clothes}, {"--no-probes", effects.probes}};
     for (const auto& [without, is] : on) if (!is) all.push_back(without);
     return all;
 }
@@ -87,7 +87,12 @@ bool DebugPanel::draw(Display& d, const Facts& facts, const Pointer& pointer, in
         row("TAA");
         ImGui::Checkbox("##taa", &d.taa);
         ImGui::BeginDisabled(!d.taa);
-        ImGui::SameLine(0, 36), ImGui::Checkbox("Upscale to the resolution below", &d.upscale);
+        ImGui::SameLine(0, 36), ImGui::Checkbox("Upscale, at most", &d.upscale);
+        ImGui::BeginDisabled(!d.upscale);
+        ImGui::SameLine(0, 24);
+        for (float most : {1.2f, 1.5f, 0.0f}) if (choice(most == 0 ? "All the way" : most == 1.2f ? "1.2x" : "1.5x", d.enlarge == most)) d.enlarge = most;
+        ImGui::NewLine();
+        ImGui::EndDisabled();
         row("  Sharpness");
         ImGui::SliderFloat("##fall", &d.fall, 0.5f, 20, "%.1f", ImGuiSliderFlags_AlwaysClamp);
         row("  New frame");

@@ -10,6 +10,7 @@
 //   ISO_FILES=1    names each file it opens
 //   ISO_CPUS=8     says there are so many processors
 //   ISO_SCENE=f    writes the scene of each frame to a file (docs/SCENE.md)
+//   ISO_REACH=1    what a hand touches can be used from anywhere, for tests
 //   ISO_INIT=1     only the constructors of the game's globals
 #define _GNU_SOURCE
 #include "nothing_film.h"

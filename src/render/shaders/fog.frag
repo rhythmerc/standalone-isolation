@@ -5,11 +5,11 @@ precision highp float;
 #include "haze.glsl"
 layout(location = 0) in vec3 v_ray;
 layout(location = 1) flat in vec4 v_from;
-layout(location = 2) flat in mediump vec4 v_light;
+layout(location = 2) flat in vec4 v_light;
 layout(location = 3) flat in vec4 v_thick;
 layout(location = 4) flat in vec4 v_fades;
 layout(location = 5) flat in int v_view;
-layout(location = 0) out mediump vec4 o_color; // light, not toned; how much it hides
+layout(location = 0) out vec4 o_color; // light, not toned; how much it hides
 layout(set = 2, binding = 0) uniform highp sampler2DArray u_color; // the frame; alpha: its depth
 FRAME;
 
@@ -23,7 +23,7 @@ void main() {
     const float out_of = max(-along + s, 0.0), end = v_thick.w > 0.5 ? min(out_of, solid) : out_of;
     float thin = 1.0 + min(length(v_from.xyz + v_ray / len * clamp(-along, into, end)) / size, 1.0);
     thin *= thin, thin *= thin, thin *= thin, thin *= thin; // (to the 16th)
-    mediump float much = (1.0 - exp((into - end) * v_thick.x / thin)) * v_light.a;
+    float much = (1.0 - exp((into - end) * v_thick.x / thin)) * v_light.a;
     much *= clamp(into * v_fades.x + v_fades.y, 0.0, 1.0) * clamp(into * v_fades.z + v_fades.w, 0.0, 1.0);
     if (v_thick.y > 0.0) much *= 0.5 - 0.5 * cos(3.14159274 * min((solid - into) * v_thick.y, 1.0));
     o_color = vec4(v_light.rgb * much, much);

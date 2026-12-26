@@ -119,10 +119,46 @@ void LevelRenderer::find_particles(gr::Uploader& up, const Level& level) {
     }
 }
 
+// The game cuts a system off when a script stops it (a door's steam), all of it from one frame to the next, and those outside its own narrow view.
+// Here what is in the air stays until it has ended by itself: better than the original.
+void LevelRenderer::stop(uint64_t id) {
+    const auto it = emitters_.find(id);
+    if (it == emitters_.end()) return;
+    end(it->second);
+    emitters_.erase(it);
+}
+
+void LevelRenderer::end(const Emitter& e) {
+    constexpr size_t kMost = 64;
+    const Particles& p = particles_.at(e.renderable);
+    const bool before = clock_ < clock_was_ || clock_ - clock_was_ > 1; // (a level begun anew, or a wait: nothing goes on over that)
+    const bool once = std::fmod(p.is.swing[3], 2.0f) > 0.5f;
+    if (before || endings_.size() >= kMost || (p.laid ? e.puffs.empty() : clock_was_ <= double(e.numbers[1]) || (!once && clock_was_ >= double(e.numbers[0])))) return;
+    endings_.push_back({e, clock_was_});
+}
+
+void LevelRenderer::go_on() {
+    const float dt = float(clock_ - clock_was_);
+    if (dt < 0 || dt > 1) endings_.clear();
+    std::erase_if(endings_, [&](Ending& g) {
+        const Particles& p = particles_.at(g.of.renderable);
+        if (!p.laid) return clock_ - g.at > double(std::max(g.of.numbers[16], g.of.numbers[17]));
+        for (LivePuff& q : g.of.puffs) { for (int k = 0; k < 3; k++) q.at[k] += q.goes[k] * dt; q.age += dt; }
+        std::erase_if(g.of.puffs, [](const LivePuff& q) { return q.age >= q.life; });
+        g.of.first = Uint32(puffs_.size()), g.of.count = Uint32(g.of.puffs.size());
+        puffs_.insert(puffs_.end(), g.of.puffs.begin(), g.of.puffs.end());
+        return g.of.puffs.empty();
+    });
+}
+
 // 1: what the object is, is a system of particles, whether it is drawn here or not.
 bool LevelRenderer::follow_particles(const LiveObject& o) {
-    if (o.type != 1) { emitters_.erase(o.id); return false; }
-    if (o.hidden || !particles_.contains(int(o.first))) { emitters_.erase(o.id); return true; }
+    if (o.type != 1) { stop(o.id); return false; }
+    if (o.hidden || !particles_.contains(int(o.first))) { stop(o.id); return true; }
+    if (const auto it = emitters_.find(o.id); it != emitters_.end() && (it->second.renderable != int(o.first) || std::memcmp(it->second.numbers + 1, o.constants + 4, 4))) stop(o.id); // (begun anew, or another's)
+    float ends;
+    std::memcpy(&ends, o.constants, 4);
+    if (const auto it = emitters_.find(o.id); it != emitters_.end() && ends < it->second.numbers[0] && double(ends) <= clock_ + 0.05) stop(o.id); // (stopped)
     Emitter& e = emitters_[o.id];
     e.renderable = int(o.first);
     std::memcpy(e.rows, o.rows, sizeof e.rows), std::memcpy(e.numbers, o.constants, sizeof e.numbers);
@@ -202,16 +238,16 @@ void LevelRenderer::gather_particles(SDL_GPUCommandBuffer* cmd, const Views& vie
     }
     puffs_new_ = false;
     const gr::Vec3 middle = views.count > 1 ? (views.eye[0] + views.eye[1]) * 0.5f : views.eye[0];
-    for (const auto& [id, e] : emitters_) {
+    const auto show = [&](uint64_t id, const Emitter& e, double stopped) {
         const Particles& p = particles_.at(e.renderable);
         const float* const n = e.numbers; // PARTICLE_GPU_CONSTANTS: its end, its start, its random number, -, width over height, ...
         const double now = live_ ? clock_ : try_particles, since = now - double(n[1]), whole = double(n[0]) - double(n[1]);
-        if (p.laid ? !e.count || e.first + e.count > puffs : !(since > 0 && since < whole) || (!live_ && try_particles <= 0)) continue; // (at its end each of its particles has ended)
+        if (p.laid ? !e.count || e.first + e.count > puffs : !(since > 0 && (since < whole || stopped > 0)) || (!live_ && try_particles <= 0)) return; // (at its end each of its particles has ended)
         const gr::Vec3 at{e.rows[3], e.rows[7], e.rows[11]};
         const float away = gr::length(at - middle);
         ParticleSystem s = p.is;
         const bool sky = s.far[3] > 0;
-        if (!sky && away > (p.laid ? s.shape[1] : n[5]) + 4) continue;
+        if (!sky && away > (p.laid ? s.shape[1] : n[5]) + 4) return;
         std::memcpy(s.rows, e.rows, sizeof s.rows);
         const float set[][4] = {{float(since), float(whole), n[2], float(std::fmod(now, 1000.0))}, {n[16], n[17], n[18], n[19]}, {n[8], n[9], n[10], n[11]}, {n[4], n[5], n[6], n[7]}};
         std::memcpy(s.time, set, p.laid ? sizeof set[0] : sizeof set);
@@ -224,9 +260,11 @@ void LevelRenderer::gather_particles(SDL_GPUCommandBuffer* cmd, const Views& vie
         }
         std::copy_n(grid_, 4, s.grid), std::copy_n(grid_size_, 4, s.cells);
         round_of(s.around, id | uint64_t(1) << 62, at, s.tint[3] > 0 && s.more[0] > 0);
-        s.around[3] *= kRoundInSmoke, s.kind[2] = effects.smoke_shadows;
+        s.around[3] *= kRoundInSmoke, s.kind[2] = effects.smoke_shadows, s.kind[3] = stopped > 0 && !p.laid ? float(std::max(stopped - double(n[1]), 1e-3)) : 0;
         shown_particles_.push_back({&p, s, p.laid ? e.first : 0, p.laid ? e.count : p.count, sky ? 1e6f : away});
-    }
+    };
+    for (const auto& [id, e] : emitters_) show(id, e, live_ || try_stop <= 0 ? 0 : try_stop);
+    for (size_t k = 0; k < endings_.size(); k++) show(~uint64_t(k), endings_[k].of, endings_[k].at);
     std::stable_sort(shown_particles_.begin(), shown_particles_.end(), [](const ShownParticles& a, const ShownParticles& b) { return a.away > b.away; });
 }
 

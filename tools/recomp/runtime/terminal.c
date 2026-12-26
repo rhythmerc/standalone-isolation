@@ -291,6 +291,31 @@ int by_hand(const LiveHead* h, uint64_t record, int which) {
     return 0;
 }
 int by_touch(uint64_t record) { return AT(uint32_t, record + 0x58) == SUIT_ICON || (AT(uint32_t, record + 0x58) == BUTTON_ICON && (AT(uint32_t, record + 0x5C) == (uint32_t)SHOWER_WHERE || AT(uint32_t, record + 0x5C) == (uint32_t)DOCUMENTS_WHERE)); }
+// (ARCHETYPES\TRAVERSAL\VENT_Y075: to climb in once its iris is open, and what it says while it has no power or is locked. The game shows the first only
+// as she stands on the floor before it, open; used, a scripted animation takes her in. A barrier keeps her from walking in.)
+enum { VENT_ICON = 0x046A82A5, VENT_POWER = 0x50096612, VENT_LOCK = (int)0xE8767FC5 };
+int is_vent(uint64_t record) { const uint32_t is = AT(uint32_t, record + 0x58); return is == VENT_ICON || is == VENT_POWER || is == (uint32_t)VENT_LOCK; }
+int vent_step(const LiveHead* h, int pointed) {
+    static double since, began = -1e9;
+    static int let_go; // (as she comes out of one with the stick still held she does not go back in)
+    const uint64_t uses = AT(uint64_t, USES), all = AT(uint64_t, LAYERS), player = own_player();
+    const uint32_t doing = own_doing();
+    if (!call || !uses || !all || !player || !h->on || !own_first_person() || own_paused() || (doing != 0x10 && doing != 0x2E)) { let_go = 0; return h->at - began < 1.5; }
+    const uint64_t over = run(LAYER_CALLED, all, P("pickupOverlay"), 0);
+    if (pointed && over && AT(uint8_t, over + 0x46C)) began = h->at; // (the button is down, and used in this step)
+    const float* const body = (const float*)(uintptr_t)(player + 0x70);
+    const float fast = sqrtf(h->wish[0] * h->wish[0] + h->wish[1] * h->wish[1]);
+    uint64_t one = 0;
+    for (int i = 0; i < 1024 && !one && fast > .4f; i++) {
+        const uint64_t r = uses + 0x78 + 0xB0 * (uint64_t)i;
+        if ((AT(uint8_t, r + 0xA6) & 0x47) != 7 || AT(uint32_t, r + 0x58) != VENT_ICON) continue;
+        const float to[3] = {AT(float, r + 0x40) - body[0], AT(float, r + 0x44) - body[1], AT(float, r + 0x48) - body[2]}, far = sqrtf(to[0] * to[0] + to[2] * to[2]);
+        if (far < 1.1f && fabsf(to[1]) < 1 && to[0] * h->wish[0] + to[2] * h->wish[1] > .82f * far * fast && to[0] * sinf(h->yaw) + to[2] * cosf(h->yaw) > .5f * far) one = r; // (within 35 degrees; and seen)
+    }
+    if (!one) let_go = 1, since = h->at;
+    else if (let_go && over && h->at - since > .2) let_go = 0, began = h->at, AT(uint8_t, over + 0x46C) = 1, run(USE, uses, player, one);
+    return h->at - began < 1.5;
+}
 // A finger on the screen of one that is off, or on a button of the world, uses it as the pad's button would, if it can be used now.
 void terminal_press(const LiveHead* h) {
     static uint32_t heard;

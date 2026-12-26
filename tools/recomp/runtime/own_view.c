@@ -5,6 +5,7 @@
 #include "terminal.h"
 #include <math.h>
 #include <pthread.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -171,15 +172,25 @@ static float off_line(const LiveHead* h, const float* at) {
     const float aside = sqrtf(fmaxf(far * far - ahead * ahead, 0));
     return ahead > 0 && (aside < .3f || aside < .36f * ahead) ? aside / far : -1; // (20 degrees; an icon need not be at its thing's middle)
 }
+static int climbs;
+int own_climbs(void) { return climbs; }
+static uint64_t eyes(void) { const uint64_t all = AT(uint64_t, EYES); return all ? AT(uint64_t, all + 0x10) : 0; } // the camera's place at +0xC0, the way it looks at +0xD0
 static uint64_t use_at(int i) { return AT(uint64_t, USES) + 0x78 + USE_SIZE * (uint64_t)i; }
+// Where a thing's icon is, or how far up a vent its opening's middle is: a little behind it as seen from `eye`, where the game's own box for the rays is.
+static void place_of(uint64_t one, const float* eye, float at[3]) {
+    memcpy(at, (const void*)(uintptr_t)(one + 0x40), 12);
+    if (!is_vent(one)) return;
+    const float x = at[0] - eye[0], z = at[2] - eye[2], far = sqrtf(x * x + z * z), on = far > .05f ? .31f / far : 0;
+    at[0] += x * on, at[1] += .88f, at[2] += z * on;
+}
 int own_dark(float at[3]) {
     if (chosen < 0 || !AT(uint64_t, USES)) return 0;
     const uint64_t one = use_at(chosen), glows = AT(uint64_t, one + 0x78);
     if (!(AT(uint8_t, one + 0xA6) & 4)) return 0;
-    memcpy(at, (const void*)(uintptr_t)(one + 0x40), 12);
+    if (!eyes()) return 0;
+    place_of(one, (const float*)(uintptr_t)(eyes() + 0xC0), at);
     return !(glows && AT(uint32_t, glows + 0xC));
 }
-static uint64_t eyes(void) { const uint64_t all = AT(uint64_t, EYES); return all ? AT(uint64_t, all + 0x10) : 0; } // the camera's place at +0xC0, the way it looks at +0xD0
 // The nearest button for a finger that is there to be pressed, in reach of a step or two.
 int own_button(float at[3], float middle[3]) {
     const uint64_t uses = AT(uint64_t, USES), camera = eyes();
@@ -215,7 +226,11 @@ void own_uses(void) {
     const uint64_t uses = AT(uint64_t, USES), camera = eyes();
     const double t = clock_now();
     hiding = 0;
+    static int reach = -1; // ISO_REACH=1, for tests: what a hand touches can be used from anywhere
+    if (reach < 0) reach = getenv("ISO_REACH") != NULL;
+    if (reach && uses) for (int i = 0; i < USE_COUNT; i++) if (AT(uint8_t, use_at(i) + 0xA6) & 4 && apart((const float*)(uintptr_t)(use_at(i) + 0x40), h.touch) < .5f) AT(uint8_t, use_at(i) + 0xA6) |= 3;
     terminal_press(&h);
+    climbs = vent_step(&h, uses && chosen >= 0 && is_vent(use_at(chosen)));
     terminal_step(&h, camera && own_first_person() && !own_paused() ? (const float*)(uintptr_t)(camera + 0xC0) : NULL);
     if (!uses || !camera || !h.on || !h.points || !own_first_person() || own_paused()) { chosen = asked = -1; return; }
     const float* const eye = (const float*)(uintptr_t)(camera + 0xC0);
@@ -225,7 +240,8 @@ void own_uses(void) {
         const uint8_t is = AT(uint8_t, use_at(i) + 0xA6);
         kept[i] = is & 4 ? is & 3 : 0;
         if ((is & 0x47) != 7 || by_touch(use_at(i)) || by_hand(&h, use_at(i), i)) continue;
-        const float* const at = (const float*)(uintptr_t)(use_at(i) + 0x40);
+        float at[3];
+        place_of(use_at(i), eye, at);
         const int takes_card = h.card && apart(at, h.slot) < .9f && at[1] > h.slot[1]; // (what is below it is a cupboard)
         float off;
         if (h.card == 2) off = takes_card ? apart(at, h.slot) : -1;
@@ -248,7 +264,8 @@ void own_uses(void) {
     AT(uint8_t, one + 0xA7) = (uint8_t)((AT(uint8_t, one + 0xA7) & ~0x10) | (chosen == asked ? 0x10 : 0)); // (what can be searched, too, which the game does not have glow)
     // To its icon, its thing's middle, or where at it the hand points.
     float to[3];
-    memcpy(to, (const void*)(uintptr_t)(one + (turn == 1 ? 0x4C : 0x40)), 12);
+    if (turn == 1 && !is_vent(one)) memcpy(to, (const void*)(uintptr_t)(one + 0x4C), 12);
+    else place_of(one, eye, to);
     if (turn == 2) { const float far = apart(to, h.hand); for (int k = 0; k < 3; k++) to[k] = h.hand[k] + h.along[k] * far; }
     const float far = apart(to, eye);
     if (far > .01f) for (int k = 0; k < 3; k++) AT(float, camera + 0xD0 + 4 * (uint64_t)k) = (to[k] - eye[k]) / far;

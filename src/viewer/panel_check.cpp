@@ -40,6 +40,8 @@ int main(int argc, char** argv) {
         d = {};
         expect("MSAA 4x", [](Display& w) { w.msaa = 4; }, [&] { click(518, 128); });
         expect("MSAA off", [](Display& w) { w.msaa = 1; }, [&] { click(279, 128); });
+        expect("enlarged as far as it goes", [](Display& w) { w.enlarge = 0; }, [&] { click(1010, 173); });
+        expect("enlarged 1.5 times at most", [](Display& w) { w.enlarge = 1.5f; }, [&] { click(870, 173); });
         expect("upscale off", [](Display& w) { w.upscale = false; }, [&] { click(350, 173); });
         expect("TAA off", [](Display& w) { w.taa = false; }, [&] { click(279, 173); });
         expect("TAA's sharpness, disabled", [](Display&) {}, [&] { click(700, 218); });

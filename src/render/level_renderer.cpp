@@ -1066,9 +1066,10 @@ void LevelRenderer::follow(const LiveFrame& frame, const LiveLists& lists) {
         else stir(places_[size_t(it->second)]), places_[size_t(it->second)].owner = 0, places_[size_t(it->second)].shown = false, live_stats_.followed--;
         owned_.erase(it);
     };
-    clock_ = frame.clock;
+    clock_was_ = clock_, clock_ = frame.clock;
+    for (auto& [id, e] : emitters_) if (particles_.at(e.renderable).laid) e.puffs.assign(puffs_.begin() + e.first, puffs_.begin() + e.first + e.count); // (as they were last seen)
     puffs_.assign(puffs, puffs + frame.puffs), puffs_new_ = true;
-    for (uint32_t i = 0; i < frame.removed; i++) emitters_.erase(removed[i]), hazes_.erase(removed[i]), leave(removed[i]);
+    for (uint32_t i = 0; i < frame.removed; i++) stop(removed[i]), hazes_.erase(removed[i]), leave(removed[i]);
     for (uint32_t i = 0; i < frame.changed; i++) {
         LiveObject o = changed[i];
         if (follow_particles(o) || follow_haze(o)) { leave(o.id); continue; }
@@ -1170,6 +1171,8 @@ void LevelRenderer::follow(const LiveFrame& frame, const LiveLists& lists) {
     for (uint32_t i = 0; i < frame.changed; i++) if (!(changed[i].hidden & ~(int(LIVE_OWN) | int(LIVE_GLOWS)))) note(changed[i]);
     for (auto& [id, e] : emitters_) e.first = e.count = 0;
     for (uint32_t i = 0; i < frame.clouds; i++) if (const auto it = emitters_.find(clouds[i].id); it != emitters_.end() && clouds[i].first + clouds[i].count <= frame.puffs) it->second.first = clouds[i].first, it->second.count = clouds[i].count;
+    for (auto& [id, e] : emitters_) if (!e.count && !e.puffs.empty()) end(e), e.puffs.clear();
+    go_on();
 }
 
 constexpr float kCell = 2;

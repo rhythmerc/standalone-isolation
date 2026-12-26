@@ -5,6 +5,7 @@
 #include "render/shaders/spirv/bounce_texels_comp.h"
 #include "render/shaders/spirv/bounce_things_comp.h"
 
+#include <cstdio>
 #include <algorithm>
 #include <cmath>
 #include <numeric>
@@ -57,6 +58,7 @@ bool BounceLight::probes_around(gr::Vec3 at, float share, Around& out) const {
 }
 
 BounceLight::Around BounceLight::look_around(gr::Vec3 at, float share) const {
+    if (!somewhere(at)) return {};
     if (Around probes; probes_around(at, share, probes)) return probes;
     std::vector<std::pair<float, Uint32>> found;
     const int x = int(std::floor(at.x / kNear)), y = int(std::floor(at.y / kNear)), z = int(std::floor(at.z / kNear));
@@ -100,6 +102,7 @@ std::array<float, 4> BounceLight::follow(uint64_t name, gr::Vec3 at, bool passin
     }
     Follower& f = it->second;
     f.seen = true;
+    if (static int said = 0; !somewhere(at) && said < 8) said++, std::printf("bounce: what moves as %llu (%s) is nowhere: %g %g %g\n", static_cast<unsigned long long>(name >> 1), name & 1 ? "a placement" : "a character", double(at.x), double(at.y), double(at.z));
     if (fresh || gr::length(at - f.at) > 0.03f) f.at = at, moving_[f.slot] = look_around(at, share), moved_ = true;
     return spot_of(f.slot);
 }

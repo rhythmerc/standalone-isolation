@@ -7,6 +7,7 @@
 #include "render/gpu_context.h"
 #include "render/math3d.h"
 
+#include <cmath>
 #include <unordered_map>
 
 namespace iso {
@@ -31,6 +32,8 @@ public:
     std::array<float, 4> thing(gr::Vec3 at);
     std::array<float, 4> follow(uint64_t name, gr::Vec3 at, bool passing, float share = 1); // share: how much of it gets there
     void forget();
+    // Whether a point can be looked around at all: one that is no number, or beyond any level, has no cell (the search among the cells about it would never end).
+    static bool somewhere(gr::Vec3 at) { return std::abs(at.x) < 1e5f && std::abs(at.y) < 1e5f && std::abs(at.z) < 1e5f; }
 
     struct Lights { SDL_GPUBuffer *records, *cells, *lists; const float* grid; const Sint32* size; }; // level.frag's
     // How much of its light each placement that glows gives now (how it glows: its tint, `bounce`, flags). Only what changed costs something.

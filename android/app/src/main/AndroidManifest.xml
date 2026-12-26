@@ -40,6 +40,9 @@
         android:appCategory="game">
 
         <meta-data android:name="com.oculus.supportedDevices" android:value="quest2|questpro|quest3|quest3s" />
+        <!-- A CPU level for a GPU level (Quest 3): the eyes are what a frame waits for. With the size drawn told each frame
+             (Session::set_drawn_size) the headset gives the GPU its highest levels, as open-ac found. -->
+        <meta-data android:name="com.oculus.trade_cpu_for_gpu_amount" android:value="1" />
         <!-- The system's menu opens over the app instead of closing it -->
         <meta-data android:name="com.oculus.vr.focusaware" android:value="true" />
         <meta-data android:name="com.oculus.handtracking.version" android:value="V2.0" />

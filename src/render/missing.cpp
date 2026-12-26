@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <iterator>
 
 namespace iso {
@@ -12,6 +13,7 @@ namespace {
 
 // What was looked at. Anything else is news. (The names are CathodeLib's, ShaderTypes.cs.)
 struct Known { int family; Missing::State state; const char* what; uint64_t with = 0; }; // with: only if its shader has one of these features; the first that fits counts
+constexpr uint64_t kBlack = uint64_t(1) << 63; // (of family 61, no feature of its shader: the color it is given)
 constexpr Known kKnown[] = {
     {12, Missing::Settled, "PARTICLE that hangs before the camera, wherever it looks: not in a headset", uint64_t(1) << 9},
     {12, Missing::ToDo, "PARTICLE that bends what is behind it", uint64_t(1) << 22},
@@ -26,7 +28,8 @@ constexpr Known kKnown[] = {
     {52, Missing::ToDo, "TERRAIN"},
     {53, Missing::ToDo, "NONINTERACTIVE_WATER"},
     {55, Missing::ToDo, "PLANET: a planet, its glow and its sun"},
-    {61, Missing::ToDo, "LIGHT_DECAL, by small lamps"},
+    {61, Missing::Settled, "LIGHT_DECAL, but black: it adds nothing", kBlack},
+    {61, Missing::ToDo, "LIGHT_DECAL: a small lamp's light on itself"},
     {62, Missing::ToDo, "VOLUME_LIGHT: a lamp's light in the air"},
     {33, Missing::Settled, "DEBUG: the makers' own"},
     {42, Missing::Settled, "OCCLUSION_CULLING: tells the game what hides what, not seen"},
@@ -60,7 +63,12 @@ void LevelRenderer::note(const LiveObject& o) {
         if (family == 64 && place && std::any_of(visors_.begin(), visors_.end(), [&](const Visor& v) { return v.place == owned->second; })) continue;
         const Renderable& r = level_.renderables[size_t(c.renderable)];
         const std::string model = r.model < 0 ? "(no model)" : r.model_source ? "(a model all levels share)" : level_.submeshes[size_t(r.model)].model;
-        const Known* const known = placeless ? std::end(kKnown) : std::find_if(std::begin(kKnown), std::end(kKnown), [&](const Known& k) { return k.family == family && (!k.with || (s && s->features & k.with)); });
+        uint64_t has = s ? s->features : 0;
+        if (float color[3]; family == 61) {
+            std::memcpy(color, o.constants, sizeof color);
+            if (std::max({color[0], color[1], color[2]}) < 0.01f) has |= kBlack;
+        }
+        const Known* const known = placeless ? std::end(kKnown) : std::find_if(std::begin(kKnown), std::end(kKnown), [&](const Known& k) { return k.family == family && (!k.with || has & k.with); });
         Missing& m = missing_[{family, placeless ? -1 : int(known - std::begin(kKnown))}];
         if (m.at.empty()) {
             m.family = family, m.placeless = placeless;

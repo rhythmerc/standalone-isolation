@@ -2,11 +2,13 @@
 #include "test_framework.h"
 
 #include "formats/bounce.h"
+#include "render/bounce_light.h"
 
 #include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <unistd.h>
 
 using namespace iso;
@@ -106,4 +108,11 @@ TEST(bounce_missing_empty_or_broken) {
     bool threw = false;
     try { load_bounce(folder.path, level()); } catch (const std::runtime_error&) { threw = true; }
     CHECK(threw);
+}
+
+// What is nowhere is not looked around at: that search did not end, and nothing was drawn any more.
+TEST(bounce_nowhere) {
+    const float inf = std::numeric_limits<float>::infinity(), nan = std::numeric_limits<float>::quiet_NaN();
+    CHECK(BounceLight::somewhere({-132, 16, -53}) && BounceLight::somewhere({0, 0, 0}));
+    for (const float bad : {inf, -inf, nan, 1e30f, -5e9f}) CHECK(!BounceLight::somewhere({bad, 0, 0}) && !BounceLight::somewhere({0, bad, 0}) && !BounceLight::somewhere({0, 0, bad}));
 }

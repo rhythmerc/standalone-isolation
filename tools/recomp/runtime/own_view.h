@@ -12,6 +12,7 @@ __attribute__((visibility("default"))) void game_head(const LiveHead* head); // 
 void own_went(double out[2]); // LiveHead::went as she was last moved by it
 void own_wait(void);         // before a frame of the game: until the headset has said something new
 void own_uses(void), own_uses_after(void); // around the game's choice of what she can use: by her hand
+int own_climbs(void);       // she has just begun to climb into a vent
 uint32_t own_used(void);     // which that is, and 1; 0: nothing
 void own_pickups(LivePickup to[LIVE_PICKUPS]); // what she can take along that is near, for a hand
 int own_button(float at[3], float middle[3]); // the nearest button for a finger (terminal.h's by_touch) that can be pressed, by its number and 1, its icon's place and its thing's; 0: none is near

@@ -24,6 +24,7 @@ struct Display {
     float scale = 1.3f;              // of the size the headset recommends, a side; with dynamic, at most
     bool dynamic = true;             // smaller when the GPU is short of time (render/dynamic_resolution.h)
     bool upscale = true;             // what is shown stays that size then, TAA filling it from the smaller frames (else it is stretched)
+    float enlarge = 1.5f;            // but at most this much larger a side than what is drawn, 0: however much (viewer.cpp's shown_side): filling all of it cost a third of a Quest's frame
     float least = 0.5f;              // never below this
     Sharpening sharpening = Sharpening::Off;
     float rcas = 0.5f;       // its strength, 0..1

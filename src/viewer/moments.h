@@ -68,8 +68,13 @@ public:
             if (comfort.blink) blink_.hold(), blink_.close(), turned_ = 0;
             std::printf("moment: the suit, eyes shut\n");
         }
+        // Into a vent: the game's own climb is not seen; the eyes open as she is in it.
+        if (!own && was_first_ && comfort.blink && (frame.flags & LIVE_CLIMBS) && !keeps_ && !stays_ && blink_.state() == Blink::Open) {
+            keeps_ = climbs_ = true, blink_.early(false), blink_.hold(), blink_.close(), turned_ = 0;
+            std::printf("moment: into a vent, eyes shut\n");
+        }
         was_first_ = own;
-        if (!blink_.holds() || changes_) return;
+        if (!blink_.holds() || changes_ || climbs_) return;
         for (uint32_t i = 0; i < frame.changed; i++) if (const uint32_t what = lists.changed[i].first; blink_.state() == Blink::Held && !lies_) moving_ |= dressing_ ? what == kLocker[0] || what == kLocker[1] : what == kPodGlass;
         if (dressing_) return;
         // (however it goes: once she has sat up, or turned well away, there is nothing more to wait for)
@@ -93,11 +98,11 @@ public:
         veil_.frame(dt, (woke_ && !up_) || keeps_ || fades_ || (blink_.state() != Blink::Open && !(lies_ && blink_.state() == Blink::Held)) || blink_.hurries());
         const Blink::State before = blink_.state();
         const bool cut = blink_.frame(dt, own);
-        if (before == Blink::Closing && blink_.state() == Blink::Dark && !dressing_ && !changes_ && !lies_ && !own) stands_ = keeps_ = true;
+        if (before == Blink::Closing && blink_.state() == Blink::Dark && !dressing_ && !changes_ && !climbs_ && !lies_ && !own) stands_ = keeps_ = true;
         if (before == Blink::Dark && blink_.state() == Blink::Opening) lies_ = false, std::printf("moment: eyes open\n");
         if (keeps_ && (own || (blink_.state() != Blink::Held && blink_.state() != Blink::Closing && !blink_.hurries()))) {
             std::printf("moment: the game is done, %.1f s after the eyes shut\n", double(blink_.hurried()));
-            keeps_ = false;
+            keeps_ = climbs_ = false;
             if (changes_) back_ = own, changes_ = false, fades_ = true, lever_.clear();
             if (dressing_) back_ = own, dressed_ = before != Blink::Held, dressing_ = false;
         }
@@ -124,6 +129,8 @@ public:
     bool stays() const { return stays_ || keeps_; }
     // She is in her pod yet, whose arms are not to be seen at work.
     bool in_pod() const { return woke_ && !up_; }
+    // Her card is in something, or on its way: the game has its own camera and arms at it, she keeps her eyes and so her hands.
+    bool at_card() const { return stays_; }
     // Once: she is to be seen from where she will stand, before the game has her there (the first level's pod).
     struct Standing { float body[3], heading; };
     const Standing* stands() { static constexpr Standing kByThePod{{3.489f, 7.622f, 10.927f}, -2.988f}; return std::exchange(stands_, false) ? &kByThePod : nullptr; }
@@ -145,7 +152,7 @@ public:
     struct CardThing { bool is = false, in = false; gr::Vec3 at; };
     const CardThing& card_thing() const { return takes_; }
     // How much what is pointed at glows now; `use`: what of the game's that is (LIVE_USES).
-    float glow(float dt, uint32_t use) { glow_.frame(dt, card_.state() == CardReader::In ? -1 : aimed_ || things_.shows_any() ? 1 << 20 : int(use) - 1); return glow_.now(); }
+    float glow(float dt, uint32_t use) { glow_.frame(dt, card_.state() == CardReader::In ? -1 : aimed_ || things_.shows_any() || lever_.glows() ? 1 << 20 : int(use) - 1); return glow_.now(); }
     bool busy(int hand) const { return things_.held(hand) >= 0 || things_.near(hand) >= 0 || card_.holder() == hand || lever_.takes(hand) || (card_.state() == CardReader::Ready && (near_[hand] || to_card_[hand])); }
 
     struct Hand { bool is = false; Stand at; float trigger = 0, grip = 0; gr::Vec3 from, along; bool press = false; }; // OpenXR's grip, in the game's world; its aim: from where, and which way
@@ -291,7 +298,9 @@ public:
     }
 
     // --orders "card": a hand of its own takes the card and puts it in, to try all of it with nobody there.
+    void try_documents() { given_ = true, gives_ = 1; } // --orders "documents": as if they were in her hand (level 1's end, and on to the next)
     void try_card() { acts_ = 0; }
+    void try_lever() { pulls_ = true; } // --orders "lever": the one she is at is pulled
 
 private:
     // The screen she is at: the running terminal's, or one that is off and near enough to touch. The hand (1, 2) whose finger has just touched it.
@@ -332,7 +341,8 @@ private:
         else if (!lever_.moved()) { lever_.clear(); return {}; }
         Lever::Hand hands[2];
         for (int h = 0; h < 2; h++) hands[h] = {hand[h].is, things_.held(h) < 0 && things_.near(h) < 0 && card_.holder() != h, hand[h].at.at, hand[h].from, hand[h].along, hand[h].grip};
-        if (lever_.frame(dt, best && free && presses_, shape_, hands)) pulled_ = 3, touched_++, touched_at_ = icon_, std::printf("moment: a lever pulled\n");
+        const bool tried = std::exchange(pulls_, false) && best && free && presses_;
+        if (lever_.frame(dt, best && free && presses_, shape_, hands) || tried) pulled_ = 3, touched_++, touched_at_ = icon_, std::printf("moment: a lever pulled\n");
         if (lever_.moved() || lever_.glows()) for (const int place : lever_places_) {
             LevelRenderer::Elsewhere e;
             const float* r = level.place_rows(place);
@@ -372,7 +382,7 @@ private:
         return {};
     }
     void begin() {
-        pickups_.clear(), picked_.fill(0), near_her_ = {}, at_belt_[0] = at_belt_[1] = false, lever_.clear(), pulled_ = 0, changes_ = fades_ = false, button_.clear(), presses_ = false;
+        pickups_.clear(), picked_.fill(0), near_her_ = {}, at_belt_[0] = at_belt_[1] = false, lever_.clear(), pulled_ = 0, changes_ = climbs_ = fades_ = false, button_.clear(), presses_ = false;
         veil_.begin(), given_ = false, gives_ = 0;
         blink_.reset(), lid_.reset(), used_.clear(), first_ = {};
         woke_ = lay_ = lies_ = dressing_ = dressed_ = keeps_ = stands_ = up_ = was_first_ = stays_ = scripted_ = back_ = was_own_ = here_ = false;
@@ -553,8 +563,10 @@ private:
     Lever lever_;
     Lever::Shape shape_;
     std::vector<int> lever_places_;
+    bool pulls_ = false;     // try_lever
     float pulled_ = 0;       // seconds more in which the game may take what a lever does
     bool changes_ = false;   // into a suit, or out of it;
+    bool climbs_ = false;    // into a vent;
     bool stands_there_ = false, fades_ = false; // she has come to stand again; and the rest of the game's own way out of the black is not seen
     bool presses_ = false;   // the game's button there can be pressed
     gr::Vec3 icon_{1e9f, 0, 0}, faces_;

@@ -6,7 +6,7 @@ enum { LIVE_BEFORE = 0x354F5349, LIVE_BUTTONLESS = 0x374F5349, LIVE_CLOUDLESS = 
 enum { LIVE_GLOWS = 0x40 };       // in LiveObject::hidden too: the game has it glow, as something she can use
 enum { LIVE_OWN = 0x80 };         // in LiveObject::hidden: a part of the player's own body (the rest: the game does not show it)
 enum { LIVE_USES = 8 };            // LiveFrame::flags from this bit on: what her hand points at to use, by the game's number and 1 (0: nothing)
-enum { LIVE_FIRST_PERSON = 1, LIVE_PAUSED = 2 }; // in LiveFrame::flags: the player looks out of her own eyes (no film, no scripted camera); time stands still
+enum { LIVE_FIRST_PERSON = 1, LIVE_PAUSED = 2, LIVE_CLIMBS = 4 }; // in LiveFrame::flags: the player looks out of her own eyes (no film, no scripted camera); time stands still
 
 typedef struct LiveObject {
     uint64_t id;    // its address in the game: who it is while it lives (and it may come to be another's later)
@@ -104,4 +104,5 @@ typedef struct LiveHead {
     float touch[3];   // and where that finger is
     uint32_t ray;     // the ray from the hand to the terminal's screen is seen: what it is at lights up (a finger lights nothing)
     uint32_t picks[LIVE_PICKUPS]; // the pickups (LivePickup::number) that a hand takes, and so nothing else
+    float wish[2];    // how she is meant to walk, m/s over the world's x and z, whatever stops her
 } LiveHead;

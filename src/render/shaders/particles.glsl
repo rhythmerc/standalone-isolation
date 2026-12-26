@@ -30,5 +30,5 @@ layout(where, binding = 0) uniform System { \
     vec4 bounds;   /* of the picture's strength, what is seen: from, as the time below begins and as it ends; and to, likewise */ \
     vec4 ramp;     /* 1: the picture's strength picks its color from another, 2: how solid it is too; that time (s; 0: all is seen); one over how soft these bounds are; how fast the color goes on down the picture (0: it does not) */ \
     vec4 far;      /* where from it is seen against the sky; w: 1: it is */ \
-    vec4 kind;     /* over 0: only what is more solid than this is seen, and that wholly; 1: its picture is as strong as it is to be already; 1: the lamps' shadows fall in it */ \
+    vec4 kind;     /* over 0: only what is more solid than this is seen, and that wholly; 1: its picture is as strong as it is to be already; 1: the lamps' shadows fall in it; the time (since it began) from which none begins: those there are end by themselves (0: it goes on) */ \
 }

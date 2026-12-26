@@ -50,7 +50,7 @@ void main() {
     // How far through its life it is: one begins as the one before ends, but none after the system's end.
     const bool once = mod(swing.w, 2.0) > 0.5;
     const float whole = mix(life.x, life.y, c.x), first = once ? 0.0 : b.z * whole, since = time.x - first;
-    if (since <= 0.0 || (once ? since >= whole : floor((time.y - first) / whole) * whole + first <= time.x)) return;
+    if (since <= 0.0 || (kind.w > 0.0 ? floor((once ? 0.0 : since) / whole) * whole + first > kind.w || (once && since >= whole) : once ? since >= whole : floor((time.y - first) / whole) * whole + first <= time.x)) return;
     const float part = fract(since / whole), t = part * whole;
 #endif
     const float big = mix(mix(size.x, size.y, c.y), mix(size.z, size.w, c.y), part);

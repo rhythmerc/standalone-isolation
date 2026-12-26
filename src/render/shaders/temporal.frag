@@ -13,7 +13,7 @@ layout(set = 2, binding = 1) uniform highp sampler2DArray u_history; // square r
 layout(set = 2, binding = 2) uniform highp sampler2DArray u_movers;  // what moved by itself (movers.frag)
 layout(set = 2, binding = 3) uniform highp sampler2DArray u_left;    // and in the last frame
 #ifdef ADDED // particles, drawn small (particles.cpp): onto what is shown, not into the history. Here, as adding them over the whole picture in a draw of its own cost the Quest twice as much
-layout(set = 2, binding = 4) uniform mediump sampler2DArray u_added;
+layout(set = 2, binding = 4) uniform highp sampler2DArray u_added;
 #endif
 #include "movers.glsl"
 
@@ -43,11 +43,11 @@ layout(location = 1) out highp vec4 o_history;
 #include "curve.glsl"
 // Smoke, fog and beams of light over the picture. They are kept as light, the picture is toned: so the brightness of both is mixed as light, as
 // it is in the game (a lamp ten times white is still white behind smoke), and toned again.
-mediump vec3 through(mediump vec3 c, mediump vec4 s) {
-    const mediump float y = max(dot(c, BRIGHT), 1e-3), y_s = max(dot(s.rgb, BRIGHT), 1e-4);
+vec3 through(vec3 c, vec4 s) {
+    const float y = max(dot(c, BRIGHT), 1e-3), y_s = max(dot(s.rgb, BRIGHT), 1e-4);
     if (added.z < 0.5) return c * (1.0 - s.a) + s.rgb * (curve(y_s) / y_s); // (TemporalOptions::mixed)
-    const mediump float of_c = light_behind(c, y) * (1.0 - s.a);
-    const mediump vec3 both = c * (of_c / y) + s.rgb;
+    const float of_c = light_behind(c, y) * (1.0 - s.a);
+    const vec3 both = c * (of_c / y) + s.rgb;
     return both * (curve(of_c + y_s) / max(dot(both, BRIGHT), 1e-3));
 }
 #endif
@@ -157,7 +157,7 @@ void main() {
 #ifndef HISTORY_ALONE
     mediump vec3 light = c * c;
 #ifdef ADDED
-    const mediump vec4 before_it = textureLod(u_added, vec3(gl_FragCoord.xy * size.zw * added.xy, float(v_layer)), 0.0);
+    const highp vec4 before_it = textureLod(u_added, vec3(gl_FragCoord.xy * size.zw * added.xy, float(v_layer)), 0.0);
     if (max(before_it.a, max(before_it.r, max(before_it.g, before_it.b))) > 0.0002) light = through(light, before_it);
 #endif
     o_color = vec4(share.w > 0.5 ? light : pow(light, vec3(1.0 / 2.2)), 1.0);

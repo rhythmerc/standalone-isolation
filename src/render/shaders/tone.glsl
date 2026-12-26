@@ -1,7 +1,11 @@
 // Light, times the exposure, as the display is to have it (render/grade.h): one look into a small table.
-mediump vec3 toned(mediump vec3 x) {
+// (TONE: in what precision. The surfaces have no light so strong or so faint that half of it would not do; the effects have.)
+#ifndef TONE
+#define TONE mediump
+#endif
+TONE vec3 toned(TONE vec3 x) {
     x = min(x, vec3(20.0));
-    const mediump vec3 s = textureLod(t_grade, sqrt(x / (x + 1.0)) * (31.0 / 32.0 / 0.9759001) + 0.5 / 32.0, 0.0).rgb;
+    const TONE vec3 s = textureLod(t_grade, sqrt(x / (x + 1.0)) * (31.0 / 32.0 / 0.9759001) + 0.5 / 32.0, 0.0).rgb;
     return s * s;
 }
 // What glows brighter than white keeps by how much, as a little over 1: smoke is laid over the picture once it is toned, and a lamp

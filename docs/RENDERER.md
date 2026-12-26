@@ -194,6 +194,7 @@ The original's picture is what is aimed at, not a limit. What is kept though the
 - Rooms far from the player stay lit. The original leaves them dark: the second level's gas flame burns there in a black room; here its fire lights the pipes and the steam about it.
 - No glare of the lens, grain or darkened corners: they belong to a camera, not to eyes.
 - Particles that hang before the camera wherever it looks are not drawn: not for a headset.
+- Smoke that is stopped finishes: what is in the air lives out its time and no more comes. The original takes all of it away at once, as under a sliding door that has opened.
 
 ## Particles
 
@@ -239,7 +240,10 @@ What each feature does was read from pairs of the game's shaders that differ by 
 | 19, 21 | seen wholly or not at all; its picture is as strong as it is to be already |
 | 60 | against the sky: only which way it is counts |
 
-Left out: what hangs before the camera wherever it looks (feature 9: not for a headset), what bends the light behind it, and ribbons (family 13). What smoke costs on the Quest is not measured yet.
+Left out: what hangs before the camera wherever it looks (feature 9: not for a headset), what bends the light behind it, and ribbons (family 13). What it costs on the Quest is under "What each effect costs on the Quest".
+
+All that adds light is worked out in full precision (`TONE highp`; `particles.*`, `shaft.*`, `fog.*`, the visor, the part of `temporal.frag` that adds them). In half of it a flame's light went past what
+that holds, or a faint one below it, and patches turned black or one pure colour: on the headset only, as a PC works out all of it in full. And a colour too faint for the curve's table to tell its hue keeps its own (`as_light.glsl`).
 
 The small picture holds light, not yet toned: what lies in it is mixed with the frame as light and toned once, together (`curve.glsl`, `temporal.frag`).
 
@@ -263,7 +267,43 @@ softness, the dust's speed and size; lamps that flicker change them as they go. 
 about their length to the eye here; where the game does it is not known. Left out: planes of fog without pictures, some twenty in a level.
 
 Both are cut by the view and by the walls that hide things, and drawn up to 64 of a kind at a time. Checked against the original's pictures: a lamp's beam in the second level.
-What they cost on the Quest is not measured yet.
+
+### What each effect costs on the Quest
+
+GPU time of a drawn frame at 640 MHz, of the 27.8 ms there are at 36 frames; each effect turned off by itself. Steps are 0.1 ms, and the same view read twice differs by up to 0.2.
+
+| Effect | Costs (ms) | Where |
+|---|---|---|
+| Smoke, steam, flames | 0.7; about 0.5 to 2 with the head inside the flame's steam | the second level's flame, eyes at 1.3 |
+| the lamps' shadows in them | 0 to 0.2 | the same |
+| Fog | none seen | the second level's first room, the game running, eyes at 1.1 |
+| Beams of light | none seen there; 1.4 where they fill the view | the same; a corridor at 1.3 |
+| Bounce light | 0.6; 1.4 | the first level's pods; the second's first room, eyes at 1.1 |
+| Reflections | 0.7; 0.8 | the same two |
+| Light on what moves (probes) | 0; 0.3 | the same two |
+| The game's grade, mixed | none seen | the second level's first room |
+
+That table was made in light rooms with nobody in them. In a heavy one, the first level's bridge fully lit and somebody of the crew at arm's length, eyes at 1.0 (26 ms):
+
+| What | Costs (ms) |
+|---|---|
+| **The picture enlarged to 130%, drawn at 75%** | **8.2** |
+| Shadows | 1.5 to 1.9 |
+| Space warp's motion and depth | 1.3 |
+| Bounce light | 0.8 to 0.9 |
+| Reflections | 0.7 |
+| Worn clothes | 0.1 to 0.4 |
+| All effects off together | 3.8 |
+
+Enlarging costs by what is shown, not by what is drawn, so it did not shrink as the load made the eyes smaller: a heavy place was drawn at 50 to 60% to pay for it. What is shown is
+now at most 1.5 times as large a side as what is drawn (`--enlarge`, the panel's "Upscale, at most"; 0: all the way, as before). Work at 640 MHz, drawn at 75%, of 15.7 million cycles: 120% in place of 130% takes
+6.7% off, at most 1.5 times 7.5%, at most 1.2 times 26%.
+
+The headset is told how large the eyes are really drawn (`Session::set_drawn_size`) and trades a CPU level for a GPU level (the manifest), as open-ac does; `viewer.log` has the clock beside each time.
+Times are only to be compared at the same clock: it went from 492 to 640 MHz between tests here.
+
+For smoke that fills the view, the panel's size for particles is there: at half it cost nothing that could be seen.
+The flame and the corridor were measured without the game running (`--try-particles` starts every system at once).
 
 ## What can be turned off
 
@@ -504,6 +544,10 @@ for which no place was left, is always new: that is how the second level's picku
 - `viewer LEVEL --missing`: the same of what the level's files place. The game may never show some of it (blood for every wound there could be, say).
 - `tools/missing.py VIEWER GAME`: that over all levels, a line for each kind.
 - In play, on the headset too, a line "missing: ..." goes to the log for each new model.
+
+A small lamp's light on its own housing (family 61, LIGHT_DECAL) adds 2 x the surface's color x its picture x the thing's color (its first three constants) / the exposure.
+That color is black for all of them in the first level and for the floor lamps of the second, so there is nothing to draw and the list has those as settled. It is not for
+25 of the game's 36 levels: first for the second's nine warning lights, which its opening never shows lit.
 
 What it cannot see: what is drawn but looks wrong; a lamp that is left out; what the runtime does not pass on (`tools/recomp/runtime/scene.c`); the whole picture's effects
 (lens glare, grain); and a family that is "to do" hides news within itself, so read its models and features too.
