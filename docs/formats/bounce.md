@@ -25,6 +25,7 @@ but the pairs and what glows (empty places are zeros):
 | 5 | 4 bytes | its color, **blue, green, red** |
 | 6 | 4 half floats | a cluster: its place, how many patches it has |
 | 7 | two 16 bit numbers | the pairs: a cluster, a patch of it |
+| 10 | 40 bytes, then 8 each | light in the open, for what moves: the box (least, most: 3 floats each), its cells (3 numbers), one about every 2 m; then receivers: their texel's x and y (two 255s: none), 6 bytes not known |
 | 11 | 16 bytes | what glows, a patch each: the patch (2 bytes), how much it gives (2 bytes, 1024: 1; the game writes there), the root of the material's color (3 bytes), its strength in sixteenths, how much of the patch it takes in (4 bytes, `s`: `4 (s / 255)^2`), the root of the placement's tint (3 bytes; the game writes there), its flags |
 | 14 | 4 bytes | by lightmap texel (x + 128 y): its receiver, as in list 0. And, by patch, apart from that: x, y of the texel it lies in |
 | 18 | 3 numbers | what glows, a placement each: its first record in list 11, the placement's number (byte 252), how many (the lower 16 bits) |

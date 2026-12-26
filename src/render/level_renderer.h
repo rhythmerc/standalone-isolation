@@ -80,6 +80,7 @@ public:
     HandPose hands[2];
     const HandRig& hand_rig() const { return rig_; }
     bool own_hands = true; // else the hands the game itself shows of her are drawn with own_body
+    bool scene_hands = false; // a scene has her: her hands are on her arms, as the game moves them, not the player's
     // A thing of the level's drawn elsewhere than the game has it, and how opaque (0: not at all); by its placement. The game's is not shown.
     struct Elsewhere { int place = -1; float rows[12]; float opacity = 1; bool glows = false, carried = false, worn = false; }; // (glows: blue, as something to be taken; carried: by the hand that has the torch; worn: on her head, and no lamp has its shadow)
     std::vector<Elsewhere> elsewhere;

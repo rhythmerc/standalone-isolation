@@ -16,7 +16,7 @@ struct BounceSlice {
         float size = 0;                 // 0: no patch
         uint16_t texel = kNone;         // where in the lightmap it lies: the light it gets from the others
     };
-    struct Cluster { std::array<float, 3> at{}; uint32_t first = 0, count = 0; }; // the light of the patches members[first...], their mean
+    struct Cluster { std::array<float, 3> at{}; uint32_t first = 0, count = 0; }; // the light of the patches members[first...], their sum
 
     // A placement that glows, on one of the patches it lies on: how much of the patch gives its light (0 to 4), and of its material
     // the color and the strength, which a placement's own may stand in for (Emits, formats/level.h).
@@ -30,6 +30,7 @@ struct BounceSlice {
     std::vector<uint16_t> receiver_of;  // by texel, x + kSide * y; kNone: nothing is there
     std::vector<uint16_t> sources;      // kSources clusters a receiver
     std::vector<float> weights;         // and how much of each it gets
+    std::vector<uint16_t> probes;       // texels that lie on no surface: receivers in the open, one a cell of 2 m, that see all around. What moves is lit by the 8 about it
 };
 struct Bounce {
     struct Place { int slice = -1; float scale[2] = {}, offset[2] = {}; }; // texels = Mesh::lightmap * scale + offset

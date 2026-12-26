@@ -22,6 +22,9 @@ void main() {
         way += unpackSnorm4x8(r.z) * dot(light, vec3(0.21, 0.71, 0.08));
     }
     const ivec2 at = ivec2(id & 511u, 512u + (id >> 9));
-    imageStore(o_light, at, vec4(sum, 1.0));
-    imageStore(o_way, at, way / max(way.w + length(way.xyz), 1e-9));
+    // The game takes 1.5 x the cosine x a soft lobe of each cluster, by where it is from the thing: 2.18 of light from one way for what faces
+    // that, 0.47 on the average for light from everywhere. From here that is how much of it comes from one way, r; level.frag knows by w's sign.
+    const float along = length(way.xyz), r = clamp(along * 0.57735 / max(way.w, 1e-9), 0.0, 1.0);
+    imageStore(o_light, at, vec4(sum * (2.18 / 2.574), 1.0)); // (over BounceLight::kOnSurfaces)
+    imageStore(o_way, at, vec4(way.xyz / max(along, 1e-9), r - 1.0));
 }

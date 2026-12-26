@@ -69,6 +69,22 @@ BounceSlice load_slice(const Bytes& file, size_t start, const std::unordered_map
         if (cluster >= kSize || patch >= kSize || filled[cluster] >= s.clusters[cluster].count) throw std::runtime_error("radiosity_runtime.bin: a cluster has more patches than it says");
         s.members[s.clusters[cluster].first + filled[cluster]++] = patch;
     }
+    // The receivers in the open: after the box they are in and how many cells it has, 8 bytes each: the texel's x and y (0xFFFF: none),
+    // then six bytes, not known. (How many there are is not said; other numbers follow, which are no texels of such receivers.)
+    const size_t from = size_t(lists[10]) + 40;
+    size_t end = file.size();
+    for (const uint32_t at : lists) if (at > lists[10]) end = std::min(end, size_t(at));
+    for (size_t at = from; at + 8 <= end; at += 8) {
+        const uint8_t* const b = file.data() + at;
+        if (b[0] == 0xFF && b[1] == 0xFF) {
+            if (b[2] | b[3] | b[4] | b[5] | b[6] | b[7]) break;
+            continue;
+        }
+        if (b[0] >= BounceSlice::kSide || b[1] >= BounceSlice::kSide) break;
+        const uint16_t texel = uint16_t(b[0] + BounceSlice::kSide * b[1]);
+        if (s.receiver_of[texel] == BounceSlice::kNone) break;
+        s.probes.push_back(texel);
+    }
     // What glows: by placement's number a stretch of the records of patches.
     Reader glowing{file, lists[18]}, records{file, lists[11]};
     const uint32_t objects = glowing.get<uint32_t>(), all = records.get<uint32_t>();

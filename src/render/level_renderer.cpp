@@ -37,7 +37,7 @@ struct Vertex { float position[3]; int8_t normal[4], tangent[4]; float uv[2]; ui
 struct Skin { std::array<uint8_t, 4> bones, weights; };
 constexpr Uint32 kMostMovers = 1024;
 constexpr Uint32 kMostBones = 7200, kMostFigureParts = 4096; // (the first as the game has it)
-enum Flag : Uint32 { Normal = 1, Dielectric = 2, MetalMask = 4, Emissive = 8, AlphaMap = 16, AlphaRed = 32, Glass = 64, VertexColor = 128, Gray = 256, IsBlended = 512, Eye = 1024, Dirt = 2048, DirtOver = 4096, Noise = 8192, Shaded = 16384, NoiseCuts = 32768, VertexAlpha = 65536, DecalCuts = 131072, Coated = 262144, Mirrors = 524288 }; // level.frag's
+enum Flag : Uint32 { Normal = 1, Dielectric = 2, MetalMask = 4, Emissive = 8, AlphaMap = 16, AlphaRed = 32, Glass = 64, VertexColor = 128, Gray = 256, IsBlended = 512, Eye = 1024, Dirt = 2048, DirtOver = 4096, Noise = 8192, Shaded = 16384, NoiseCuts = 32768, VertexAlpha = 65536, DecalCuts = 131072, Coated = 262144, Mirrors = 524288, ShadeMap = 1 << 20, Worn = 1 << 21, Fuzz = 1 << 22, Domed = 1 << 23 }; // level.frag's
 
 int8_t packed(float x) { return int8_t(std::lround(std::clamp(x, -1.0f, 1.0f) * 127)); }
 
@@ -328,7 +328,7 @@ int LevelRenderer::surface(gr::Uploader& up, int material) {
     if (alpha && f.family != 23) flags |= AlphaMap;
     if (feature(f.alpha_red)) flags |= AlphaRed; // (CathodeLib calls it the green channel; the shaders read red)
     if (feature(f.glass)) flags |= Glass;
-    const bool layered = f.family == 17 && (feature(52) || feature(34));
+    const bool layered = f.family == 17 ? feature(52) || feature(34) : f.family == 20 && (feature(18) || feature(21));
     const bool colored = feature(f.vertex_color) && !feature(f.no_vertex_color); // (elsewhere it weighs layers)
     if (colored && !layered && (s.kind != Blended || f.family == 17)) flags |= VertexColor;
     if (colored && f.family == 17 && !feature(52) && s.kind == Blended) flags |= VertexAlpha;
@@ -369,6 +369,20 @@ int LevelRenderer::surface(gr::Uploader& up, int material) {
         const float *shade = feature(34) ? materials_.vertex_parameter(m, 28, 3) : nullptr, *strength = materials_.vertex_parameter(m, 40, 1);
         if (shade) flags |= Shaded, std::copy_n(shade, 3, s.shade);
         s.shade[3] = strength ? *strength : 1;
+    }
+    if (f.family == 20) { // clothes, suits and gear: dirt as above, dimming; and what follows is theirs alone
+        dirt = feature(18) ? picture(0) : nullptr;
+        noise = feature(21) ? picture(1) : nullptr;
+        if (dirt) flags |= Dirt;
+        if (noise) flags |= Noise;
+        s.dirt[0] = number(10, 1); s.dirt[1] = number(12, 1); s.dirt[2] = number(9, 1);
+        const float* strength = materials_.vertex_parameter(m, 13, 1);
+        s.shade[3] = strength ? *strength : 1;
+        // (Two pictures go where this material has none of its own: no more are bound for them.)
+        if (!alpha && feature(43) && (alpha = picture(10))) flags |= ShadeMap, rgb(35, s.shade, 0), s.numbers[1] = number(36, 1);
+        if (!specular && !feature(f.glass) && feature(27) && (specular = picture(4))) flags |= Worn, rgb(18, s.glass, 1), s.shine[1] = number(17, 1);
+        if (feature(39)) flags |= Fuzz, s.dirt[3] = feature(40) ? -number(32, 0) : number(32, 0); // (below 0: seen from straight ahead, too)
+        if (feature(50)) flags |= Domed | Coated;
     }
     if (const TextureRef* t = f.family == 17 && feature(31) ? materials_.texture(m, 7) : nullptr) {
         flags |= Mirrors;
@@ -983,6 +997,7 @@ void LevelRenderer::film(int source, int index, int width, int height, const uin
     if (!rgba) films_.erase(playing);
 }
 
+constexpr float kInHelmet = 0.4f; // how much of the light that goes round gets to the inside of a helmet that is worn: by eye, against the original, which darkens what lies deep
 constexpr Sint32 kGlows = 1 << 16; // added to an instance's room: it glows, as something to use; twice: to take (level.frag)
 static Sint32 room_of(Sint32 room) { return room - ((room + kGlows / 2) & -kGlows); }
 
@@ -1083,7 +1098,8 @@ void LevelRenderer::follow(const LiveFrame& frame, const LiveLists& lists) {
         }
         if (moved || turned) stir(p);
         if (moved && bounce_ && p.loose && !p.parts.empty()) {
-            const std::array<float, 4> at = bounce_->follow(uint64_t(it->second) << 1 | 1, parts_[size_t(p.parts[0])].center, false);
+            const bool about_her = std::find(helmets_.begin(), helmets_.end(), it->second) != helmets_.end();
+            const std::array<float, 4> at = bounce_->follow(uint64_t(it->second) << 1 | 1, parts_[size_t(p.parts[0])].center, false, about_her ? kInHelmet : 1);
             if (at[2] >= 0) for (const int k : p.parts) if (parts_[size_t(k)].instance.lightmap[0] == 0) parts_[size_t(k)].instance.lightmap = at;
         }
         if (moved) for (const int g : p.groups) {
@@ -1591,7 +1607,7 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
     // Her hands: the bones for them after the game's own. Of the two sets the game has of them, the one it would show.
     posed_.resize(game_bones_);
     const Uint32 hand_bones = Uint32(game_bones_ / 12);
-    const bool holds = own_hands && rig_.ready() && (hands[0].is || hands[1].is) && hand_bones + HandRig::kBones <= kMostBones;
+    const bool holds = own_hands && !scene_hands && rig_.ready() && (hands[0].is || hands[1].is) && hand_bones + HandRig::kBones <= kMostBones;
     if (holds) posed_.resize(game_bones_ + HandRig::kBones * 12), rig_.pose(hands, posed_.data() + game_bones_);
     std::vector<uint64_t> hand_parts;
     for (const auto& [id, f] : figures_) if (f.own && f.hands && !(f.object.hidden & ~LIVE_OWN)) hand_parts.push_back(id);
@@ -1599,7 +1615,7 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
     std::unordered_map<uint64_t, Uint32> poses;
     for (const auto& [id, f] : figures_) {
         const LiveObject& o = f.object;
-        const bool hand = own_hands && f.own && f.hands;
+        const bool hand = own_hands && !scene_hands && f.own && f.hands;
         if (hand ? !holds || o.bones != HandRig::kBones || std::find(hand_parts_.begin(), hand_parts_.end(), id) == hand_parts_.end()
                  : (o.hidden & ~LIVE_OWN) || (f.own && !own_body) || !o.bones || size_t(o.pose + o.bones) * 12 > game_bones_) continue;
         const Uint32 first_bone = hand ? hand_bones : o.pose;
@@ -1611,7 +1627,8 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
         const float* const then = before != pose_before_.end() && size_t(before->second + o.bones) * 12 <= posed_before_.size() ? posed_before_.data() + size_t(before->second) * 12 : nullptr;
         const bool moves = then && std::memcmp(pose, then, size_t(o.bones) * 48) != 0 && std::hypot(pose[3] - then[3], pose[7] - then[7], pose[11] - then[11]) < 1; // (else put elsewhere)
         poses.emplace(id, first_bone);
-        const std::array<float, 4> around = bounce_ ? bounce_->follow(id << 1, {center.x, center.y + (hand ? 0.0f : 1.0f), center.z}, true) : std::array<float, 4>{0, 0, -1, -1};
+        // (All of her by what is about her eyes, as the game has it.)
+        const std::array<float, 4> around = bounce_ ? bounce_->follow(id << 1, f.own ? eye : gr::Vec3{center.x, center.y + 1, center.z}, true) : std::array<float, 4>{0, 0, -1, -1};
         for (const FigurePart& p : f.parts) {
             if (away < p.from || away >= p.to || at - figures_from >= kMostFigureParts || p.reach < culling.smallest * (distance - p.reach)) continue;
             const gr::Vec3 half[3] = {{p.reach, 0, 0}, {0, p.reach, 0}, {0, 0, p.reach}};

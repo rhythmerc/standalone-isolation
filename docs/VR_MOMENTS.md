@@ -14,7 +14,7 @@ together later.
 | The shower | First level, a few rooms in | The water was not drawn; a button and an animation worked it | Built: the water is drawn (docs/RENDERER.md, "Particles"), and the button is pressed with a finger ("Buttons" below) |
 | Steps in the room | Everywhere | The eyes went and her body stayed: the two drifted apart for good | She follows (`viewer/first_person.h`): a lean of 15 cm is free, beyond that she is walked after the head, and wholly under it as the stick walks her; a wall or a table stops her, and the stick, but never the head: one can lean over it, and she comes after as soon as she can. A headset recentred moves nothing |
 | Doorways | Everywhere | The eyes jolted as one crossed them: brushing the frame held her for a frame, and the eyes took that for a wall | Made gentle (`viewer/first_person.h`; at worst 3 cm between two frames where it was 11). On the headset, eight times through the first door: never over 1.2 cm. To be felt by someone |
-| Her hands | Everywhere | None were shown | The game's own, to a little behind the wrist, where the controllers are; trigger and grip bend the fingers (`render/hand_rig.h`). Hidden while a scene has her, as in the pod |
+| Her hands | Everywhere | None were shown | The game's own, to a little behind the wrist, where the controllers are; trigger and grip bend the fingers (`render/hand_rig.h`). While a scene has her: the game's own, on her arms, as it moves them; none in the pod |
 | Walking | Everywhere | It went where the head looks | The debug panel's Moving tab: towards the head, the off hand or the primary one. A stick pushed within 15 degrees of straight goes straight (a bow-tie dead zone; the same tab) |
 | Into the second level | The end of the first | It froze as it loaded | Built: the game's bounce light waited for a buffer that a step we leave out empties (QUEST.md) |
 | Waking on the floor | The second level's start | The game holds her head: lying in smoke, two heavy blinks, then she gets up | Built: lying is kept still as first seen, the head free, the game's own blinks in it; as she stirs the eyes shut, the game goes 8 times as fast, and they open once she stands (about 1.6 s) |
@@ -111,3 +111,46 @@ the tip, small for a hand. So they are drawn 1.2 times as large (`Comfort::hand_
 
 OpenXR's grip has its axis along the handle and the knuckles at right angles to it. No fist is like that: the handle leans ahead. Her hands are tipped
 back about the grip by 25 degrees (`Comfort::hand_lean`, in the panel), judged by the headset's own picture of the hand. What she holds goes with them.
+
+## The second level: what is coming
+
+Read from the level's scripts and from the original as it runs (its table of what can be used: 358 records as the level starts, some of them for the
+missions that come back here later). Nothing past the first room has been played in ours. "How" is a proposal, not decided.
+
+| What | How many | In the game | How, in VR |
+|---|---|---|---|
+| Small things to pick up | 75 | Held button | Blue, by the grip, as loose things; let go at the belt or the chest to keep it. Full pockets: it stays in the hand |
+| Levers, one and two hands | 7 | A button, an animation | Blue: take hold and pull; at its end the game is told. A camera animation goes away with it |
+| Braces on doors | 4 | Animation, with a tool | Blue at the brace: grip and turn. Until then orange, with a blink |
+| Vents in walls and floors | 9 and 4 | Animated in and out, then crawling | Orange and a blink to go in and out. Crawling is hers already; the eyes' height has to follow, whether one sits or stands |
+| Ladders | 2 | Animated, the camera with it | Hand over hand; at first orange and the view kept level |
+| Lifts, wall switches, the transit's call boxes | 8, 3, 2 | A button, some with an animation | Green, by finger, as the shower's |
+| Keypads | 2 | A screen of its own, by pad | Green, by finger, on the keys |
+| Panels to cut | not counted | A tool, traced with the stick | Later, with the tool itself: the hand draws the line |
+| Containers | 9 | Held button, an animation | Orange at first; then as a locker's door |
+| Places to hide | 1 as it starts | Animation, a camera held inside, breath held | The hiding lockers' design (agreed); under desks the head goes in by itself |
+| Suit lockers | 4, two in the first room | An animation | To be looked at |
+| Recorders, ID tags, blueprints | 5, 2, 4 | A button | Blue, brought to the eyes or simply kept; then as now |
+| Emergency phones, terminals | 8, 4 | | Built, as in the first level |
+
+Scenes that take the camera, by their names in the scripts: `m04_scene01` (and `_plank`), `m04_s02` (its two voices), `m04_sc07_pushbutton` and `m04_sc07_attack`,
+`M04_LIFT_MALE` and `_FEMALE`, `m04_cutscene_transition`, films 11 and 12. The attack is the one that throws the view about: the eyes should stay hers, with
+the head free. The rest: the first look kept, a blink, and what cannot be kept still in the dark.
+
+People and what they bring: others who walk and talk, and weapons in hand (pistol, shotgun, flares, a wrench): aiming by the hand, loading, and a place on
+the body for each. This is the largest piece.
+
+### Not drawn yet
+
+| What | Placed there | Placed in the first level |
+|---|---|---|
+| Fog volumes (family 32) | 1637 | 184 |
+| Marks of blood, acid and burns (30) | 1314 | 81 |
+| Shafts of light (31) | 739 | 181 |
+| What bends the light: some panes, puddles (43) | 264 | 31 |
+| Boxes of frost, wet or grime on surfaces (51) | 218 | none |
+| Ribbons: sparks, cables of light (13) | 209 | 23 |
+| Light painted round small lamps (61) | 57 | 51 |
+| Water that lies there (53) | 17 | 1 |
+
+(What is placed is not all shown: marks, for one, wait for something to happen.) By their number, fog and shafts would be missed first.

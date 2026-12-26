@@ -78,6 +78,14 @@ palm; from 10 the index finger, 13 the middle, 16 the little, 19 the ring, 22 th
 vertices are that two bones share. The arms are cut
 straight across 12.5 cm behind the grip as the level loads, and the cut is closed with black, lit by nothing: one looks into a void, as VR's
 hands usually have it. A spacesuit's gloves (`FP_GLOVE_STRAP`) end by themselves; their wide cuffs are closed with black 7.5 cm behind the grip.
+While a scene has her the game's own hands are drawn on her arms, as it moves them (`scene_hands`); not in the pod.
+
+## Clothes and gear (family 20, CA_CHARACTER)
+
+As family 17, and over it, each by its feature: dirt that dims (18; texture 0, scale parameter 10) with a noise at its edge (21; texture 1, scale 12); a map of where little light
+gets (43; texture 10, scale 36, the color there 35); wear (27; texture 4, scale 17, tint 18, its alpha how much); cloth's sheen (39; strength 32, times the specular's blue):
+up to three times as bright seen aslant, and with feature 40 brighter from straight ahead, too; and a cube that has what faces up a little brighter (50), which ours
+is by a formula. Not drawn: the weave (31; texture 6), which would shimmer. The first two maps take the places of an alpha and a specular map, where there is none.
 
 ## Lights
 
@@ -133,12 +141,13 @@ From the game's own table (docs/formats/bounce.md), worked out on the GPU in fou
    constants), and here has neither shadow nor gobo, as in the game's shader. What glows adds its own by `Emits::bounce` (below).
 2. **Clusters**: the mean of their patches.
 3. **Texels**: their 32 clusters by weight: a color, and the way most of it comes from. 512 x 512, up to 16 slices.
-4. **Things** in no lightmap (loose ones, what moves, characters): a texel each in 64 rows below, the mean of up to 16 texels near, not those of
-   surfaces that face away from it. Ours: the game has small cubes for these.
+4. **Things** in no lightmap (loose ones, what moves, characters): a texel each in 64 rows below, from the eight receivers in the open about it
+   (docs/formats/bounce.md, list 10), by nearness. The game keeps for them how much comes from each way: 2.18 of a light from straight ahead, 0.47 of it on
+   the average of all ways; ours is one way and how sure it is, which comes to the same for one light. All of the player, her helmet too, takes it at her eyes.
 
 A surface reads both pictures once: diffuse `mix(sat(n.d), 0.4 n.d + 0.6, w)`, a highlight at 0.85 of its gloss and 0.12 all around, as the
 game's shader has it. Then there is no flat ambient (`--bounce-ambient` adds some); `--bounce 0` or the panel's switch brings it back.
-Patches farther than the lights' grid stay as they were. Not done: the game's blur over neighbors, its own cubes, ambient occlusion on it.
+Patches farther than the lights' grid stay as they were. Not done: the game's blur over neighbors, ambient occlusion on it.
 
 Quest 3 at 1.5, all of the frame at 640 MHz, million cycles: the corridor 15.0 to 15.6, the hub 22.5 to 23.8 (0.5 and 0.7 of that the
 surfaces', the rest the steps). In the running game's first room: 36 frames/s at 1.3, 83% busy.
@@ -150,6 +159,9 @@ or the lamp it is tied to changes: `Emits` (docs/formats/level.md, docs/SCENE.md
 much of it goes round. A warning lamp's bulb is bright and lights nothing; the light it seems to give is a lamp's beside it. Before
 these were read, every bulb and panel lit its room at full strength, in its material's color: the second level's first room was
 amber, where the game's is brown and then cold.
+
+To the eye all of it is 8 times as strong (the game's constant 28 of its pixel shaders). The picture has no room for that: what is over white is kept as a little more
+than 1 (`tone.glsl`, `BEYOND`), and where smoke lies over it both are taken back to light, mixed, and shown again (`temporal.frag`). So a tube burns through smoke, and a sign's face does.
 
 An instance carries it in one number (`packed()`), which the fragment shader takes apart only for what glows.
 
@@ -412,7 +424,7 @@ fast, are the hard case, above all seen through; that plain backgrounds show it 
 ## Not done yet
 
 Diffuse bias and
-area lights, true mirrors (feature 11: the first room's floor), occlusion maps (feature 32), second layers (features 16, 20, 24), parallax, fog, terrain and its blends (family 52), the characters' shaders' own rules,
+area lights, true mirrors (feature 11: the first room's floor), occlusion maps (feature 32), second layers (features 16, 20, 24), parallax, fog, terrain and its blends (family 52), the rest of the characters' shaders' rules,
 the glare about what is bright, the colors a script chooses.
 
 ## Handedness

@@ -33,7 +33,31 @@ std::array<float, 4> BounceLight::place(const Bounce::Place& of) {
 
 static uint64_t cell_of(int x, int y, int z) { return uint64_t(uint32_t(x) & 0xFFFFF) | uint64_t(uint32_t(y) & 0xFFFFF) << 20 | uint64_t(uint32_t(z) & 0xFFFFF) << 40; }
 
-BounceLight::Around BounceLight::look_around(gr::Vec3 at) const {
+// The receivers in the open about a point, of one slice, each by how near it is (the game: the 8 corners of the cell of them it is in).
+bool BounceLight::probes_around(gr::Vec3 at, float share, Around& out) const {
+    std::vector<std::pair<float, const Probe*>> found;
+    const int x = int(std::floor(at.x / kApart)), y = int(std::floor(at.y / kApart)), z = int(std::floor(at.z / kApart));
+    for (int k = z - 1; k <= z + 1; k++) for (int j = y - 1; j <= y + 1; j++) for (int i = x - 1; i <= x + 1; i++)
+        if (const auto it = probes_.find(cell_of(i, j, k)); it != probes_.end()) for (const Probe& p : it->second) {
+            const float part = std::max(1 - std::abs(at.x - p.at.x) / kApart, 0.0f) * std::max(1 - std::abs(at.y - p.at.y) / kApart, 0.0f) * std::max(1 - std::abs(at.z - p.at.z) / kApart, 0.0f);
+            if (part > 0.001f) found.push_back({part, &p});
+        }
+    if (found.empty()) return false;
+    std::unordered_map<int, float> of; // (two slices' may lie among each other, one of them behind a wall)
+    for (const auto& [part, p] : found) of[p->slice] += part;
+    const int slice = std::max_element(of.begin(), of.end(), [](const auto& a, const auto& b) { return a.second < b.second; })->first;
+    std::erase_if(found, [&](const auto& f) { return f.second->slice != slice; });
+    std::sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    if (found.size() > out.size()) found.resize(out.size());
+    float whole = 0;
+    for (const auto& [part, p] : found) whole += part;
+    out = {};
+    for (size_t i = 0; i < found.size(); i++) out[i] = found[i].second->texel | Uint32(std::lround(found[i].first / whole * share * 16383)) << 18;
+    return true;
+}
+
+BounceLight::Around BounceLight::look_around(gr::Vec3 at, float share) const {
+    if (Around probes; probes_around(at, share, probes)) return probes;
     std::vector<std::pair<float, Uint32>> found;
     const int x = int(std::floor(at.x / kNear)), y = int(std::floor(at.y / kNear)), z = int(std::floor(at.z / kNear));
     for (int reach = 1; reach <= 3 && found.empty(); reach += 2) { // (farther only where there is nothing near)
@@ -50,7 +74,7 @@ BounceLight::Around BounceLight::look_around(gr::Vec3 at) const {
     std::partial_sort(found.begin(), found.begin() + std::ptrdiff_t(count), found.end(), std::greater<>());
     float whole = 0;
     for (size_t i = 0; i < count; i++) whole += found[i].first;
-    for (size_t i = 0; i < count; i++) out[i] = found[i].second | Uint32(std::lround(found[i].first / whole * 16383)) << 18;
+    for (size_t i = 0; i < count; i++) out[i] = found[i].second | Uint32(std::lround(found[i].first / whole * share * 16383)) << 18;
     return out;
 }
 
@@ -65,7 +89,7 @@ std::array<float, 4> BounceLight::thing(gr::Vec3 at) {
     return spot_of(kMoving + Uint32(still_.size()) - 1);
 }
 
-std::array<float, 4> BounceLight::follow(uint64_t name, gr::Vec3 at, bool passing) {
+std::array<float, 4> BounceLight::follow(uint64_t name, gr::Vec3 at, bool passing, float share) {
     auto it = followers_.find(name);
     const bool fresh = it == followers_.end();
     if (fresh) {
@@ -76,7 +100,7 @@ std::array<float, 4> BounceLight::follow(uint64_t name, gr::Vec3 at, bool passin
     }
     Follower& f = it->second;
     f.seen = true;
-    if (fresh || gr::length(at - f.at) > 0.03f) f.at = at, moving_[f.slot] = look_around(at), moved_ = true;
+    if (fresh || gr::length(at - f.at) > 0.03f) f.at = at, moving_[f.slot] = look_around(at, share), moved_ = true;
     return spot_of(f.slot);
 }
 
@@ -113,6 +137,11 @@ BounceLight::BounceLight(gr::GpuContext& gpu, const Bounce& bounce) : gpu_(gpu) 
                 const Uint32 texel = (left + p.texel % BounceSlice::kSide) + (top + p.texel / BounceSlice::kSide) * kSide;
                 near_[cell_of(int(std::floor(p.at[0] / kNear)), int(std::floor(p.at[1] / kNear)), int(std::floor(p.at[2] / kNear)))].push_back({{p.at[0], p.at[1], p.at[2]}, {p.normal[0], p.normal[1], p.normal[2]}, texel});
             }
+        }
+        for (const uint16_t t : s.probes) {
+            const auto& p = s.receivers[s.receiver_of[t]];
+            probes_[cell_of(int(std::floor(p[0] / kApart)), int(std::floor(p[1] / kApart)), int(std::floor(p[2] / kApart)))]
+                .push_back({{p[0], p[1], p[2]}, (left + t % BounceSlice::kSide) + (top + t / BounceSlice::kSide) * kSide, int(n)});
         }
         for (const BounceSlice::Glow& g : s.glows) {
             const Uint32 p = patch_at[g.patch];

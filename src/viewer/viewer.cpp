@@ -750,7 +750,7 @@ int run_headset(Options& o) {
             person.scene(at->body, FirstPerson::kStanding, person.went());
         }
         if (moments.came_back() && person.on()) person.stay();
-        if (level) level->own_body = display.comfort.body;
+        if (level) level->own_body = display.comfort.body, level->scene_hands = game && !moments.in_pod() && (!(live.flags & LIVE_FIRST_PERSON) || moments.stays());
         // A film or a wait: the game draws no world, and neither do we.
         const bool interface = game && game->interface_shown(), film = game && interface && SDL_GetTicksNS() - last_scene > 500'000'000, dark = film || moments.dark();
         if (interface && screen >= 0) {
@@ -1400,7 +1400,7 @@ int main(int argc, char** argv) try {
                 int read = 0;
                 while (r.frame.number < uint32_t(o.live_at) && r.next()) {
                     const Uint64 t = SDL_GetTicksNS();
-                    level.follow(r.frame, r.lists());
+                    level.follow(r.frame, r.lists()), level.scene_hands = !(r.frame.flags & LIVE_FIRST_PERSON);
                     spent += double(SDL_GetTicksNS() - t) / 1e6, read++;
                     if (r.frame.number + uint32_t(o.live_run) <= uint32_t(o.live_at)) continue;
                     SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(gpu->device());

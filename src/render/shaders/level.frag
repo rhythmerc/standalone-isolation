@@ -35,7 +35,7 @@ layout(set = 2, binding = 5) uniform mediump sampler2D t_noise; // breaks the di
 layout(set = 2, binding = 6) uniform mediump sampler2D t_gobos; // the pictures in spotlights' beams, 8 x 8 of 128 texels
 layout(set = 2, binding = 7) uniform mediump samplerCubeArray t_cubes; // the rooms', then the materials' own
 layout(set = 2, binding = 8) uniform mediump sampler2D t_bounce; // what light the other surfaces pass on to here (bounce_texels.comp)
-layout(set = 2, binding = 9) uniform mediump sampler2D t_way;    // where from; w: how much of it from everywhere
+layout(set = 2, binding = 9) uniform mediump sampler2D t_way;    // where from; w: how much of it from everywhere, below 0 for things
 layout(set = 2, binding = 10) uniform mediump sampler2DArrayShadow t_shadows; // the lamps' maps (render/shadow_maps.h)
 layout(set = 2, binding = 11) uniform mediump sampler2DArrayShadow t_torch;   // the torch's
 layout(set = 2, binding = 12) uniform mediump sampler3D t_grade; // light -> what is shown (render/grade.h)
@@ -74,7 +74,7 @@ layout(set = 3, binding = 1) uniform Material {
     mediump vec4 shade;    // the color where little light gets; the noise's strength
     uvec4 flags;   // and its own cube's number, how much of what it mirrors is light by itself, how strong that is
 };
-const uint NORMAL = 1u, DIELECTRIC = 2u, METAL_MASK = 4u, EMISSIVE = 8u, ALPHA_MAP = 16u, ALPHA_RED = 32u, GLASS = 64u, VERTEX_COLOR = 128u, GRAY = 256u, BLENDED = 512u, EYE = 1024u, DIRT = 2048u, DIRT_OVER = 4096u, NOISE = 8192u, SHADED = 16384u, NOISE_CUTS = 32768u, VERTEX_ALPHA = 65536u, DECAL_CUTS = 131072u, COATED = 262144u, MIRRORS = 524288u;
+const uint NORMAL = 1u, DIELECTRIC = 2u, METAL_MASK = 4u, EMISSIVE = 8u, ALPHA_MAP = 16u, ALPHA_RED = 32u, GLASS = 64u, VERTEX_COLOR = 128u, GRAY = 256u, BLENDED = 512u, EYE = 1024u, DIRT = 2048u, DIRT_OVER = 4096u, NOISE = 8192u, SHADED = 16384u, NOISE_CUTS = 32768u, VERTEX_ALPHA = 65536u, DECAL_CUTS = 131072u, COATED = 262144u, MIRRORS = 524288u, SHADE_MAP = 1u << 20, WORN = 1u << 21, FUZZ = 1u << 22, DOMED = 1u << 23;
 
 half brightness(half3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
 float squared(float x) { return x * x; }
@@ -164,6 +164,14 @@ void main() {
     if ((has & NOISE_CUTS) != 0u) alpha *= clean;
     if ((has & DECAL_CUTS) != 0u && whole * dirt.z * v_scale.a * ((has & NOISE_CUTS) != 0u ? clean : 1.0) < 0.5) alpha = 0.0; // (before a picture of its own, and how opaque it is)
     if ((has & VERTEX_ALPHA) != 0u) alpha *= v_color.a;
+    if ((has & SHADE_MAP) != 0u) { // clothes: where little light gets in their folds, and where they are worn
+        const half open = texture(t_alpha, v_uv * numbers.y, eye[0].w).r;
+        albedo *= mix(shade.rgb, vec3(1.0), open * open);
+    }
+    if ((has & WORN) != 0u) {
+        const half4 wear = texture(t_specular, v_uv * shine.y, eye[0].w);
+        albedo *= mix(vec3(1.0), wear.rgb * wear.rgb * glass.rgb, wear.a);
+    }
     const half3 lightless = (has & SHADED) != 0u ? mix(shade.rgb, vec3(1.0), v_color.b) : vec3(1.0);
     albedo *= lightless;
     if ((has & DIRT) != 0u) {
@@ -196,7 +204,7 @@ void main() {
     if (dot(flat_n, to_eye) < 0.0) n = -n; // (a double sided surface's back)
 
     // Specular: red the reflectance, green the gloss, blue (METAL_MASK) how much it is metal.
-    const half3 s = texture(t_specular, v_uv * shine.y, eye[0].w).rgb;
+    const half3 s = (has & WORN) != 0u ? vec3(1.0) : texture(t_specular, v_uv * shine.y, eye[0].w).rgb;
     const half reflectance = clamp(s.r * shine.x, 0.0, 1.0) * kept.x, gloss = min(s.g * shine.z, 0.996) * kept.y;
     const half metal = (has & METAL_MASK) != 0u ? s.b : (has & DIELECTRIC) != 0u ? 0.0 : 1.0;
     // How much is mirrored, by the game's table (its fresnel_lut, met to about 0.02): a plastic only a tenth of its
@@ -205,6 +213,12 @@ void main() {
     const half of_plastic = reflectance * (0.04 + 0.064 * gloss) + (0.2 + 0.4 * gloss * gloss * gloss) * aslant4 * shine.w;
     const half of_metal = reflectance + 0.49 * (1.0 - reflectance) * aslant4 * aslant * shine.w;
     const half mirror = clamp(mix(of_plastic, of_metal, metal), 0.0, 1.0) * lightless.g;
+    if ((has & FUZZ) != 0u) { // cloth is brighter seen aslant, and some of it from straight ahead (dirt.w below 0)
+        const half much = abs(dirt.w) * ((has & METAL_MASK) == 0u ? s.b : 1.0), c = clamp(abs(dot(n, to_eye)), 0.0, 1.0);
+        const half ahead = dirt.w < 0.0 ? 1.0 - smoothstep(0.0, 0.3, 1.0 - c) : 0.0;
+        albedo = min(albedo * (1.0 + much * kept.x * (2.0 * smoothstep(0.0, 0.6 - 0.3 * much, 0.6 - c) + ahead)), vec3(1.0));
+    }
+    if ((has & DOMED) != 0u) albedo *= 0.84 + 0.28 * n.y; // (the game's small cube for it: a little more from above, less from below)
     const half3 hue = albedo / max(max(albedo.r, albedo.g), max(albedo.b, 1e-4));
     if ((has & COATED) != 0u) { // a gloss over the color: seen aslant, light has come further through it
         const half c = dot(n, to_eye);
@@ -219,7 +233,7 @@ void main() {
         const half4 way = textureLod(t_way, v_lightmap, 0.0);
         const half3 w = unit(way.xyz);
         const half n_w = dot(n, w), facing = clamp(n_w, 0.0, 1.0);
-        lit = around * mix(facing, 0.4 * n_w + 0.6, way.w) + round.y;
+        lit = around * mix(facing, way.w < 0.0 ? 0.216 : 0.4 * n_w + 0.6, abs(way.w)) + round.y; // (below 0: a thing's, bounce_things.comp)
         gleam = shine_of(around, lobe(dot(n, unit(vec3(w) + to_eye)), 0.85 * gloss) * facing * facing + 0.12);
     } else lit = vec3(look.y) * (0.75 + 0.25 * n.y);
     const ivec3 cell = ivec3(floor((v_pos - grid_origin.xyz) / grid_origin.w));
@@ -347,12 +361,16 @@ void main() {
         glow *= cover;
     }
     half3 color = (diffuse * lit + reflected * gleam + glow) * look.x;
-    if ((has & EMISSIVE) != 0u) color += diffuse * emits * (alpha * look.x);
+    if ((has & EMISSIVE) != 0u) color += diffuse * emits * (alpha * 8.0 * look.x); // (8: the game's, over all that glows)
     if (glows == 2) color += vec3(0.05, 0.36, 1.0) * (round.w * cover); // (the same over all of it, as the game's selection_overlay)
     else if (glows == 1 && (has & BLENDED) == 0u) color += vec3(1.0, 0.32, 0.04) * round.w;
     else if (glows == 3) color += vec3(0.02, 0.5, 0.075) * button.x * button.x; // (squared: its pulse is seen as even)
     if (look.w > 0.5) color = albedo * cover;
-    else color = toned(color);
+    else {
+        const half past = (has & (EMISSIVE | BLENDED)) == EMISSIVE && eye[1].w > 0.5 ? brightness(color) * (1.0 / BEYOND_WHITE) : 0.0;
+        color = toned(color);
+        if (past > 1.0) color *= mix(1.0, (1.0 + BEYOND * log2(min(past, 64.0))) / max(max(color.r, color.g), max(color.b, 1e-3)), smoothstep(1.0, 1.5, past)); // (tone.glsl)
+    }
     if (look.z < 0.5) color = pow(clamp(color, 0.0, 1.0), vec3(1.0 / 2.2));
     o_color = vec4(color, eye[1].w > 0.5 && (has & BLENDED) == 0u ? gl_FragCoord.z : cover);
 }

@@ -29,7 +29,7 @@ public:
     // The same for a thing that is in no lightmap: a texel of its own, by what is around it. For good, or (follow) while it moves
     // about, by a name of its own; forget what was not followed since the last time.
     std::array<float, 4> thing(gr::Vec3 at);
-    std::array<float, 4> follow(uint64_t name, gr::Vec3 at, bool passing);
+    std::array<float, 4> follow(uint64_t name, gr::Vec3 at, bool passing, float share = 1); // share: how much of it gets there
     void forget();
 
     struct Lights { SDL_GPUBuffer *records, *cells, *lists; const float* grid; const Sint32* size; }; // level.frag's
@@ -59,10 +59,14 @@ private:
     SDL_GPUBuffer *patches_ = nullptr, *given_ = nullptr, *clusters_ = nullptr, *members_ = nullptr, *sources_ = nullptr, *texels_ = nullptr, *seen_ = nullptr, *bases_ = nullptr;
     static constexpr Uint32 kMoving = 4096, kThings = kSide * (kHigh - kSide); // of the things, the first are those that move
     using Around = std::array<Uint32, 16>;
-    Around look_around(gr::Vec3 at) const;
+    Around look_around(gr::Vec3 at, float share = 1) const;
+    bool probes_around(gr::Vec3 at, float share, Around& out) const;
     struct Near { gr::Vec3 at, normal; Uint32 texel; };
     static constexpr float kNear = 2.5f;
     std::unordered_map<uint64_t, std::vector<Near>> near_; // by cell of kNear
+    struct Probe { gr::Vec3 at; Uint32 texel; int slice; };
+    static constexpr float kApart = 2;                        // about how far they are from each other
+    std::unordered_map<uint64_t, std::vector<Probe>> probes_; // by cell of kApart
     struct Follower { Uint32 slot; gr::Vec3 at; bool passing, seen; };
     std::unordered_map<uint64_t, Follower> followers_;
     std::vector<Uint32> free_;

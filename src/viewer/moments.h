@@ -108,6 +108,8 @@ public:
 
     // The player's own eyes are kept though the game looks from elsewhere.
     bool stays() const { return stays_ || keeps_; }
+    // She is in her pod yet, whose arms are not to be seen at work.
+    bool in_pod() const { return woke_ && !up_; }
     // Once: she is to be seen from where she will stand, before the game has her there (the first level's pod).
     struct Standing { float body[3], heading; };
     const Standing* stands() { static constexpr Standing kByThePod{{3.489f, 7.622f, 10.927f}, -2.988f}; return std::exchange(stands_, false) ? &kByThePod : nullptr; }

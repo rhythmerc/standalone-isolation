@@ -39,6 +39,24 @@ layout(location = 0) out mediump vec4 o_color;
 layout(location = 1) out highp vec4 o_history;
 #endif
 
+#ifdef ADDED
+// The game's curve (render/grade.h) and the way back.
+mediump float curve(mediump float x) { return x < 0.25 ? 0.232727 * x / (0.25 - 0.2 * x) : 0.709091 * (x - 0.25) / (0.95 * x + 0.25) + 0.290909; }
+mediump float light_of(mediump float y) {
+    const mediump float t = min((y - 0.290909) * 1.410256, 1.0);
+    return y < 0.290909 ? y * 0.25 / (0.232727 + 0.2 * y) : (0.25 + 0.25 * t) / (1.0 - 0.95 * t);
+}
+// Smoke over the picture. Both are toned already, and smoke hides light, not what a display makes of it: a lamp ten times white is
+// still white behind it. So their brightness is mixed as light, and toned again.
+mediump vec3 through(mediump vec3 c, mediump vec4 s) {
+    const mediump vec3 BRIGHT = vec3(0.299, 0.587, 0.114);
+    const mediump float most = max(c.r, max(c.g, c.b)), y = max(dot(c, BRIGHT), 1e-3), y_s = max(dot(s.rgb, BRIGHT), 1e-3), share = max(s.a, y_s);
+    const mediump float of_c = (most > 1.0 ? 4.0 * exp2(min((most - 1.0) * (1.0 / 0.06), 6.0)) : light_of(min(y, 0.947))) * (1.0 - s.a); // (BEYOND, tone.glsl)
+    const mediump float of_s = light_of(y_s / share) * share;
+    const mediump vec3 both = c * (of_c / y) + s.rgb * (of_s / y_s);
+    return both * (curve(of_c + of_s) / max(dot(both, BRIGHT), 1e-3));
+}
+#endif
 const mediump float OWN_MOVES = 0.8; // how much of the trust below goes as a thing moves by itself, two pixels a frame: its light changes, too
 
 // Luma and two chromas: the colors around a pixel vary mostly in luma, so a box in these fits them closely.
@@ -146,7 +164,7 @@ void main() {
     mediump vec3 light = c * c;
 #ifdef ADDED
     const mediump vec4 before_it = textureLod(u_added, vec3(gl_FragCoord.xy * size.zw * added.xy, float(v_layer)), 0.0);
-    light = light * (1.0 - before_it.a) + before_it.rgb;
+    if (max(before_it.a, max(before_it.r, max(before_it.g, before_it.b))) > 0.002) light = through(light, before_it);
 #endif
     o_color = vec4(share.w > 0.5 ? light : pow(light, vec3(1.0 / 2.2)), 1.0);
 #endif
