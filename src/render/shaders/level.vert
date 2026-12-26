@@ -20,7 +20,7 @@ layout(location = 11) in uvec4 a_bones;
 layout(location = 12) in vec4 a_weights;
 layout(std430, set = 0, binding = 0) readonly buffer Bones { vec4 bones[]; }; // three rows each, the mesh at rest to the world
 #endif
-layout(location = 13) in int a_room; // whose cube it reflects, -1: its material's own
+layout(location = 13) in ivec2 a_room; // whose cube it reflects, -1: its material's own; how it glows, 0: as its material says
 layout(location = 14) in vec2 a_lightmap;
 layout(location = 15) in vec4 a_lightmap_place; // scale, offset; below 0: it is in no lightmap
 layout(set = 1, binding = 0) uniform Views { mat4 view_proj[2]; };
@@ -32,7 +32,7 @@ layout(location = 3) out vec2 v_uv;
 layout(location = 4) out vec4 v_color;
 layout(location = 5) out vec4 v_scale;
 layout(location = 6) out vec2 v_weight; // of dirt: how clean (the color's red and green), and how much a noise may change that
-layout(location = 7) flat out int v_room; // (whole all the way: a half added for safety was rounded to the next cube)
+layout(location = 7) flat out ivec2 v_room; // (whole all the way: a half added for safety was rounded to the next cube)
 layout(location = 8) out vec2 v_lightmap;
 
 vec4 row0, row1, row2;

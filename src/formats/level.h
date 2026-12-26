@@ -35,12 +35,22 @@ struct Mesh {
 };
 
 struct Renderable { int model_source, model, material_source, material, lod_first; uint8_t lod_count; };
+// How a placement's parts that glow do so, in place of what their materials say (docs/formats/level.md).
+struct Emits {
+    enum Flag : uint32_t { Recolored = 1, Absolute = 2, Off = 4, Known = 8 }; // the picture gives brightness alone; the strength is not times the material's; it is known
+    std::array<float, 3> tint{1, 1, 1}; // linear
+    float strength = 1, bounce = 0;     // to the eye; to the light that goes round
+    uint32_t flags = 0;
+};
+static_assert(sizeof(Emits) == 24);
+
 struct Placement {
     std::array<float, 16> transform;
     std::array<uint8_t, 180> constants; // by what it draws: a light's (formats/lights.h), a surface's tints
     int first, count;
     uint32_t number; // its own, by which other files name it
     uint32_t cull;
+    Emits emits;
 };
 
 struct Level {

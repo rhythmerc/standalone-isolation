@@ -121,7 +121,7 @@ The surfaces' shader (`level.frag`) is held by registers and memory on the Quest
 
 What half precision broke, seen only on the headset: a normal that arrives in half shows as bands on polished glass; a number that
 overflows is not to be made at all, holding it down afterwards is not enough; and one over more than 16,384 is 0 (the tone curve's lower
-half at a color of 100: red spots in white highlights. It ends at 50 now).
+half at a color of 100: red spots in white highlights. It ended at 50 then; what stands in its place now, below, is a picture).
 
 ## Light that goes round
 
@@ -129,7 +129,8 @@ From the game's own table (docs/formats/bounce.md), worked out on the GPU in fou
 `bounce_*.comp`), an eighth of the level a frame (`--bounce-parts`), all of it four times over when a level starts:
 
 1. **Patches**: each lit by the lights of its cell (the same grid as the surfaces'), and by the lightmap at its texel as it was; times its
-   color. What glows adds its own, times its placement's tint now: a lamp that a script turns off lights nothing.
+   color, taken a tenth of the way to as bright as it can be. A light counts by a number of its own (`Light::bounce`, 0 to 4: byte 98 of its
+   constants), and here has neither shadow nor gobo, as in the game's shader. What glows adds its own by `Emits::bounce` (below).
 2. **Clusters**: the mean of their patches.
 3. **Texels**: their 32 clusters by weight: a color, and the way most of it comes from. 512 x 512, up to 16 slices.
 4. **Things** in no lightmap (loose ones, what moves, characters): a texel each in 64 rows below, the mean of up to 16 texels near, not those of
@@ -141,6 +142,38 @@ Patches farther than the lights' grid stay as they were. Not done: the game's bl
 
 Quest 3 at 1.5, all of the frame at 640 MHz, million cycles: the corridor 15.0 to 15.6, the hub 22.5 to 23.8 (0.5 and 0.7 of that the
 surfaces', the rest the steps). In the running game's first room: 36 frames/s at 1.3, 83% busy.
+
+## What glows
+
+A material that glows has a color (parameter 30) and a strength (29); a placement has its own in place of the first, which a script
+or the lamp it is tied to changes: `Emits` (docs/formats/level.md, docs/SCENE.md). Two numbers in it are apart: how strong it is to the eye, and how
+much of it goes round. A warning lamp's bulb is bright and lights nothing; the light it seems to give is a lamp's beside it. Before
+these were read, every bulb and panel lit its room at full strength, in its material's color: the second level's first room was
+amber, where the game's is brown and then cold.
+
+An instance carries it in one number (`packed()`), which the fragment shader takes apart only for what glows.
+
+Checked against the running game (2026-12-25), in the second level's first room: its bounce's patch colors are ours to the last digit (39,621 patches),
+its lamps' numbers for the light that goes round come out of the byte, what it adds for things that glow comes out of the rule in docs/formats/bounce.md within the steps of its bytes.
+
+## The game's grade
+
+The game's last shader (family 35), read from its running copy:
+
+1. The picture over the exposure, and a glare (not drawn here: it adds about 0.001).
+2. **The curve**, on the brightness alone: Mike Day's, black 0, knee 0.25, white 10, shoulder 0.95, toe 0.2, times 5.5. The color comes back
+   as `t (c / L)^(1 - t^2)`.
+3. **A cube of colors**, 32 to a side, looked up by square roots, half of it mixed in: `ayz\lut\instagram_g_gamma_2_0`, the same in both levels looked at.
+   Every level has more of them; which one a script chooses is not followed.
+4. To the screen's own scale, 1/2.2 (in the game: the player's brightness), then grain, a small color shift at the edges and a vignette, left out here.
+
+All of it is baked into one 32^3 picture at a level's load (`src/render/grade.h`, `tone.glsl`), looked up by `sqrt(x / (x + 1))`: 99% of colors are within 0.31 of a step of 255.
+One read a pixel, in place of the formula there was.
+
+**Exposure**: the game's measure of the eye, from the mean of the darkest 90% of a histogram, eased over half a second, through Irawan's adaptation. Ours is the
+same, over 64 x 64 places in the middle of the left eye's picture (`meter.*`), read back four frames later. `--exposure N` holds it still; `--grade plain`, or
+"Colours" in the panel, brings the old look back. Checked: the game's three numbers to five digits, its final picture from its unprocessed one
+to 0.7% (`tests/test_grade.cpp` has the numbers).
 
 ## Particles
 
@@ -380,7 +413,7 @@ fast, are the hard case, above all seen through; that plain backgrounds show it 
 
 Diffuse bias and
 area lights, true mirrors (feature 11: the first room's floor), occlusion maps (feature 32), second layers (features 16, 20, 24), parallax, fog, terrain and its blends (family 52), the characters' shaders' own rules,
-the game's exposure and tone curve.
+the glare about what is bright, the colors a script chooses.
 
 ## Handedness
 
@@ -395,7 +428,7 @@ builds its own SDL.
     cmake --build build-xr --target viewer
     build-xr/viewer "<install>/share/data/data/env/production/tech_hub" --at 31.3,20.83,-0.9 --heading 90
 
-In the window: WASD and the mouse, or a gamepad; Space and Ctrl up and down, Shift faster, `-` and `=` the exposure, L the
+In the window: WASD and the mouse, or a gamepad; Space and Ctrl up and down, Shift faster, `-` and `=` the exposure (it stays where it is put), L the
 lights off, P prints where you are. `--shot out.ppm` takes a picture and ends. `--xr` runs in a headset, both eyes in one
 pass, at 36 of 72 Hz (`--full-rate` for every refresh).
 

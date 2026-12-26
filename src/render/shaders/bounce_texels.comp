@@ -4,7 +4,7 @@
 layout(local_size_x = 64) in;
 struct Texel { vec3 at; uint place; }; // place: x, y above it
 layout(std430, set = 0, binding = 0) readonly buffer Texels { Texel texels[]; };
-layout(std430, set = 0, binding = 1) readonly buffer Seen { uint seen[]; }; // 32 a texel, the most first: a cluster of its part, how much of it in the upper 16 bits
+layout(std430, set = 0, binding = 1) readonly buffer Seen { uint seen[]; }; // 32 a texel, the most first: a cluster of its part, the root of how much of it in the upper 16 bits
 struct Cluster { vec3 at; uint members; };
 layout(std430, set = 0, binding = 2) readonly buffer Clusters { Cluster clusters[]; };
 layout(std430, set = 0, binding = 3) readonly buffer Sources { uvec2 sources[]; };
@@ -24,8 +24,9 @@ void main() {
         const uint s = seen[i];
         if (s >> 16 == 0u) break;
         const uint c = base + (s & 0xffffu);
+        const float root = float(s >> 16) / 65535.0;
         const uvec2 g = sources[c];
-        const vec3 light = vec3(unpackHalf2x16(g.x), unpackHalf2x16(g.y).x) * (float(s >> 16) / 65535.0);
+        const vec3 light = vec3(unpackHalf2x16(g.x), unpackHalf2x16(g.y).x) * (root * root);
         const vec3 off = clusters[c].at - t.at;
         sum += light;
         way += vec4(off * inversesqrt(max(dot(off, off), 1e-6)) * 0.488603, 0.282095) * dot(light, vec3(0.21, 0.71, 0.08));

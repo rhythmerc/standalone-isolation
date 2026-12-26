@@ -28,7 +28,7 @@ struct Views {
 };
 
 enum class Reflections { Off, AsGame, InRoom }; // the rooms' cubes: none, as if far away (the game's way), as if on the room's walls
-struct Look { float exposure = 3, ambient = 0.02f; bool srgb_target = false, albedo = false, depth_in_alpha = false; float bias = 0; Reflections reflections = Reflections::InRoom; float bounce = 1, bounce_ambient = 0, glow = 0.2f; }; // (glow: how much what is to be used or taken glows now; depth_in_alpha, bias: temporal.h's; bounce: how strong the light that goes round is, 0 none; the ambient beside it)
+struct Look { float exposure = 5.6f, ambient = 0.02f; bool graded = true; bool srgb_target = false, albedo = false, depth_in_alpha = false; float bias = 0; Reflections reflections = Reflections::InRoom; float bounce = 1, bounce_ambient = 0, glow = 0.2f; }; // (exposure: render/grade.h's Exposure; graded: the game's curve and colours, else a plain curve; glow: how much what is to be used or taken glows now; depth_in_alpha, bias: temporal.h's; bounce: how strong the light that goes round is, 0 none; the ambient beside it)
 
 struct Culling { bool occlusion = true, lods = true, faces = true; float lod_scale = 1; float smallest = 0.002f; int lamps = 48; }; // smallest: a thing's radius, of how far off it is, that is still drawn (that: about a pixel or two); lamps: that light a cell of the grid
 
@@ -72,6 +72,7 @@ public:
     std::string summary() const { return summary_; }
     Culling culling;
     ShadowOptions shadows;
+    bool cards = true; // her card is put in by hand: the phones that take it never glow as something to press a button at
     bool try_torch = false; // the player's torch lit, for a look at it (of a running game's level): as it is held, or else at the eye
     struct Held { bool is = false; gr::Vec3 at, axes[3]; } torch_held; // in the game's world; the way it lights is the third
     int bounce_parts = 8; // the light that goes round is worked out in so many frames; 0: left as it is
@@ -116,7 +117,7 @@ public:
 
 private:
     enum Kind { Solid, Cutout, Blended, Kinds };
-    struct Instance { float rows[12], vertex_scale[4], diffuse_scale[4], atlas[4]; Sint32 room = -1; std::array<float, 4> lightmap{0, 0, -1, -1}; }; // room: whose cube it reflects (-1: its material's own); lightmap: BounceLight::place
+    struct Instance { float rows[12], vertex_scale[4], diffuse_scale[4], atlas[4]; Sint32 room = -1; Uint32 emits = 0; std::array<float, 4> lightmap{0, 0, -1, -1}; }; // emits: packed(); room: whose cube it reflects (-1: its material's own); lightmap: BounceLight::place
     struct Part { Instance instance; gr::Vec3 center, half[3]; float radius, from, to; int group, cell, geometry, place, renderable, other = -1, button = -1; }; // drawn from .. to metres from its LOD group (-1: always); other: the surface a script gave it
     struct Geometry { Uint32 first_index = 0, index_count = 0; Sint32 vertex = 0; gr::Vec3 center, half; float radius = 0; bool ready = false, skinned = false; };
     struct Surface { float tint[4], shine[4], numbers[4], emission[4], glass[4], dirt[4], shade[4]; Uint32 flags[4]; SDL_GPUTexture* textures[6]; Kind kind; bool two_sided; }; // (the shader's Material first)
@@ -125,7 +126,7 @@ private:
 
     struct Mover { float now[12], was[12], through; };                          // through: 1 if seen through, below 0: a screen; rows (a character's: first bones)
     struct Moved { int geometry; bool skinned; };                               // of movers_, one each
-    struct Place { int first, count; float rows[12]; uint64_t owner = 0; bool shown = true; std::vector<int> parts, groups; bool loose = false; uint8_t cull = 0; bool taken = false, known = false, lit = false; }; // a placement of the level; known: the game had it shown when it last spoke of it; loose: some of it is in no lightmap
+    struct Place { int first, count; float rows[12]; uint64_t owner = 0; bool shown = true; std::vector<int> parts, groups; bool loose = false; uint8_t cull = 0; Emits emits{}; bool taken = false, known = false, lit = false; }; // a placement of the level; known: the game had it shown when it last spoke of it; loose: some of it is in no lightmap
     struct FigurePart { int geometry, renderable; float from, to, reach; }; // reach: how far from the character's own place it may be
     struct Figure { LiveObject object; std::vector<FigurePart> parts; float reach = 0; bool hands = false, own = false; };  // hands: of nothing else; own: hers. One of the running game's characters' parts
     void put(Part& part) const; // its bounds, from where its instance is
@@ -194,11 +195,14 @@ private:
     SDL_GPUBuffer *lights_ = nullptr, *cells_ = nullptr, *lists_ = nullptr;
     SDL_GPUTransferBuffer* staging_ = nullptr;
     SDL_GPUTexture* flat_ = nullptr;
+    SDL_GPUTexture* grades_[2] = {}; // the plain curve; the game's (render/grade.h)
+    void load_grades();
+    SDL_GPUTextureSamplerBinding grade() const { return {grades_[look_.graded], gpu_.sampler(true, true, true)}; }
     SDL_GPUTexture* cubes_ = nullptr;   // the rooms' cubes and the materials' own, one after another
     SDL_GPUBuffer* rooms_ = nullptr;    // a record each, in that order
     std::map<std::pair<int, int>, int> cube_at_; // a material's own: where from and which -> its place there
     SDL_GPUTexture* gobos_ = nullptr;   // the pictures in the spotlights' beams, 8 x 8 of them
-    std::map<std::pair<int, int>, int> gobo_at_; // where from and which -> its place there
+    std::map<std::pair<int, int>, float> gobo_at_; // where from and which -> its place there and 1; what is behind the point: how much of the light it lets through
     std::unique_ptr<BounceLight> bounce_; // none: the level has no table for it
     std::vector<SDL_GPUTexture*> textures_;
     std::vector<Geometry> geometry_;
@@ -228,6 +232,7 @@ private:
     int black_ = -1;                    // a surface with no light on it
     std::vector<char> of_hands_;        // by submesh: a character's hands, or what is on them
     std::vector<CardSlot> card_slots_;
+    std::vector<bool> of_phone_; // by placement: a part of an emergency phone
     std::vector<Loose> loose_;
     struct Shape { Uint32 point = 0, index = 0, count = 0; };
     std::vector<Shape> solids_;         // by submesh: what of the two below is its

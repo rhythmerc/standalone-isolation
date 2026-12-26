@@ -5,6 +5,7 @@ extern "C" {
 #include "../tools/recomp/runtime/scene.h"
 #include "../tools/recomp/runtime/own_view.h"
 #include "../tools/recomp/runtime/terminal.h"
+#include "formats/level.h"
 }
 
 #include <array>
@@ -62,6 +63,33 @@ TEST(scene_read_tells_a_room_again_when_it_is_back) {
     read(); CHECK(f.changed == 0 && f.removed == 0);
     w.put(w.object(0, 1), 5.0f);
     read(); CHECK(f.changed == 1 && f.objects == 6);
+}
+
+TEST(scene_read_tells_how_a_thing_glows) {
+    World& w = world();
+    CHECK(w.there);
+    if (!w.there) return;
+    LiveFrame f;
+    LiveLists lists;
+    const uint64_t first = World::kHeap + 0xC0000, second = World::kHeap + 0xC1000, thing = w.object(0, 2);
+    w.put(0x4464E28, uint64_t(4)), w.put(0x4464E20, first), w.put(0x4464E00, second);
+    auto told = [&](uint16_t number, uint8_t type) {
+        w.put(thing + 0x30, type), w.put(thing + 0xAA, number);
+        CHECK(scene_read(&f, &lists) == 1 && f.changed == 1);
+        iso::Emits e;
+        std::memcpy(&e, lists.changed[0].constants + LIVE_EMITS, sizeof e);
+        return e;
+    };
+    for (const uint64_t at : {first + 36 * 3, second + 36 * 2}) for (int k = 0; k < 5; k++) w.put(at + 8 + uint64_t(k) * 4, float(k + 1) + (at > second ? 10.0f : 0.0f));
+    w.put(first + 36 * 3 + 0x1C, uint32_t(5)); // recolored, off
+    iso::Emits e = told(3, 7); // the first list's last
+    CHECK(e.tint[0] == 1 && e.tint[2] == 3 && e.strength == 4 && e.bounce == 5 && e.flags == (iso::Emits::Recolored | iso::Emits::Off | iso::Emits::Known));
+    e = told(6, 7); // the second's third
+    CHECK(e.tint[0] == 11 && e.strength == 14 && e.bounce == 15 && e.flags == iso::Emits::Known);
+    e = told(0xFFFF, 7); // none: told, but not known
+    CHECK(e.flags != 0 && !(e.flags & iso::Emits::Known));
+    e = told(3, 3); // another kind of thing has something else there
+    CHECK(e.flags == 0);
 }
 
 TEST(scene_read_tells_the_parts_materials_and_then_what_a_script_changes) {

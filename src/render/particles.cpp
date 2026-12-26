@@ -26,7 +26,7 @@ constexpr uint64_t kKnown = kNeeded | kWays | kBlends | bit(0) | bit(LowRes) | b
                             bit(Rim) | bit(Box) | bit(Ball) | bit(Disc) | bit(39) /* gravity */ | bit(Tinted) | bit(41) /* its middle tint */ | bit(42) /* spread */ | bit(43) /* rotation */ | bit(RandomTurn) | bit(NearFade) | bit(Animated) |
                             bit(48) /* from any picture */ | bit(49) /* its pictures go round */ | bit(OnePicture) | bit(FilmBlend) | bit(Soft) | bit(Flow) | bit(Ambient);
 constexpr Uint32 kMostPuffs = 3600;
-constexpr float kSmoke = 1; // and by smoke, which hides what is behind it, and has the light that goes round too
+constexpr float kSmoke = 0.5f; // (by eye too) and by smoke, which hides what is behind it, and has the light that goes round too
 constexpr float kLight = 0.3f; // how much of the light that comes by a drop sends to the eye: by eye, against the original, added as light (an sRGB target)
 void fail(const char* what) { throw std::runtime_error(std::string("particles: ") + what + ": " + SDL_GetError()); }
 } // namespace
@@ -110,9 +110,9 @@ void LevelRenderer::make_particle_pipeline(int over, SDL_GPUTextureFormat color,
     const bool small = over == 3;
     const auto vertex = [&](const auto& one, const auto& both) { return views > 1 ? gpu_.create_shader({both, sizeof both, "", "", "", ""}, true, 1, 2, 3) : gpu_.create_shader({one, sizeof one, "", "", "", ""}, true, 1, 2, 3); };
     SDL_GPUShader* const vs = laid ? vertex(shaders::particles_vert_laid_spv, shaders::particles_vert_laid_multiview_spv) : vertex(shaders::particles_vert_spv, shaders::particles_vert_multiview_spv);
-    SDL_GPUShader* const fs = onto ? gpu_.create_shader({shaders::particles_frag_over_spv, sizeof shaders::particles_frag_over_spv, "", "", "", ""}, false, 3, 2, 0)
-                            : small ? gpu_.create_shader({shaders::particles_frag_small_spv, sizeof shaders::particles_frag_small_spv, "", "", "", ""}, false, 3, 2, 0)
-                                    : gpu_.create_shader({shaders::particles_frag_spv, sizeof shaders::particles_frag_spv, "", "", "", ""}, false, 2, 1, 0);
+    SDL_GPUShader* const fs = onto ? gpu_.create_shader({shaders::particles_frag_over_spv, sizeof shaders::particles_frag_over_spv, "", "", "", ""}, false, 4, 2, 0)
+                            : small ? gpu_.create_shader({shaders::particles_frag_small_spv, sizeof shaders::particles_frag_small_spv, "", "", "", ""}, false, 4, 2, 0)
+                                    : gpu_.create_shader({shaders::particles_frag_spv, sizeof shaders::particles_frag_spv, "", "", "", ""}, false, 3, 1, 0);
     if (!vs || !fs) fail("a shader");
     const SDL_GPUVertexBufferDescription buffer{0, laid ? Uint32(sizeof(LivePuff)) : 4, SDL_GPU_VERTEXINPUTRATE_INSTANCE, 0};
     const SDL_GPUVertexAttribute seed{0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT, 0};
@@ -205,7 +205,7 @@ void LevelRenderer::round_of(float (&to)[4], uint64_t name, const gr::Vec3& at, 
     to[0] = to[1] = -1, to[3] = 0;
     if (!bounce_ || bounce_parts <= 0 || !wants || look_.bounce <= 0) return;
     const std::array<float, 4> place = bounce_->follow(name, at, true);
-    if (place[2] >= 0) to[0] = place[2], to[1] = place[3], to[3] = look_.bounce;
+    if (place[2] >= 0) to[0] = place[2], to[1] = place[3], to[3] = look_.bounce * BounceLight::kOnSurfaces;
 }
 
 // After all else in the pass.
@@ -216,6 +216,8 @@ void LevelRenderer::draw_particles(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass*
     const SDL_GPUTextureSamplerBinding round{bounce_ ? bounce_->light() : gpu_.white_texture(), gpu_.sampler(true, true, true)};
     SDL_BindGPUVertexSamplers(pass, 0, &round, 1);
     SDL_PushGPUVertexUniformData(cmd, 1, matrices, sizeof matrices);
+    const SDL_GPUTextureSamplerBinding tone = grade();
+    SDL_BindGPUFragmentSamplers(pass, over ? 3 : 2, &tone, 1);
     int bound = -1;
     for (auto& [p, s, first, count, away] : shown_particles_) {
         if (bound != p->laid) {

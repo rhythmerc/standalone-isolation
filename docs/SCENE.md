@@ -23,7 +23,8 @@ through pointers, so ours can go after one (`guest_after`). We read the scene af
 | Constants | the world's +0x1888: `level_models.cst` as it is in the file |
 | Buckets of objects (zones) | 0x455E2C0 pointers, 0x45602C0 how many |
 | A bucket | +4 in use, +0x10 count, +0x18 objects, +0x30 culling (8 bytes each; byte 6 & 0x19: not shown, 2: always), +0x60 last matrices (80 bytes each), +0x78 bounds (64 bytes each) |
-| An object | +0 its place, three rows of four; +0x30 its type (4 bits), bucket (9), place in it; +0x38 its first part, +0x40 how many; +0x50 its constants, as in `models.mvr` at 64 |
+| An object | +0 its place, three rows of four; +0x30 its type (4 bits), bucket (9), place in it; +0x38 its first part, +0x40 how many; +0x50 its constants, as in `models.mvr` at 64; of type 7, +0xAA how it glows: a number in the lists below (0xFFFF: as its material says), +0xA8 how strong its material does, `(n / 65535)^2 x 16` |
+| What glows | 36 bytes each: +8 a color (linear), +0x14 how strong, +0x18 how much goes round (times the strength already), +0x1C flags (1: the picture gives brightness alone, 2: the strength is not times the material's, 4: off). The first list at 0x4464E20, 0x4464E28 long; what is beyond, in the one at 0x4464E00 |
 
 Types: 0 lights; 3, 5, 6, 7 and 8 surfaces and what lies on them; 4 the parts of characters (below);
 1 a system of particles that the graphics card moves (below); 2 those the processor moves (another layout; not read yet).

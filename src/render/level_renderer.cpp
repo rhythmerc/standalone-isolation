@@ -1,5 +1,7 @@
 #include "render/level_renderer.h"
 
+#include "render/grade.h"
+
 #include "render/shaders/spirv/level_frag.h"
 #include "render/shaders/spirv/level_frag_cutout.h"
 #include "render/shaders/spirv/level_frag_cutout_multiview.h"
@@ -63,6 +65,18 @@ template <typename I> void set_constants(I& instance, const uint8_t* from) {
     std::memcpy(instance.atlas, from + 48, 16);
     std::memcpy(more, from + 72, 8);
     for (int k = 0; k < 2; k++) instance.atlas[k] += more[k] * instance.atlas[2 + k];
+}
+
+// A color, how strong, and whether the picture gives brightness alone, in one number (0: as the material says): its parts' roots, of the
+// largest, 8 bits each; 7 bits of how large that is, in fourths of a power of two, for the parts to make up the rest.
+Uint32 packed(const Emits& e) {
+    if (!(e.flags & Emits::Known)) return 0;
+    const float much = e.flags & Emits::Off ? 0 : e.strength * std::max({e.tint[0], e.tint[1], e.tint[2]});
+    const int power = much > 0 ? std::clamp(int(std::ceil(std::log2(much) * 4)) + 32, 1, 63) : 1;
+    const float most = std::exp2(float(power - 32) / 4);
+    Uint32 out = Uint32(power) << 24 | (e.flags & Emits::Absolute ? 1u << 30 : 0) | (e.flags & Emits::Recolored ? 1u << 31 : 0);
+    if (much > 0) for (size_t k = 0; k < 3; k++) out |= Uint32(std::lround(std::sqrt(std::clamp(e.tint[k] * e.strength / most, 0.0f, 1.0f)) * 255)) << (8 * k);
+    return out;
 }
 
 // Where each family of the game's shaders has what we draw with (bits of its features, texture slots, parameters; -1:
@@ -186,7 +200,15 @@ void LevelRenderer::load_gobos(gr::Uploader& up) {
             const uint32_t count = (x1 - x0) * (y1 - y0);
             all[size_t(top + y) * (kSide * kAcross) + left + x] = sum[0] / count | sum[1] / count << 8 | sum[2] / count << 16 | sum[3] / count << 24;
         }
-        gobo_at_.emplace(at, int(n));
+        double let = 0, most = 0; // how much of the light it lets through, over the round of it
+        for (uint32_t y = 0; y < kSide; y++) for (uint32_t x = 0; x < kSide; x++) {
+            const double u = (x + 0.5) / kSide * 2 - 1, v = (y + 0.5) / kSide * 2 - 1;
+            if (u * u + v * v > 1) continue;
+            const Uint32 t = all[size_t(top + y) * (kSide * kAcross) + left + x];
+            for (const int k : {0, 8, 16}) let += (t >> k & 255) / 255.0 * ((t >> k & 255) / 255.0) / 3;
+            most++;
+        }
+        gobo_at_.emplace(at, float(n + 1) + std::min(float(let / most), 0.99f));
     }
     gobos_ = up.texture_rgba(kSide * kAcross, kSide * kAcross, all.data(), false);
     if (!gobos_) fail("the lights' pictures");
@@ -316,12 +338,13 @@ int LevelRenderer::surface(gr::Uploader& up, int material) {
         rgb(f.emission, s.emission, 1);
         if (s.emission[0] < 0 || s.emission[1] < 0 || s.emission[2] < 0) { // colors the picture's brightness
             flags |= Gray;
-            for (int k = 0; k < 3; k++) s.tint[k] = std::abs(s.emission[k]), s.emission[k] = 1;
+            for (int k = 0; k < 3; k++) s.emission[k] = std::abs(s.emission[k]);
         }
         // The tint's fourth: a share of the strength, or (negative) in its place.
         const float* t = materials_.parameter(m, size_t(f.emission), 4);
         const float strength = !t ? number(f.emission_strength, 1) : t[3] < 0 ? -t[3] : number(f.emission_strength, 1) * t[3];
         for (int k = 0; k < 3; k++) s.emission[k] *= strength;
+        s.emission[3] = number(f.emission_strength, 1); // what a placement's own color is times
     }
     if (f.family == 21) s.shine[0] *= 0.04f; // (its picture says where skin shines, not how much: this much is ours)
     if (f.family == 23) {
@@ -363,6 +386,44 @@ int LevelRenderer::surface(gr::Uploader& up, int material) {
     return found->second;
 }
 
+// The two tables that light goes through to what is shown. The game's colours are the cube its first levels have on all the time;
+// every level carries three of them, and a level without is shown by the curve alone.
+void LevelRenderer::load_grades() {
+    Grade grade;
+    for (const Texture& t : own_.textures) {
+        constexpr size_t bytes = size_t(Grade::kCube) * Grade::kCube * Grade::kCube * 4;
+        const Image& i = t.best();
+        if (!t.name.ends_with("\\lut\\instagram_g_gamma_2_0.dds") || i.width != Grade::kCube || i.height != Grade::kCube || i.depth != Grade::kCube || i.length < bytes) continue;
+        std::ifstream in(own_.pak, std::ios::binary);
+        in.seekg(std::streamoff(i.offset));
+        grade.cube.resize(bytes);
+        if (!in.read(reinterpret_cast<char*>(grade.cube.data()), std::streamsize(bytes))) grade.cube.clear();
+        break;
+    }
+    if (grade.cube.empty()) std::printf("the level has no cube of colours: its curve alone\n");
+    SDL_GPUDevice* const device = gpu_.device();
+    const Uint32 side = Grade::kSide, bytes = side * side * side * 4;
+    const SDL_GPUTransferBufferCreateInfo ti{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, bytes * 2, 0};
+    SDL_GPUTransferBuffer* const from = SDL_CreateGPUTransferBuffer(device, &ti);
+    auto* const to = from ? static_cast<uint8_t*>(SDL_MapGPUTransferBuffer(device, from, false)) : nullptr;
+    if (!to) fail("the grade");
+    for (int k = 0; k < 2; k++) std::memcpy(to + size_t(k) * bytes, grade.table(k == 1).data(), bytes);
+    SDL_UnmapGPUTransferBuffer(device, from);
+    SDL_GPUCommandBuffer* const cmd = SDL_AcquireGPUCommandBuffer(device);
+    SDL_GPUCopyPass* const copy = SDL_BeginGPUCopyPass(cmd);
+    for (Uint32 k = 0; k < 2; k++) {
+        const SDL_GPUTextureCreateInfo info{SDL_GPU_TEXTURETYPE_3D, SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER, side, side, side, 1, SDL_GPU_SAMPLECOUNT_1, 0};
+        if (!(grades_[k] = SDL_CreateGPUTexture(device, &info))) fail("the grade");
+        const SDL_GPUTextureTransferInfo part{from, k * bytes, side, side};
+        SDL_GPUTextureRegion all{};
+        all.texture = grades_[k], all.w = all.h = all.d = side;
+        SDL_UploadToGPUTexture(copy, &part, &all, false);
+    }
+    SDL_EndGPUCopyPass(copy);
+    SDL_SubmitGPUCommandBuffer(cmd);
+    SDL_ReleaseGPUTransferBuffer(device, from);
+}
+
 LevelRenderer::LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& folder, SDL_GPUTextureFormat color, SDL_GPUTextureFormat depth, SDL_GPUSampleCount samples, int views, bool foveated, bool live, const ShadowOptions& with)
     : shadows(with), gpu_(gpu), live_(live) {
     // The textures all levels share: env/global, beside env/production (the add-ons' levels are a folder deeper).
@@ -380,7 +441,7 @@ LevelRenderer::LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& f
     struct Placed { int material, model, group, renderable; float from, to; const Placement* place; };
     for (const Placement& p : level.placements) {
         Place at{p.first, p.count, {}, 0, !live, {}, {}};
-        at.cull = uint8_t(p.cull);
+        at.cull = uint8_t(p.cull), at.emits = p.emits;
         for (size_t a = 0; a < 3; a++) for (size_t k = 0; k < 4; k++) at.rows[a * 4 + k] = p.transform[k * 4 + a];
         if (live) places_by_first_.emplace(p.first, int(places_.size()));
         places_.push_back(at);
@@ -515,6 +576,7 @@ LevelRenderer::LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& f
     if (live && !skins.empty()) skin_ = up.buffer(SDL_GPU_BUFFERUSAGE_VERTEX, skins.data(), Uint32(skins.size() * sizeof(Skin)));
     const Uint32 flat = 0xFFFF8080u;
     flat_ = up.texture_rgba(1, 1, &flat, false);
+    load_grades();
     load_gobos(up);
     Rooms rooms = load_rooms(folder, level.placements.size(), own_);
     measure_rooms(rooms, load_occluders(folder), level.placements);
@@ -530,7 +592,7 @@ LevelRenderer::LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& f
         const auto& t = p.place->transform;
         Part part;
         for (size_t a = 0; a < 3; a++) for (size_t k = 0; k < 4; k++) part.instance.rows[a * 4 + k] = t[k * 4 + a];
-        set_constants(part.instance, p.place->constants.data());
+        set_constants(part.instance, p.place->constants.data()), part.instance.emits = packed(p.place->emits);
         part.instance.room = rooms.of[size_t(p.place - level.placements.data())];
         if (bounce_ && !meshes[size_t(p.model)].lightmap.empty()) part.instance.lightmap = BounceLight::place(bounce.of[size_t(p.place - level.placements.data())]);
         part.geometry = p.model; part.renderable = p.renderable; part.place = int(p.place - level.placements.data());
@@ -705,11 +767,13 @@ void LevelRenderer::swap_parts(const LivePart* parts, uint32_t count) {
 void LevelRenderer::find_card_slots(const Level& level) {
     struct One { int place; gr::Vec3 x, y, z, at; };
     std::vector<One> phones, cards;
+    of_phone_.assign(level.placements.size(), false);
     for (size_t i = 0; i < level.placements.size(); i++) {
         const Placement& p = level.placements[i];
         if (p.count <= 0 || level.renderables[size_t(p.first)].model < 0 || places_[i].parts.empty()) continue;
         const std::string& name = level.submeshes[size_t(level.renderables[size_t(p.first)].model)].model;
-        const bool phone = p.count == 12 && name.find("SAVEGAME_ASSET") != std::string::npos;
+        of_phone_[i] = name.find("SAVEGAME_ASSET") != std::string::npos;
+        const bool phone = p.count == 12 && of_phone_[i];
         if (!phone && name.find("DATA_CARD\\BASE") == std::string::npos) continue;
         const auto& t = p.transform;
         (phone ? phones : cards).push_back({int(i), {t[0], t[1], t[2]}, {t[4], t[5], t[6]}, {t[8], t[9], t[10]}, {t[12], t[13], t[14]}});
@@ -1009,10 +1073,12 @@ void LevelRenderer::follow(const LiveFrame& frame, const LiveLists& lists) {
             rows_before_.try_emplace(k, was); // (the first since then counts)
         } else if (moved) for (const int k : p.parts) rows_before_.erase(k);
         std::memcpy(p.rows, o.rows, sizeof p.rows);
+        if (Emits e; std::memcpy(&e, o.constants + LIVE_EMITS, sizeof e), e.flags) p.emits = e; // (a recording from before it was told has none)
+        const Uint32 emits = packed(p.emits);
         for (const int k : p.parts) {
             Part& part = parts_[size_t(k)];
-            set_constants(part.instance, o.constants);
-            part.instance.room = room_of(part.instance.room) + (glows ? kGlows : 0);
+            set_constants(part.instance, o.constants), part.instance.emits = emits;
+            part.instance.room = room_of(part.instance.room) + (glows && !(cards && of_phone_[size_t(it->second)]) ? kGlows : 0);
             if (moved) std::memcpy(part.instance.rows, o.rows, sizeof o.rows), put(part);
         }
         if (moved || turned) stir(p);
@@ -1040,9 +1106,9 @@ void LevelRenderer::shape_beam(LightRecord& to, const Light& l) const {
     const auto gobo = gobo_at_.find({l.gobo.source, l.gobo.index});
     const float narrow = l.outer / std::sqrt(std::max(1 - l.outer * l.outer, 1e-6f)), wide = square ? std::max(l.aspect, 0.001f) : 1.0f; // (1 / tan)
     for (size_t a = 0; a < 3; a++) to.across[a] = l.axis[0][a] * narrow / wide * (l.features & Light::GoboFlip ? -1.0f : 1.0f), to.up[a] = l.axis[1][a] * narrow;
-    to.across[3] = l.gobo.index >= 0 && gobo != gobo_at_.end() ? float(gobo->second + 1) : 0;
+    to.across[3] = l.gobo.index >= 0 && gobo != gobo_at_.end() ? gobo->second : 0; // (its place, and how much it lets through)
     to.up[3] = l.near;
-    if (square) to.direction[3] = 4;
+    if (square) to.direction[3] += 1;
 }
 
 // A positive number in half precision, the next one up if it lies between two.
@@ -1064,7 +1130,7 @@ void LevelRenderer::fill_grid(Grid& grid) const {
         const float reach = l.end + (l.type == Light::Strip ? l.outer : 0);
         grid.records.push_back({{l.position[0], l.position[1], l.position[2], reach},
                            {l.color[0] * l.visibility, l.color[1] * l.visibility, l.color[2] * l.visibility, std::min(l.begin, l.end)},
-                           {line[0], line[1], line[2], float(l.type)},
+                           {line[0], line[1], line[2], float(l.type) + l.bounce * 0.1f}, // (bounce_patches.comp)
                            {l.outer, l.inner, l.features & Light::SoftDiffuse ? l.softness : 0.0f, l.features & Light::Specular ? l.gloss : 0.0f},
                            {l.defocus, l.end, 0, 0}, {}, {}});
         if (l.type == Light::Spot) shape_beam(grid.records.back(), l);
@@ -1210,7 +1276,7 @@ void LevelRenderer::light_around(SDL_GPUCommandBuffer* cmd, gr::Vec3 eye) {
 void LevelRenderer::make_pipelines(SDL_GPUTextureFormat color, SDL_GPUTextureFormat depth, SDL_GPUSampleCount samples, int views, [[maybe_unused]] bool foveated) {
     made_ = {color, depth, views, foveated};
     auto shader = [&](const unsigned char* code, size_t size, bool vertex, Uint32 buffers) {
-        SDL_GPUShader* s = gpu_.create_shader({code, size, "", "", "", ""}, vertex, vertex ? 0 : 12, vertex ? 1 : 2, buffers);
+        SDL_GPUShader* s = gpu_.create_shader({code, size, "", "", "", ""}, vertex, vertex ? 0 : 13, vertex ? 1 : 2, buffers);
         if (!s) fail("a shader");
         return s;
     };
@@ -1223,8 +1289,8 @@ void LevelRenderer::make_pipelines(SDL_GPUTextureFormat color, SDL_GPUTextureFor
                                                   {4, 0, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM, 28}, {5, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 0},
                                                   {6, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 16},     {7, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 32},
                                                   {8, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 48},     {9, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 64},
-                                                  {10, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 80},    {13, 1, SDL_GPU_VERTEXELEMENTFORMAT_INT, 96},
-                                                  {14, 0, SDL_GPU_VERTEXELEMENTFORMAT_USHORT2_NORM, 32}, {15, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 100},
+                                                  {10, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 80},    {13, 1, SDL_GPU_VERTEXELEMENTFORMAT_INT2, 96},
+                                                  {14, 0, SDL_GPU_VERTEXELEMENTFORMAT_USHORT2_NORM, 32}, {15, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 104},
                                                   {11, 2, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4, 0},     {12, 2, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM, 4}};
     for (int whole = 0; whole < 2; whole++) for (int skinned = 0; skinned < (skin_ ? 2 : 1); skinned++) for (int k = 0; k < Kinds; k++) for (int front = 0; front < 2; front++) {
         SDL_GPUColorTargetDescription target{};
@@ -1357,6 +1423,7 @@ LevelRenderer::~LevelRenderer() {
     if (light_staging_) SDL_ReleaseGPUTransferBuffer(d, light_staging_);
     for (auto* t : textures_) SDL_ReleaseGPUTexture(d, t);
     SDL_ReleaseGPUTexture(d, flat_);
+    for (auto* t : grades_) SDL_ReleaseGPUTexture(d, t);
 }
 
 void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
@@ -1613,19 +1680,19 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
             const Place& p = places_[size_t(place)];
             if (p.shown) for (const int k : p.parts) {
                 const Part& part = parts_[size_t(k)];
-                const Surface& s = surfaces_[size_t(part.other >= 0 ? part.other : batch_surface_[size_t(k)])];
-                if (s.flags[0] & Emissive) return std::array<float, 3>{part.instance.diffuse_scale[0], part.instance.diffuse_scale[1], part.instance.diffuse_scale[2]};
+                if (surfaces_[size_t(part.other >= 0 ? part.other : batch_surface_[size_t(k)])].flags[0] & Emissive) return p.emits;
             }
-            return std::array<float, 3>{};
+            return Emits{};
         });
         bounce_->forget();
-        bounce_->update(cmd, {lights_, cells_, lists_, gobos_, maps_->lamps(), maps_->sampler(), grid_, grid_size_}, bounce_parts);
+        bounce_->update(cmd, {lights_, cells_, lists_, grid_, grid_size_}, bounce_parts);
     }
 }
 
 DrawStats LevelRenderer::draw(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Views& views, const Look& look) {
     DrawStats stats;
     stats.cull_ms = cull_ms_;
+    look_ = look;
     if (drawn_.empty()) return stats;
     struct { float eye[2][4]; float grid[4]; Sint32 size[4]; float look[4], round[4], button[4]; } frame{};
     for (int v = 0; v < 2; v++) { const gr::Vec3 e = views.eye[v < views.count ? v : 0]; frame.eye[v][0] = e.x; frame.eye[v][1] = e.y; frame.eye[v][2] = e.z; }
@@ -1634,7 +1701,7 @@ DrawStats LevelRenderer::draw(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass
     std::copy_n(grid_size_, 4, frame.size);
     frame.size[3] = int(look.reflections);
     frame.look[0] = look.exposure; frame.look[1] = look.ambient; frame.look[2] = look.srgb_target; frame.look[3] = look.albedo;
-    frame.round[0] = bounce_ ? look.bounce : 0; frame.round[1] = look.bounce_ambient; frame.round[2] = shadows.filter ? 1.0f : 0.0f; frame.round[3] = look.glow;
+    frame.round[0] = bounce_ ? look.bounce * BounceLight::kOnSurfaces : 0; frame.round[1] = look.bounce_ambient; frame.round[2] = shadows.filter ? 1.0f : 0.0f; frame.round[3] = look.glow;
     for (const Button& b : buttons_) frame.button[0] = std::max(frame.button[0], b.glow);
     const gr::Mat4 matrices[2] = {views.view_proj[0], views.view_proj[views.count > 1 ? 1 : 0]};
     SDL_PushGPUVertexUniformData(cmd, 0, matrices, sizeof matrices);
@@ -1653,10 +1720,10 @@ DrawStats LevelRenderer::draw(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass
             SDL_BindGPUIndexBuffer(pass, &ib, SDL_GPU_INDEXELEMENTSIZE_32BIT);
             SDL_GPUBuffer* const storage[4] = {lights_, cells_, lists_, rooms_};
             SDL_BindGPUFragmentStorageBuffers(pass, 0, storage, 4);
-            const SDL_GPUTextureSamplerBinding all[6] = {{gobos_, gpu_.sampler(false, false)}, {cubes_, gpu_.sampler(true, true)},
+            const SDL_GPUTextureSamplerBinding all[7] = {{gobos_, gpu_.sampler(false, false)}, {cubes_, gpu_.sampler(true, true)},
                                                          {bounce_ ? bounce_->light() : gpu_.white_texture(), gpu_.sampler(true, true, true)}, {bounce_ ? bounce_->way() : flat_, gpu_.sampler(true, true, true)},
-                                                         {maps_->lamps(), maps_->sampler()}, {maps_->torch(), maps_->sampler()}};
-            SDL_BindGPUFragmentSamplers(pass, 6, all, 6);
+                                                         {maps_->lamps(), maps_->sampler()}, {maps_->torch(), maps_->sampler()}, grade()};
+            SDL_BindGPUFragmentSamplers(pass, 6, all, 7);
         }
         if (d.surface != surface) {
             surface = d.surface;
@@ -1671,7 +1738,6 @@ DrawStats LevelRenderer::draw(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass
         stats.instances += d.count;
         stats.triangles += size_t(g.index_count) / 3 * d.count;
     }
-    look_ = look;
     if (!look.depth_in_alpha && !look.albedo && !shown_particles_.empty()) draw_particles(cmd, pass, views, 0, &stats); // (else: draw_over)
     return stats;
 }

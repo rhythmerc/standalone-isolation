@@ -29,7 +29,7 @@ together later.
 | Blue | Take hold of it with the grip |
 | Green, a slow pulse | Touch it yourself. There is no other way: no A, and no prompt |
 
-Blue is enough for a card reader: it is the card that shines. The pulse is there so that green need not be told from orange by its colour.
+Blue is enough for a card reader: it is the card that shines. The renderer never lights an emergency phone orange either, with cards by hand on, whatever the game says of it. The pulse is there so that green need not be told from orange by its colour.
 
 ## Buttons
 

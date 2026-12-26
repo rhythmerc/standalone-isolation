@@ -15,6 +15,7 @@ namespace gr = gt3r::render;
 
 class BounceLight {
 public:
+    static constexpr float kOnSurfaces = 2.574f; // times what is in light(): how surfaces take it, as the game keeps it (it takes 1 / 2.574 of that for the patches)
     static constexpr int kAcross = 4, kSide = BounceSlice::kSide * kAcross, kHigh = kSide + 64; // slices beside one another; the picture's size, with the things' rows below
 
     BounceLight(gr::GpuContext& gpu, const Bounce& bounce); // of a level that has some
@@ -31,13 +32,15 @@ public:
     std::array<float, 4> follow(uint64_t name, gr::Vec3 at, bool passing);
     void forget();
 
-    struct Lights { SDL_GPUBuffer *records, *cells, *lists; SDL_GPUTexture *gobos, *shadows; SDL_GPUSampler* compare; const float* grid; const Sint32* size; }; // level.frag's
-    // How much of its light each placement that glows gives now (its tint; 0: off). Only what changed costs something.
-    template <class Tint> void glow(SDL_GPUCommandBuffer* cmd, Tint tint) {
+    struct Lights { SDL_GPUBuffer *records, *cells, *lists; const float* grid; const Sint32* size; }; // level.frag's
+    // How much of its light each placement that glows gives now (how it glows: its tint, `bounce`, flags). Only what changed costs something.
+    template <class Of> void glow(SDL_GPUCommandBuffer* cmd, Of of) {
         bool changed = false;
         for (size_t i = 0; i < objects_.size(); i++) {
-            const std::array<float, 3> now = tint(objects_[i].placement);
-            if (now != objects_[i].tint) objects_[i].tint = now, changed = true;
+            const Emits e = of(objects_[i].placement);
+            const float much = e.flags & Emits::Known && !(e.flags & Emits::Off) ? e.bounce : 0;
+            Object now{objects_[i].placement, {e.tint[0] * much, e.tint[1] * much, e.tint[2] * much}, e.flags & (Emits::Recolored | Emits::Absolute)};
+            if (now.tint != objects_[i].tint || now.flags != objects_[i].flags) objects_[i] = now, changed = true;
         }
         if (changed) send_glows(cmd);
     }
@@ -69,8 +72,8 @@ private:
     SDL_GPUBuffer *around_ = nullptr, *reached_ = nullptr;
     SDL_GPUTransferBuffer* around_staging_ = nullptr;
     void send_things(SDL_GPUCommandBuffer* cmd);
-    struct Object { int placement; std::array<float, 3> tint; };
-    struct Glow { Uint32 patch, object; std::array<float, 3> color; }; // patch: of glows_
+    struct Object { int placement; std::array<float, 3> tint; uint32_t flags; };
+    struct Glow { Uint32 patch, object; float much, strength; std::array<float, 3> color; }; // patch: of glows_
     std::vector<Object> objects_;
     std::vector<Glow> glowing_;
     std::vector<std::array<float, 4>> given_off_;

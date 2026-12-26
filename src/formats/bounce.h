@@ -18,8 +18,9 @@ struct BounceSlice {
     };
     struct Cluster { std::array<float, 3> at{}; uint32_t first = 0, count = 0; }; // the light of the patches members[first...], their mean
 
-    // A placement that glows, on one of the patches it lies on: its color there, how much of the patch it is taken in.
-    struct Glow { uint16_t patch = 0; int placement = -1; std::array<float, 3> color{}; };
+    // A placement that glows, on one of the patches it lies on: how much of the patch gives its light (0 to 4), and of its material
+    // the color and the strength, which a placement's own may stand in for (Emits, formats/level.h).
+    struct Glow { uint16_t patch = 0; int placement = -1; float much = 0, strength = 0; std::array<float, 3> color{}; };
 
     std::vector<Patch> patches;
     std::vector<Glow> glows;            // by placement

@@ -33,6 +33,7 @@ vec3 light_at(vec3 at) {
             if (ahead <= l.up.w) continue;
             if (l.direction.w < 3.5) cone = smoothstep(0.0, 1.0, (ahead / d - l.shape.x) / max(l.shape.y - l.shape.x, 1e-4));
             else if (max(abs(dot(way, l.across.xyz)), abs(dot(way, l.up.xyz))) >= ahead) continue;
+            if (l.across.w > 0.5) cone *= fract(l.across.w); // (of the picture in its beam its mean: a corner of a puff is no place to look it up for all of it)
         }
         lit += min(l.color.rgb * (fall_off(d, l.color.w, l.more.xy) * cone), vec3(5000.0));
     }

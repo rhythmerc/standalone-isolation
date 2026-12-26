@@ -2,6 +2,7 @@
 #include "formats/reader.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <fstream>
 #include <stdexcept>
@@ -167,6 +168,12 @@ Level load_level(const std::filesystem::path& folder) {
         x.number = m.get<uint32_t>();
         m.skip(12);
         x.cull = m.get<uint32_t>();
+        m.skip(12);
+        const auto tint = m.get<std::array<uint8_t, 4>>(); // sRGB, and flags
+        for (size_t k = 0; k < 3; k++) x.emits.tint[k] = tint[k] <= 10 ? float(tint[k]) / 255 / 12.92f : std::pow((float(tint[k]) / 255 + 0.055f) / 1.055f, 2.4f);
+        const float round = m.get<float>();
+        x.emits.strength = m.get<float>(), x.emits.bounce = round * x.emits.strength;
+        x.emits.flags = (tint[3] & 3u) | Emits::Known;
     }
     return level;
 }

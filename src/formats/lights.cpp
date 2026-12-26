@@ -13,6 +13,7 @@ Light make_light(const std::array<float, 16>& transform, const uint8_t* constant
     l.defocus = number(16); l.begin = number(20); l.near = number(24); l.softness = number(28);
     l.bias = number(32); l.outer = number(36); l.inner = number(40); l.radius = number(44); l.end = number(52); l.aspect = number(84); l.gloss = number(88);
     l.visibility = constants[96] / 255.0f;
+    l.bounce = 4 * (constants[98] / 255.0f) * (constants[98] / 255.0f);
     l.type = constants[99];
     std::memcpy(&l.features, &constants[102], 2);
     if ((l.features & Light::Gobo) && l.type == Light::Spot && material && !material->textures.empty()) l.gobo = material->textures[0];

@@ -15,6 +15,7 @@ struct Light {
     float aspect; // a square spot's: how many times as wide as high
     TextureRef gobo{-1, 0}; // the picture in a spot's beam (Gobo)
     float visibility;
+    float bounce; // how much of it goes round (formats/bounce.h): 0 to 4
     uint8_t type;
     uint16_t features;
 };

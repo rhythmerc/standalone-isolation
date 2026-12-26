@@ -87,6 +87,13 @@ void BounceLight::forget() {
     }
 }
 
+// A patch's color as the game's shader takes it: a tenth of the way to the same as bright as it can be (gRadiosityAlbedoOverbrightAmount).
+static Uint32 brighter(std::array<float, 3> c) {
+    const float most = std::max({c[0], c[1], c[2]}) + 1e-4f;
+    for (float& v : c) v += 0.1f * ((v + 1e-4f) / most - v);
+    return bytes4(c[0], c[1], c[2], false);
+}
+
 BounceLight::BounceLight(gr::GpuContext& gpu, const Bounce& bounce) : gpu_(gpu) {
     std::vector<Patch> patches;
     std::vector<Placed> clusters, texels;
@@ -100,7 +107,7 @@ BounceLight::BounceLight(gr::GpuContext& gpu, const Bounce& bounce) : gpu_(gpu) 
         for (size_t i = 0; i < s.patches.size(); i++) {
             const BounceSlice::Patch& p = s.patches[i];
             patch_at[i] = Uint32(patches.size());
-            if (p.size > 0) patches.push_back({{p.at[0], p.at[1], p.at[2]}, p.texel == BounceSlice::kNone ? ~0u : spot(p.texel), bytes4(p.normal[0], p.normal[1], p.normal[2], true), bytes4(p.color[0], p.color[1], p.color[2], false)});
+            if (p.size > 0) patches.push_back({{p.at[0], p.at[1], p.at[2]}, p.texel == BounceSlice::kNone ? ~0u : spot(p.texel), bytes4(p.normal[0], p.normal[1], p.normal[2], true), brighter(p.color)});
             else patch_at[i] = ~0u;
             if (p.size > 0 && p.texel != BounceSlice::kNone) {
                 const Uint32 texel = (left + p.texel % BounceSlice::kSide) + (top + p.texel / BounceSlice::kSide) * kSide;
@@ -111,8 +118,8 @@ BounceLight::BounceLight(gr::GpuContext& gpu, const Bounce& bounce) : gpu_(gpu) 
             const Uint32 p = patch_at[g.patch];
             if (p == ~0u) continue;
             if (patches[p].glow == ~0u) patches[p].glow = Uint32(given_off_.size()), given_off_.push_back({});
-            if (objects_.empty() || objects_.back().placement != g.placement) objects_.push_back({g.placement, {-1, -1, -1}});
-            glowing_.push_back({patches[p].glow, Uint32(objects_.size() - 1), g.color});
+            if (objects_.empty() || objects_.back().placement != g.placement) objects_.push_back({g.placement, {-1, -1, -1}, 0});
+            glowing_.push_back({patches[p].glow, Uint32(objects_.size() - 1), g.much, g.strength, g.color});
         }
         const Uint32 base = Uint32(clusters.size());
         for (size_t i = 0; i < s.clusters.size(); i++) {
@@ -130,7 +137,7 @@ BounceLight::BounceLight(gr::GpuContext& gpu, const Bounce& bounce) : gpu_(gpu) 
             std::array<Uint32, BounceSlice::kSources> of{};
             for (size_t k = 0; k < of.size(); k++) {
                 const Uint32 c = cluster_at[s.sources[r * of.size() + k]];
-                if (c != ~0u) of[k] = c | Uint32(std::lround(std::clamp(s.weights[r * of.size() + k], 0.0f, 1.0f) * 65535)) << 16;
+                if (c != ~0u) of[k] = c | Uint32(std::lround(std::sqrt(std::clamp(s.weights[r * of.size() + k], 0.0f, 1.0f)) * 65535)) << 16;
             }
             std::sort(of.begin(), of.end(), [](Uint32 a, Uint32 b) { return a >> 16 > b >> 16; });
             texels.push_back({{s.receivers[r][0], s.receivers[r][1], s.receivers[r][2]}, spot(t)});
@@ -197,7 +204,7 @@ BounceLight::BounceLight(gr::GpuContext& gpu, const Bounce& bounce) : gpu_(gpu) 
         if (!p) fail("a step");
         return p;
     };
-    steps_[0] = step(shaders::bounce_patches_comp_spv, sizeof shaders::bounce_patches_comp_spv, 3, 5, 0, 1);
+    steps_[0] = step(shaders::bounce_patches_comp_spv, sizeof shaders::bounce_patches_comp_spv, 1, 5, 0, 1);
     steps_[1] = step(shaders::bounce_clusters_comp_spv, sizeof shaders::bounce_clusters_comp_spv, 0, 3, 0, 1);
     steps_[2] = step(shaders::bounce_texels_comp_spv, sizeof shaders::bounce_texels_comp_spv, 0, 5, 2, 1);
     steps_[3] = step(shaders::bounce_things_comp_spv, sizeof shaders::bounce_things_comp_spv, 0, 2, 2, 0);
@@ -232,8 +239,8 @@ void BounceLight::run(SDL_GPUCommandBuffer* cmd, const Lights& lights, int part,
         SDL_GPUComputePass* const pass = SDL_BeginGPUComputePass(cmd, pictures, k >= 2 ? 2 : 0, &out, k > 2 ? 0 : 1);
         SDL_BindGPUComputePipeline(pass, steps_[std::min<size_t>(k, 3)]);
         if (k == 0) {
-            const SDL_GPUTextureSamplerBinding seen[3] = {{lights.gobos, gpu_.sampler(false, false)}, {light_, gpu_.sampler(true, true, true)}, {lights.shadows, lights.compare}};
-            SDL_BindGPUComputeSamplers(pass, 0, seen, 3);
+            const SDL_GPUTextureSamplerBinding seen[1] = {{light_, gpu_.sampler(true, true, true)}};
+            SDL_BindGPUComputeSamplers(pass, 0, seen, 1);
             SDL_GPUBuffer* const read[5] = {lights.records, lights.cells, lights.lists, patches_, glows_};
             SDL_BindGPUComputeStorageBuffers(pass, 0, read, 5);
         } else if (k == 1) {
@@ -255,8 +262,11 @@ void BounceLight::run(SDL_GPUCommandBuffer* cmd, const Lights& lights, int part,
 void BounceLight::send_glows(SDL_GPUCommandBuffer* cmd) {
     constexpr float kStrength = 8; // the game's gRadiosityEmissiveSurfaceScale
     std::fill(given_off_.begin(), given_off_.end(), std::array<float, 4>{});
-    for (const Glow& g : glowing_)
-        for (size_t k = 0; k < 3; k++) given_off_[g.patch][k] += g.color[k] * std::max(objects_[g.object].tint[k], 0.0f) * kStrength;
+    for (const Glow& g : glowing_) {
+        const Object& o = objects_[g.object];
+        const float much = g.much * (o.flags & Emits::Absolute ? 1 : g.strength) * kStrength;
+        for (size_t k = 0; k < 3; k++) given_off_[g.patch][k] += o.tint[k] * much * (o.flags & Emits::Recolored ? 1 : g.color[k]);
+    }
     void* const to = SDL_MapGPUTransferBuffer(gpu_.device(), glow_staging_, true);
     if (!to) return;
     std::memcpy(to, given_off_.data(), given_off_.size() * 16);

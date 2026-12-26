@@ -13,7 +13,7 @@
 namespace iso {
 namespace {
 constexpr int kFamily = 64;
-constexpr float kDirt = 1.6f; // how much of the light its dirt sends on: by eye, against the original
+constexpr float kDirt = 0.8f; // how much of the light its dirt sends on: by eye, against the original
 struct Corner { float at[3], uv[2], much; };
 void fail(const char* what) { throw std::runtime_error(std::string("a visor: ") + what + ": " + SDL_GetError()); }
 } // namespace
@@ -87,8 +87,8 @@ void LevelRenderer::draw_visors(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pa
     if (SDL_GPUGraphicsPipeline*& made = visor_pipelines_[over]; !made) {
         SDL_GPUShader* const vs = views.count > 1 ? gpu_.create_shader({shaders::visor_vert_multiview_spv, sizeof shaders::visor_vert_multiview_spv, "", "", "", ""}, true, 1, 2, 3)
                                                   : gpu_.create_shader({shaders::visor_vert_spv, sizeof shaders::visor_vert_spv, "", "", "", ""}, true, 1, 2, 3);
-        SDL_GPUShader* const fs = small ? gpu_.create_shader({shaders::visor_frag_spv, sizeof shaders::visor_frag_spv, "", "", "", ""}, false, 5, 2, 0)
-                                        : gpu_.create_shader({shaders::visor_frag_over_spv, sizeof shaders::visor_frag_over_spv, "", "", "", ""}, false, 5, 2, 0);
+        SDL_GPUShader* const fs = small ? gpu_.create_shader({shaders::visor_frag_spv, sizeof shaders::visor_frag_spv, "", "", "", ""}, false, 6, 2, 0)
+                                        : gpu_.create_shader({shaders::visor_frag_over_spv, sizeof shaders::visor_frag_over_spv, "", "", "", ""}, false, 6, 2, 0);
         if (!vs || !fs) fail("a shader");
         const SDL_GPUVertexBufferDescription buffer{0, sizeof(Corner), SDL_GPU_VERTEXINPUTRATE_VERTEX, 0};
         const SDL_GPUVertexAttribute has[2] = {{0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 0}, {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, offsetof(Corner, uv)}};
@@ -129,9 +129,10 @@ void LevelRenderer::draw_visors(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pa
     SDL_PushGPUVertexUniformData(cmd, 1, matrices, sizeof matrices);
     for (auto& [v, n] : shown_visors_) {
         n.look[0] = look_.exposure, n.look[1] = look_.srgb_target;
-        SDL_GPUTextureSamplerBinding t[5];
+        SDL_GPUTextureSamplerBinding t[6];
         for (int k = 0; k < 5; k++) t[k] = k == 2 ? frame : SDL_GPUTextureSamplerBinding{v->pictures[k], gpu_.sampler(false, false)};
-        SDL_BindGPUFragmentSamplers(pass, 0, t, 5);
+        t[5] = grade();
+        SDL_BindGPUFragmentSamplers(pass, 0, t, 6);
         const SDL_GPUBufferBinding corners{v->corners, 0}, indices{v->indices, 0};
         SDL_BindGPUVertexBuffers(pass, 0, &corners, 1), SDL_BindGPUIndexBuffer(pass, &indices, SDL_GPU_INDEXELEMENTSIZE_16BIT);
         SDL_PushGPUFragmentUniformData(cmd, 0, &n, sizeof n), SDL_PushGPUVertexUniformData(cmd, 0, &n, sizeof n);

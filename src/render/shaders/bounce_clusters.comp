@@ -1,5 +1,5 @@
 #version 450
-// Light that goes round, 2 of 3: a cluster's light is the mean of its patches'.
+// Light that goes round, 2 of 3: a cluster's light is all of its patches', added up.
 layout(local_size_x = 64) in;
 struct Cluster { vec3 at; uint members; }; // the first one, and how many in the upper 10 bits
 layout(std430, set = 0, binding = 0) readonly buffer Clusters { Cluster clusters[]; };
@@ -16,6 +16,6 @@ void main() {
         const uvec2 g = given[members[from + i]];
         sum += vec3(unpackHalf2x16(g.x), unpackHalf2x16(g.y).x);
     }
-    sum /= float(max(many, 1u));
+    sum = min(sum, vec3(60000.0));
     sources[id] = uvec2(packHalf2x16(sum.rg), packHalf2x16(vec2(sum.b, 0.0)));
 }

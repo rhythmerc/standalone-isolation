@@ -22,7 +22,7 @@ layout(location = 3) in vec2 v_uv;
 layout(location = 4) in mediump vec4 v_color;
 layout(location = 5) in mediump vec4 v_scale;
 layout(location = 6) in mediump vec2 v_weight;
-layout(location = 7) flat in int v_room;
+layout(location = 7) flat in ivec2 v_room; // and how it glows (level_renderer.cpp, packed())
 layout(location = 8) in vec2 v_lightmap; // below 0: none
 layout(location = 0) out vec4 o_color;
 
@@ -38,6 +38,8 @@ layout(set = 2, binding = 8) uniform mediump sampler2D t_bounce; // what light t
 layout(set = 2, binding = 9) uniform mediump sampler2D t_way;    // where from; w: how much of it from everywhere
 layout(set = 2, binding = 10) uniform mediump sampler2DArrayShadow t_shadows; // the lamps' maps (render/shadow_maps.h)
 layout(set = 2, binding = 11) uniform mediump sampler2DArrayShadow t_torch;   // the torch's
+layout(set = 2, binding = 12) uniform mediump sampler3D t_grade; // light -> what is shown (render/grade.h)
+#include "tone.glsl"
 
 struct Light {
     vec4 place;             // position, how far it reaches
@@ -48,11 +50,11 @@ struct Light {
     vec4 across;            // a spot's: with `up`, -1 to 1 over its beam a metre ahead; its picture's number from 1, or none
     vec4 up;                // and how near it begins
 };
-layout(std430, set = 2, binding = 12) readonly buffer Lights { Light lights[]; };
-layout(std430, set = 2, binding = 13) readonly buffer Cells { uvec2 cells[]; }; // first, count
-layout(std430, set = 2, binding = 14) readonly buffer Lists { uvec4 lists[]; }; // a cell's lights: the ball that holds all it lights (its radius in half precision, the lower 16 bits of w), the light's number above
+layout(std430, set = 2, binding = 13) readonly buffer Lights { Light lights[]; };
+layout(std430, set = 2, binding = 14) readonly buffer Cells { uvec2 cells[]; }; // first, count
+layout(std430, set = 2, binding = 15) readonly buffer Lists { uvec4 lists[]; }; // a cell's lights: the ball that holds all it lights (its radius in half precision, the lower 16 bits of w), the light's number above
 struct Room { vec4 at, low, high; mediump vec4 color; }; // where its cube was taken (w: its walls are known), its walls, its color and glow
-layout(std430, set = 2, binding = 15) readonly buffer Rooms { Room rooms[]; }; // as in t_cubes
+layout(std430, set = 2, binding = 16) readonly buffer Rooms { Room rooms[]; }; // as in t_cubes
 
 layout(set = 3, binding = 0) uniform Frame {
     vec4 eye[2]; // w: the pictures' mip bias; 1: the depth goes into the alpha of what is not blended
@@ -66,7 +68,7 @@ layout(set = 3, binding = 1) uniform Material {
     vec4 tint;     // and the diffuse UV scale
     vec4 shine;    // reflectance, UV scale, gloss, fresnel
     vec4 numbers;  // UV scales of the normal and the alpha map, opacity, a pane's lightness
-    mediump vec4 emission; // color
+    mediump vec4 emission; // color, and how strong a placement's own is
     mediump vec4 glass;    // a pane's tint and density
     vec4 dirt;     // UV scale, its noise's, how much it is there or how much it dulls (DIRT_OVER, else), how dark it is where little light gets
     mediump vec4 shade;    // the color where little light gets; the noise's strength
@@ -127,14 +129,25 @@ void main() {
 #endif
     const half4 texel = texture(t_diffuse, v_uv * tint.w, eye[0].w);
     half3 albedo = texel.rgb * texel.rgb;
-    if ((has & GRAY) != 0u) albedo = vec3(brightness(albedo));
+    // What it gives by itself: its placement's own, or its material's. Its picture may give brightness alone, and this the color.
+    half3 emits = emission.rgb, tinted = tint.rgb;
+    if ((has & EMISSIVE) != 0u) {
+        const uint own = uint(v_room.y);
+        bool gray = (has & GRAY) != 0u;
+        if (own != 0u) {
+            const half3 root = unpackUnorm4x8(own).rgb;
+            gray = own >> 31 != 0u;
+            emits = root * root * (exp2(float(int(own >> 24 & 63u) - 32) * 0.25) * ((own >> 30 & 1u) != 0u ? 1.0 : emission.w));
+        }
+        if (gray) albedo = vec3(brightness(albedo)), tinted = vec3(1.0);
+    }
     if ((has & EYE) != 0u) { // the iris on the white: its picture's red, green and blue are each a tint's share
         const vec2 at = (v_uv - 0.5) / emission.w;
         const half3 share = texture(t_alpha, at + 0.5, eye[0].w).rgb;
         const half3 iris = numbers.rgb * share.r * share.r + emission.rgb * share.g * share.g + glass.rgb * share.b * share.b;
         albedo = mix(iris, albedo, smoothstep(0.5 * (1.0 - glass.w), 0.5, length(at)));
     }
-    albedo *= tint.rgb * v_scale.rgb;
+    albedo *= tinted * v_scale.rgb;
     half alpha = texel.a;
     if ((has & VERTEX_COLOR) != 0u) albedo *= v_color.rgb;
     if ((has & ALPHA_MAP) != 0u) {
@@ -277,7 +290,7 @@ void main() {
                     const vec2 at = vec2(-dot(way, across.xyz), dot(way, up_)) / ahead;
                     if (max(abs(at.x), abs(at.y)) >= 1.0) continue;
                     if (across.w > 0.5) {
-                        const float number = across.w - 1.0;
+                        const float number = floor(across.w) - 1.0;
                         const half3 g = textureLod(t_gobos, (vec2(mod(number, 8.0), floor(number / 8.0)) + clamp(at * 0.5 + 0.5, 0.5 / 128.0, 1.0 - 0.5 / 128.0)) / 8.0, 0.0).rgb;
                         beam = g * g;
                     }
@@ -301,9 +314,9 @@ void main() {
     // The room in it, from the cube taken there. As the game has it this is a part of the surface's own color: it is lit, or
     // dark, with the room (and hardly ever light by itself).
     half3 room = vec3(0.0), glow = vec3(0.0);
-    const int glows = (v_room + 32768) >> 16; // 1: to be used, 2: to be taken, 3: to be pressed with a finger
+    const int glows = (v_room.x + 32768) >> 16; // 1: to be used, 2: to be taken, 3: to be pressed with a finger
     if ((has & MIRRORS) != 0u && grid_size.w > 0) {
-        const int room_of = v_room - (glows << 16);
+        const int room_of = v_room.x - (glows << 16);
         const uint id = room_of >= 0 ? uint(room_of) : flags.y;
         vec3 way = reflect(-to_eye, n) + 1e-5; // (no part of it 0)
         const vec4 taken = rooms[id].at;
@@ -334,13 +347,12 @@ void main() {
         glow *= cover;
     }
     half3 color = (diffuse * lit + reflected * gleam + glow) * look.x;
-    if ((has & EMISSIVE) != 0u) color += diffuse * emission.rgb * (alpha * look.x);
+    if ((has & EMISSIVE) != 0u) color += diffuse * emits * (alpha * look.x);
     if (glows == 2) color += vec3(0.05, 0.36, 1.0) * (round.w * cover); // (the same over all of it, as the game's selection_overlay)
     else if (glows == 1 && (has & BLENDED) == 0u) color += vec3(1.0, 0.32, 0.04) * round.w;
     else if (glows == 3) color += vec3(0.02, 0.5, 0.075) * button.x * button.x; // (squared: its pulse is seen as even)
-    color = min(color, vec3(50.0)); // (white long before; one over the curve's lower half has to be a number in half precision, too: at 100 it was 0)
     if (look.w > 0.5) color = albedo * cover;
-    else color = color * (2.51 * color + 0.03) / (color * (2.43 * color + 0.59) + 0.14);
+    else color = toned(color);
     if (look.z < 0.5) color = pow(clamp(color, 0.0, 1.0), vec3(1.0 / 2.2));
     o_color = vec4(color, eye[1].w > 0.5 && (has & BLENDED) == 0u ? gl_FragCoord.z : cover);
 }

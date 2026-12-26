@@ -11,6 +11,12 @@ layout(location = 0) out vec4 o_color;
 layout(set = 2, binding = 0) uniform mediump sampler2D t_picture;
 layout(set = 2, binding = 1) uniform mediump sampler2D t_flow; // which way the picture goes
 PARTICLES(set = 3);
+#if defined(OVER) || defined(SMALL)
+layout(set = 2, binding = 3) uniform mediump sampler3D t_grade; // (level.frag's)
+#else
+layout(set = 2, binding = 2) uniform mediump sampler3D t_grade;
+#endif
+#include "tone.glsl"
 #if defined(OVER) || defined(SMALL) // SMALL: into a picture of their own, whose depths are the frame's
 layout(location = 3) in float v_depth; // clip space's: times 1 / w it is the depth
 layout(location = 4) flat in int v_view;
@@ -45,8 +51,7 @@ void main() {
     if (look.w > 0.5) texel.a = (texel.a - (1.0 - v_color.a)) / max(v_color.a, 1e-3);
     const mediump float much = clamp(texel.a * v_color.a * look.z, 0.0, 1.0) * soft;
     if (much < 0.004) discard;
-    mediump vec3 color = min(texel.rgb * texel.rgb * v_color.rgb * (look.x * mix(much, 1.0, tint.w)), vec3(50.0)); // (what hides is seen as any surface is; what only adds, less of its light)
-    color = color * (2.51 * color + 0.03) / (color * (2.43 * color + 0.59) + 0.14);
+    mediump vec3 color = toned(texel.rgb * texel.rgb * v_color.rgb * (look.x * mix(much, 1.0, tint.w))); // (what hides is seen as any surface is; what only adds, less of its light)
     if (look.y < 0.5) color = pow(clamp(color, 0.0, 1.0), vec3(1.0 / 2.2));
     o_color = vec4(color * mix(1.0, much, tint.w), much * tint.w);
 }

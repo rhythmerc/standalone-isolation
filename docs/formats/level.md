@@ -8,7 +8,7 @@ checked against the Linux build's files with `level_check`.
 | `renderable/models_level.bin` | `XMDB`: vertex formats, names, one record a submesh (bounds, LOD range, material, format, counts) |
 | `renderable/level_models.pak` | big-endian headers; each submesh's vertex streams (each aligned to 16 bytes), then its 16-bit indices |
 | `world/reds.bin` | 23-byte records: a submesh, a material, its lower LODs |
-| `world/models.mvr` | 320-byte records: a placement's transform (translation in elements 12-14), at 244 its run in `reds.bin` |
+| `world/models.mvr` | 320-byte records: a placement's transform (translation in elements 12-14), at 244 its run in `reds.bin`; at 284 how it glows: a color (sRGB, 3 bytes), flags (1: its picture gives brightness alone, 2: the strength is not times the material's), at 288 how much of that goes round, at 292 how strong it is to the eye. A light's byte 162: how much of it goes round, `(b / 255)^2 x 4` |
 | `world/occluder_triangle_bvh.bin` | 16 bytes of counts (triangles, nodes, nodes used, depth), 48-byte triangles in the world (three corners, each padded to 16), 48-byte tree nodes (not read) |
 | `world/state_0/nav_mesh` | 8 bytes, then a Detour tile: a 100-byte header, vertices, 36-byte polygons with an area word |
 

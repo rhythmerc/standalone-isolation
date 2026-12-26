@@ -2,7 +2,7 @@
 #pragma once
 #include <stdint.h>
 
-enum { LIVE_BEFORE = 0x354F5349, LIVE_BUTTONLESS = 0x374F5349, LIVE_CLOUDLESS = 0x394F5349, LIVE_MAGIC = 0x3A4F5349, LIVE_CONSTANTS = 180 };
+enum { LIVE_BEFORE = 0x354F5349, LIVE_BUTTONLESS = 0x374F5349, LIVE_CLOUDLESS = 0x394F5349, LIVE_MAGIC = 0x3A4F5349, LIVE_CONSTANTS = 180, LIVE_EMITS = 80 }; // LIVE_EMITS: from there on how it glows, as Emits (formats/level.h), of what is no light and no particles
 enum { LIVE_GLOWS = 0x40 };       // in LiveObject::hidden too: the game has it glow, as something she can use
 enum { LIVE_OWN = 0x80 };         // in LiveObject::hidden: a part of the player's own body (the rest: the game does not show it)
 enum { LIVE_USES = 8 };            // LiveFrame::flags from this bit on: what her hand points at to use, by the game's number and 1 (0: nothing)

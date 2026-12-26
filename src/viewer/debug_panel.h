@@ -30,6 +30,7 @@ struct Display {
     bool space_warp = true;
     int refresh = 72;                // Hz, of the display; with space warp half as many frames are drawn
     int foveation = 3;
+    bool graded = true;              // the game's curve, colours and exposure, else plain ones (render/grade.h)
     int reflections = 2;             // none, as the game has them, as if on the room's walls (render/level_renderer.h)
     Quality quality = kHere;         // what a PC has better than the headset (viewer/quality.h)
     bool bounce = true;              // light that goes round (render/bounce_light.h)

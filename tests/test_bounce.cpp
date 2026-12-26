@@ -43,7 +43,7 @@ File made() {
     for (size_t p : {7, 8}) {
         f.put(where[3] + p * 8, p == 7 ? kOne : kTwo), f.put(where[3] + p * 8 + 6, kHalf);
         f.put(where[4] + p * 4, uint32_t(0xFF7F7F00 | 0xFF)); // z forward
-        f.put(where[5] + p * 4 + 1, uint8_t(51));
+        f.put(where[5] + p * 4 + 1, uint8_t(51)), f.put(where[5] + p * 4 + 2, uint8_t(102)); // green, red
     }
     f.put(where[6] + 300 * 8 + 2, kTwo), f.put(where[6] + 300 * 8 + 6, kTwo);
     f.put(where[7], uint16_t(300)), f.put(where[7] + 2, uint16_t(8)), f.put(where[7] + 4, uint16_t(300)), f.put(where[7] + 6, uint16_t(7));
@@ -86,8 +86,10 @@ TEST(bounce_read) {
     CHECK(s.patches[7].at[0] == 1 && s.patches[7].size == 0.5f && s.patches[7].texel == 3 + 128 * 2);
     CHECK(s.patches[8].texel == BounceSlice::kNone && s.patches[0].size == 0);
     CHECK(s.patches[7].normal[2] == 1 && s.patches[7].normal[0] == 0 && std::abs(s.patches[7].color[1] - 0.2f) < 1e-4f);
+    CHECK(std::abs(s.patches[7].color[0] - 0.4f) < 1e-4f && s.patches[7].color[2] == 0); // blue comes first in the file
     CHECK(s.glows.size() == 1 && s.glows[0].patch == 7 && s.glows[0].placement == 1);
-    CHECK(std::abs(s.glows[0].color[0] - 0.2f) < 1e-4f && std::abs(s.glows[0].color[1] - 0.0504f) < 1e-3f && s.glows[0].color[2] == 0);
+    CHECK(s.glows[0].color[0] == 1 && std::abs(s.glows[0].color[1] - 0.252f) < 1e-3f && s.glows[0].color[2] == 0);
+    CHECK(std::abs(s.glows[0].much - 0.16f) < 1e-4f && s.glows[0].strength == 15.0f / 16); // (a fifth of it, squared, times 4)
     CHECK(s.clusters[300].count == 2 && s.clusters[300].at[1] == 2);
     CHECK(s.members[s.clusters[300].first] == 8 && s.members[s.clusters[300].first + 1] == 7);
 }

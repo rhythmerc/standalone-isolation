@@ -7,7 +7,7 @@
 #include <string.h>
 #include <time.h>
 
-enum { WORLD = 0x4468320, VIEWS = WORLD + 0xF2B0, PARTS = WORLD + 0x1A50, MATERIALS = WORLD + 0x1900, CONSTANTS = WORLD + 0x1888, TEXTURES = WORLD + 0x1948, DRAWN = 0x4786DE8, MOST_FILMS = 16, BUCKETS = 0x455E2C0, BUCKET_COUNT = 0x45602C0, LEVEL = 0x402CCE0, CHARACTERS = 0x4024F60, MOST_BONES = 7200, MOST_PARTS = 1 << 20, CLOCK = 0x40254A0, FADE = 0x415DF88 };
+enum { WORLD = 0x4468320, VIEWS = WORLD + 0xF2B0, PARTS = WORLD + 0x1A50, MATERIALS = WORLD + 0x1900, CONSTANTS = WORLD + 0x1888, TEXTURES = WORLD + 0x1948, DRAWN = 0x4786DE8, MOST_FILMS = 16, BUCKETS = 0x455E2C0, BUCKET_COUNT = 0x45602C0, LEVEL = 0x402CCE0, CHARACTERS = 0x4024F60, MOST_BONES = 7200, MOST_PARTS = 1 << 20, CLOCK = 0x40254A0, FADE = 0x415DF88, EMITS = 0x4464E00 };
 #define AT(type, address) (*(const type*)(uintptr_t)(address))
 
 typedef struct { LiveObject last; uint32_t seen; } Known;
@@ -18,6 +18,18 @@ static uint64_t* removed;
 static float bones[MOST_BONES][12];
 static uint64_t* told;     // by part: its material
 static LivePart* swapped;
+
+// How a thing glows: its number leads to a record of 36 bytes, in the first of two lists or the second; what lights it (a lamp it is
+// tied to, a script) writes there. 0xFFFF: it has none, its material says it all. (flags: 8, Emits::Known)
+static void emits(uint8_t* to, uint32_t number) {
+    static const struct { float tint[3], strength, bounce; uint32_t flags; } none = {{1, 1, 1}, 1, 0, 16};
+    const uint64_t first = AT(uint64_t, EMITS + 0x28), list = AT(uint64_t, EMITS + (number < first ? 0x20 : 0));
+    if (number == 0xFFFF || !list) { memcpy(to, &none, sizeof none); return; }
+    const uint64_t at = list + 36 * (uint64_t)(number < first ? number : number - first) + 8;
+    memcpy(to, (const void*)(uintptr_t)at, 20);
+    const uint32_t flags = (AT(uint32_t, at + 20) & 7) | 8;
+    memcpy(to + 20, &flags, 4);
+}
 
 static Known* find(uint64_t id) {
     uint32_t k = (uint32_t)((id * 0x9E3779B97F4A7C15ull) >> 40) & (size - 1);
@@ -204,6 +216,7 @@ int scene_read(LiveFrame* f, LiveLists* lists) {
             else
             // (types that keep less than all of the constants have others' values after theirs: only what the type has)
             memcpy(o.constants, (const void*)(uintptr_t)(at + 0x50), type == 0 ? 112 : 80);
+            if (type == 7) emits(o.constants + LIVE_EMITS, AT(uint16_t, at + 0xAA));
             Known* const k = find(at);
             f->objects++;
             if (!k->last.id) used++;

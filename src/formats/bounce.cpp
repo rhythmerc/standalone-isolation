@@ -49,7 +49,7 @@ BounceSlice load_slice(const Bytes& file, size_t start, const std::unordered_map
         p.size = half(places.get<uint16_t>());
         const auto n = normals.get<std::array<uint8_t, 4>>(), c = colors.get<std::array<uint8_t, 4>>();
         float length = 0;
-        for (size_t k = 0; k < 3; k++) /* z, y, x */ p.normal[k] = (float(n[2 - k]) - 127) / 128, p.color[k] = float(c[k]) / 255, length += p.normal[k] * p.normal[k];
+        for (size_t k = 0; k < 3; k++) /* z, y, x and blue, green, red */ p.normal[k] = (float(n[2 - k]) - 127) / 128, p.color[k] = float(c[2 - k]) / 255, length += p.normal[k] * p.normal[k];
         for (float& v : p.normal) v /= std::max(std::sqrt(length), 1e-6f);
         for (float& v : s.clusters[i].at) v = half(clusters.get<uint16_t>());
         s.clusters[i].count = uint32_t(half(clusters.get<uint16_t>()));
@@ -81,11 +81,11 @@ BounceSlice load_slice(const Bytes& file, size_t start, const std::unordered_map
         for (uint32_t k = 0; k < count; k++) {
             const uint32_t patch = r.get<uint32_t>() & 0xFFFF;
             const auto c = r.get<std::array<uint8_t, 4>>(); // the root of its material's tint; its strength in sixteenths
-            const float much = float(c[3] + 1) / 16 * float(std::min(r.get<uint32_t>(), 255u)) / 255;
+            const float share = float(std::min(r.get<uint32_t>(), 255u)) / 255;
             r.skip(4); // (white: a tint)
             if (patch >= kSize) throw std::runtime_error("radiosity_runtime.bin: what glows is on no patch");
-            auto share = [&](size_t k2) { return float(c[k2]) * float(c[k2]) / 65025 * much; };
-            s.glows.push_back({uint16_t(patch), of->second, {share(0), share(1), share(2)}});
+            auto square = [&](size_t k2) { return float(c[k2]) * float(c[k2]) / 65025; };
+            s.glows.push_back({uint16_t(patch), of->second, 4 * share * share, float(c[3]) / 16, {square(0), square(1), square(2)}});
         }
     }
     return s;
