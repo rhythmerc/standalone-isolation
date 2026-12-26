@@ -34,6 +34,7 @@ public:
     void pad(const Pad& pad);
     // Where she looks and walks, when that is ours to say.
     void head(const LiveHead& head);
+    void jump(const std::string& level, const std::string& start); // a level begun anew at one of its starts (levels.h), on a copy of the saves
     void pace(double frames); // so many of the game's frames a second, at most
 
 private:

@@ -76,17 +76,18 @@ static const char* called(void* me) { (void)me; return "Player"; }
 static const char* empty(void* me) { (void)me; return ""; }
 
 // ISteamRemoteStorage (version 012): the game's saves, files in one folder.
-static char saves[3000];
+static char own_saves[3000], jump_saves[3008]; // (the second: standin_saves_aside)
+static const char* _Atomic saves = own_saves;
 static void make_folders(char* path) {
     for (char* p = path + 1; *p; p++) if (*p == '/') { *p = 0; mkdir(path, 0700); *p = '/'; }
     mkdir(path, 0700);
 }
 static void find_saves(void) {
     const char* given = getenv("ISO_SAVES"), *data = getenv("XDG_DATA_HOME"), *home = getenv("HOME");
-    if (given) snprintf(saves, sizeof saves, "%s", given);
-    else if (data && *data) snprintf(saves, sizeof saves, "%s/standalone-isolation/saves", data);
-    else snprintf(saves, sizeof saves, "%s/.local/share/standalone-isolation/saves", home ? home : ".");
-    make_folders(saves);
+    if (given) snprintf(own_saves, sizeof own_saves, "%s", given);
+    else if (data && *data) snprintf(own_saves, sizeof own_saves, "%s/standalone-isolation/saves", data);
+    else snprintf(own_saves, sizeof own_saves, "%s/.local/share/standalone-isolation/saves", home ? home : ".");
+    make_folders(own_saves);
 }
 // A name is one file in the folder: '/', '%', control characters and a first '.' are written as %XX.
 static bool place(char path[4096], const char* name, const char* end) {
@@ -98,6 +99,38 @@ static bool place(char path[4096], const char* name, const char* end) {
         n += snprintf(path + n, 4096 - (size_t)n, *p == '/' || *p == '%' || (unsigned char)*p < 32 || (p == name && *p == '.') ? "%%%02X" : "%c", (unsigned char)*p);
     snprintf(path + n, 4096 - (size_t)n, "%s", end);
     return true;
+}
+// From now on a copy of the saves is used, made anew the first time, and they themselves are left as they are until the game is started again. 1: so it is.
+static bool copy_file(const char* from, const char* to) {
+    char some[65536];
+    const int in = open(from, O_RDONLY | O_CLOEXEC), out = in < 0 ? -1 : open(to, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    ssize_t n = -1;
+    if (out >= 0) while ((n = read(in, some, sizeof some)) > 0) if (write(out, some, (size_t)n) != n) { n = -1; break; }
+    if (in >= 0) close(in);
+    return out >= 0 && close(out) == 0 && n == 0;
+}
+static int a_save(const struct dirent* e);
+OUT int standin_saves_aside(void) {
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    char from[4096], to[4096];
+    if (!place(from, "x", "")) return 0;
+    pthread_mutex_lock(&lock);
+    int good = saves == jump_saves;
+    if (!good) {
+        snprintf(jump_saves, sizeof jump_saves, "%s.jump", own_saves);
+        mkdir(jump_saves, 0700);
+        struct dirent** all;
+        int n = scandir(jump_saves, &all, a_save, NULL); // (what an earlier one left)
+        good = n >= 0;
+        for (int i = 0; i < n; i++) snprintf(to, sizeof to, "%s/%s", jump_saves, all[i]->d_name), good &= unlink(to) == 0, free(all[i]);
+        if (n >= 0) free(all);
+        n = scandir(own_saves, &all, a_save, NULL), good &= n >= 0;
+        for (int i = 0; i < n; i++) snprintf(from, sizeof from, "%s/%s", own_saves, all[i]->d_name), snprintf(to, sizeof to, "%s/%s", jump_saves, all[i]->d_name), good = good && copy_file(from, to), free(all[i]);
+        if (n >= 0) free(all);
+        if (good) saves = jump_saves;
+    }
+    pthread_mutex_unlock(&lock);
+    return good;
 }
 static bool file_write(void* me, const char* name, const void* data, int32_t size) { // whole or not at all
     (void)me;

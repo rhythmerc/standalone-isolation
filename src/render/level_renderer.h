@@ -34,7 +34,7 @@ struct Views {
 };
 
 enum class Reflections { Off, AsGame, InRoom }; // the rooms' cubes: none, as if far away (the game's way), as if on the room's walls
-struct Look { float exposure = 5.6f, ambient = 0.02f; bool graded = true; bool srgb_target = false, albedo = false, depth_in_alpha = false; float bias = 0; Reflections reflections = Reflections::InRoom; float bounce = 1, bounce_ambient = 0, glow = 0.2f; }; // (exposure: render/grade.h's Exposure; graded: the game's curve and colours, else a plain curve; glow: how much what is to be used or taken glows now; depth_in_alpha, bias: temporal.h's; bounce: how strong the light that goes round is, 0 none; the ambient beside it)
+struct Look { float exposure = 5.6f, ambient = 0.02f; bool graded = true; bool srgb_target = false, albedo = false, depth_in_alpha = false; float bias = 0; Reflections reflections = Reflections::InRoom; float bounce = 1, bounce_ambient = 0, cue = 0, glow = 0.2f; }; // (exposure: render/grade.h's Exposure; graded: the game's curve and colours, else a plain curve; glow: how much what is to be used or taken glows now; depth_in_alpha, bias: temporal.h's; bounce: how strong the light that goes round is, 0 none; the ambient beside it)
 
 struct Culling { bool occlusion = true, lods = true, faces = true; float lod_scale = 1; float smallest = 0.002f; int lamps = 48; }; // smallest: a thing's radius, of how far off it is, that is still drawn (that: about a pixel or two); lamps: that light a cell of the grid
 
@@ -107,7 +107,7 @@ public:
     bool own_hands = true; // else the hands the game itself shows of her are drawn with own_body
     bool scene_hands = false; // a scene has her: her hands are on her arms, as the game moves them, not the player's
     // A thing of the level's drawn elsewhere than the game has it, and how opaque (0: not at all); by its placement. The game's is not shown.
-    struct Elsewhere { int place = -1; float rows[12]; float opacity = 1; bool glows = false, carried = false, worn = false; }; // (glows: blue, as something to be taken; carried: by the hand that has the torch; worn: on her head, and no lamp has its shadow)
+    struct Elsewhere { int place = -1; float rows[12]; float opacity = 1; bool glows = false, carried = false, worn = false, cued = false; }; // (cued: blue and from afar, by Look::cue and cue_at; glows: blue, as something to be taken; carried: by the hand that has the torch; worn: on her head, and no lamp has its shadow)
     std::vector<Elsewhere> elsewhere;
     // The placements that are what she wears on her head, if she does and it is shown; `eye`: the game's.
     std::vector<int> helmets(const gr::Vec3& eye) const;
@@ -141,8 +141,13 @@ public:
     struct Button { int place; gr::Vec3 at, out; float radius; float in = 0, glow = 0; };
     std::vector<Button>& buttons() { return buttons_; }
     // The levers that a hand pulls (viewer/lever.h): what moves of each, and the middle of its hinge; side: along the bar; out: towards who pulls it.
-    struct Pull { std::vector<int> places; gr::Vec3 hinge, side, up, out; };
+    struct Pull { std::vector<int> places; gr::Vec3 hinge, side, up, out; std::vector<int> doors; }; // doors: which of doors() it lets go
     const std::vector<Pull>& levers() const { return levers_; }
+    // The suit lockers' doors (viewer/swing.h): what moves of each; from its hinge, at half its height, to its latches; along: from there to its free edge; in: into the locker.
+    struct Door { std::vector<int> places; gr::Vec3 hinge, latch, up, along, in; float way = 1; };
+    const std::vector<Door>& doors() const { return doors_; }
+    bool has_suit(const Door& door) const; // there is one in it now
+    float cue_at[4] = {}; // what is cued shines only about there, fading out so far off (metres; 0: all of it)
     double try_stop = 0;      // (and they are stopped so many seconds after it; 0: they are not)
     double try_particles = 0; // (of a level that is not live: its systems of particles, as they are so many seconds after their start; 0: none)
     bool own_body = true; // the running game's player: her own body drawn, too
@@ -209,7 +214,7 @@ private:
     std::map<int, Particles> particles_;    // by renderable: those that can be drawn
     std::map<uint64_t, Emitter> emitters_;  // those that are on, by the game's object
     SDL_GPUBuffer* seeds_ = nullptr;        // each particle's own number, the same for all systems
-    struct Visor { int place; SDL_GPUBuffer *corners, *indices; Uint32 count; SDL_GPUTexture* pictures[5]; float often, drops; }; // visor.cpp; pictures: by visor.frag's bindings, the third the frame's
+    struct Visor { int place; SDL_GPUBuffer *corners, *indices; Uint32 count; SDL_GPUTexture* pictures[5]; float often, drops; bool black = false; }; // visor.cpp; black: no glass, but what closes the helmet below; pictures: by visor.frag's bindings, the third the frame's
     struct VisorNumbers { float rows[12], grid[4]; int32_t cells[4]; float around[4], look[4]; }; // visor.glsl's
     void round_of(float (&to)[4], uint64_t name, const gr::Vec3& at, bool wants);
     std::vector<int> helmets_; // of places_
@@ -295,6 +300,8 @@ private:
     std::vector<bool> of_phone_; // by placement: a part of an emergency phone, or of a lever: what a hand is for
     std::vector<Loose> loose_;
     std::vector<Pull> levers_;
+    std::vector<Door> doors_;
+    std::vector<int> suits_; // of places_: those that hang in lockers
     struct Shape { Uint32 point = 0, index = 0, count = 0; };
     std::vector<Shape> solids_;         // by submesh: what of the two below is its
     std::vector<std::array<int16_t, 3>> solid_points_; // 32767: half the submesh's box from its middle

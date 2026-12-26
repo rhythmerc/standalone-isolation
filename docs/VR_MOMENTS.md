@@ -8,7 +8,7 @@ together later.
 | Waking in the pod | First level (`bsp_torrens`), the opening | The camera is moved by a first-person animation: it lies, turns and sits up by itself, uncomfortable to wear | Built (`viewer/blink.h`, `viewer/moments.h`): the first look is kept, still, with the head free, until the glass has come to rest (15 s); the eyes shut; the game goes through the rest 8 times as fast in the dark; they open as she stands. Her body and hands are not shown in it. It comes out of black over 1.5 s; the blink takes half a second, as where she will stand is known: the eyes open there while the game still hurries, and its interface is shown when it is done. The panel's Moving tab has the game's own way |
 | Menus and films | Everywhere | A flat screen that hangs in the room; over the world it has no depth of its own, and what is behind it can be nearer than it is | Baseline: 2.4 m ahead, 62 degrees across, comes round when one has turned away. Prompts and subtitles may want to be nearer the middle |
 | Any camera turn that is not the head's | Everywhere | The game's camera is taken whole, so the stick's pitch and an animation's roll tilt the world | Gone while the player has control: the view is ours, level. Scripted cameras are still taken whole |
-| Getting dressed | First level, the locker with her name on it in the crew's room, (31.1, 9.0) | The same: the camera is animated | Built, not yet seen working: her own eyes are kept as the locker opens, they shut once its door rests (or after 3 s), and open as she stands there dressed. Opening it by hand would go well with it |
+| Getting dressed | First level, the locker with her name on it in the crew's room, (31.1, 9.0) | The same: the camera is animated | Built: her own eyes and the player's hands are kept as the locker opens, they shut once its door rests (or after 3 s), and open as she stands there dressed. Opening it by hand would go well with it |
 | What can be used | Everywhere | What the eyes look at glows, has its prompt in the middle of the picture, and gets the button | Built: the main hand (the right) points at it instead. Orange: point, and press A. Blue: take it with a grip (`viewer/glow.h`: all of its light at once, then down to half and back every 1.6 s for as long as the hand points; for orange a faint ray goes from the hand to it, a layer of its own over the eyes; blue has none, it was in the way). Our choice of it (`own_view.c`) is one the game's own rays from her eyes meet too, within its 2.5 m: nothing through a wall or from across the room, which once begun left her without hands and with the stick on the camera. What the game has nothing glow of (cupboards that can be searched, some terminals) our renderer lights (`light_up`). Run in the original game on the PC: from afar nothing is chosen, close by the cupboard is. The prompt is over that hand, her health under the other. What takes her card has neither glow, prompt nor button: the card is the only way |
 | The card | First level: the sign-in console by her locker. Every level: the emergency phones the game is saved at | A button starts an animation | Built (`viewer/card.h`), the console tried on the headset, the phones not yet: near a slot the card waits beside it, seen through; pointed at (within 18 degrees, no loose thing being straighter) it glows and a grip brings it to the hand, as with loose things; gripped it is solid, its handle in the fist wherever it was taken, and free; within 4 cm of the slot and about straight it is drawn onto the slot's line, and only what the hand does along that counts, with a light buzz; 7 cm out or 10 cm aside it is free again; let go it goes back. In whole (15 cm), the game's button is pressed for her and her own eyes are kept while its animation runs. It flies there from her chest, just behind what one sees, and back there when done or left behind. With cards by hand switched off, the button works as in the game |
 | The shower | First level, a few rooms in | The water was not drawn; a button and an animation worked it | Built: the water is drawn (docs/RENDERER.md, "Particles"), and the button is pressed with a finger ("Buttons" below) |
@@ -55,10 +55,11 @@ drop 0.36 m to the floor. Once she has been still for a quarter of a second (or 
 
 ## The helmet
 
-`viewer/helmet.h`. A helmet fixed to the eyes is a frame on a picture; this one is a thing her head is in. It keeps its own place in the room: the head turns 2 degrees or moves
-6 mm in it freely, and past that it is taken along, 0.055 s behind and never more than 6 degrees or 14 mm off. Both turn about the neck. A turn by the stick turns the room, so it
-is not felt in it. Its parts (`LevelRenderer::helmets`: placements named `HELMETS\`, not an NPC's, within 0.6 m of the game's eye) are where the game has them before its own camera,
-its breathing in it, and are gone as the game hides them. No lamp has their shadow: they would be in the way of all light. Gas masks go the same way. The numbers are by reckoning, not yet tried on a head.
+It is fixed to the head. For a while it had a little freedom of its own (2 degrees, 6 mm, then taken along); that did not feel right in the headset. Its parts
+(`LevelRenderer::helmets`: placements named `HELMETS\`, not an NPC's, within 0.6 m of the game's eye) are where the game has them before its own camera as nothing shakes that: its animations and its
+breathing (2 mm) are left out. They are gone as the game hides them. No lamp has their shadow: they would be in the way of all light. Gas masks go the same way.
+
+A suit's helmet is open at the neck, 52 degrees below straight ahead, and a headset sees past that. It is closed with black there, along the edge as the eyes see it (`render/visor.cpp`).
 
 ## The documents
 
@@ -99,12 +100,20 @@ Most of them are in no file of the level: the game makes them as it goes. The re
 
 ## Levers
 
-A lever's bar shines blue when a hand is at it (15 cm) or points at it from no farther than 90 cm, and a grip takes it from there. It goes with the hand about its hinge, with a tick every 15 degrees;
+A lever's bar shines blue all the while it can be used (see What has to be found). A hand at it (15 cm), or one that points at it from no farther than 90 cm, takes it with a grip. It goes with the hand about its hinge, with a tick every 15 degrees;
 the hand is seen round the bar wherever the real one is. Let go of early it goes back by itself. At its end the hand feels it, and the game is told that the thing was used (`src/viewer/lever.h`).
 
-The lockers for a space suit have one: CLOSE at the top, OPEN at the bottom. The game's own go at it (a camera of its own for 4.5 seconds as she gets out of the suit, 13 and more as she gets into
+The lockers for a space suit have one: CLOSE at the top, OPEN at the bottom. Getting out of a suit takes two steps, as it does in the game's own animation: the lever down lets go the door on the side where no suit hangs, which springs
+ajar by 3 degrees, the middle of its free edge shining, as it has no handle; and that is swung open, taken anywhere along that edge (`src/viewer/swing.h`). It goes with the hand and swings on with the speed it had when it is let go: thrown, all the way to its stop. Past 46 degrees, once it has slowed down (1.6 s at most), the game is told. Whoever walks off (3.5 m)
+finds both as they were. Getting into one is the lever alone still: not reached yet. The game's own go at it (a camera of its own for 4.5 seconds as she gets out of the suit, 13 and more as she gets into
 one; black; and she stands there) is not seen: the eyes shut as the lever is down, the game hurries through it, and they open 0.9 seconds later,
 once she stands before it again (she is herself 0.8 seconds before that, over a floor she has not come to yet, and in the black). The locker cannot be used again after that, so its lever is at rest.
+
+## What has to be found
+
+What the way on hangs on, and is worked by hand, shines from afar and not only when a hand points at it (`viewer/glow.h`, `Cue`): in the colour of what it is, a third of its light with a slow beat across the room,
+brighter from 1.6 m of a hand on, full at 30 cm, and never out until it is taken. Only the part to take shines: a handle, not its door; where there is none, a soft spot at the middle of the edge to pull. The game says what can be used up to 6 m off. So far: the suit
+lockers' lever and door. For whatever comes next (levers, braces, wheels, handles) this is the rule. What there is a choice of (loose things, what is only looked at) glows when pointed at, as before.
 
 ## How a thing sits in the hand
 
@@ -150,7 +159,7 @@ missions that come back here later). Nothing past the first room has been played
 | Panels to cut | not counted | A tool, traced with the stick | Later, with the tool itself: the hand draws the line |
 | Containers | 9 | Held button, an animation | Orange at first; then as a locker's door |
 | Places to hide | 1 as it starts | Animation, a camera held inside, breath held | The hiding lockers' design (agreed); under desks the head goes in by itself |
-| Suit lockers | 4, two in the first room | An animation | Blue: their lever (see Levers) |
+| Suit lockers | 4, two in the first room | An animation | Blue: their lever, then their door (see Levers) |
 | Recorders, ID tags, blueprints | 5, 2, 4 | A button | Blue, brought to the eyes or simply kept; then as now |
 | Emergency phones, terminals | 8, 4 | | Built, as in the first level |
 
@@ -173,3 +182,9 @@ the body for each. This is the largest piece.
 | Water that lies there (53) | 17 | 1 |
 
 (What is placed is not all shown: marks, for one, wait for something to happen.) Fog and shafts of light are drawn since: RENDERER.md, "Fog and beams of light".
+
+## Beginning at a level
+
+The debug panel's Levels tab (`src/viewer/levels.h`, `tools/recomp/runtime/jump.c`): those levels that are on the headset, each at a start its developers left in it. "With its opening scene" off: the scene runs all the
+same, faster and behind shut eyes, until she is herself, so that what it does to the game is done. A film in it is ended the game's own way, A held for the player. The game saves at such a start, so from the first jump on it is given a copy of the saves (`<saves>.jump`), and the
+real ones are left as they are until the app is started again. The level begins at its first checkpoint, and as soon as its starts are there the one asked for is chosen, as the game's own menu for them does.

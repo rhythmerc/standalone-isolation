@@ -11,6 +11,7 @@
 #include <SDL3/SDL.h>
 
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace iso {
@@ -21,10 +22,9 @@ struct Display {
     int msaa = 1;
     bool taa = true;
     float fall = 12, blend = 0.1f; // TemporalOptions'
-    float scale = 1.3f;              // of the size the headset recommends, a side; with dynamic, at most
+    float scale = 1.2f;              // of the size the headset recommends, a side; with dynamic, at most (1.2 is enough to the eye; 1.3 cost 7% more)
     bool dynamic = true;             // smaller when the GPU is short of time (render/dynamic_resolution.h)
     bool upscale = true;             // what is shown stays that size then, TAA filling it from the smaller frames (else it is stretched)
-    float enlarge = 1.5f;            // but at most this much larger a side than what is drawn, 0: however much (viewer.cpp's shown_side): filling all of it cost a third of a Quest's frame
     float least = 0.5f;              // never below this
     Sharpening sharpening = Sharpening::Off;
     float rcas = 0.5f;       // its strength, 0..1
@@ -53,11 +53,17 @@ public:
     DebugPanel& operator=(const DebugPanel&) = delete;
 
     struct Pointer { bool on = false, pressed = false; float u = 0, v = 0; }; // (from the panel's top left, 0..1)
-    struct Facts { std::string times; int width = 0, height = 0; std::vector<int> msaa, rates; bool qsr = false, half_rate = true; float now = 1; }; // now: the scale drawn at; width, height: an eye's at scale 1
+    struct Facts { std::string times; int width = 0, height = 0; std::vector<int> msaa, rates; bool qsr = false, half_rate = true; float now = 1; std::vector<int> starts; }; // now: the scale drawn at; width, height: an eye's at scale 1; starts: those of kLevelStarts there are
     // Draws into the renderer's target, w x h. True: `display` changed.
     bool draw(Display& display, const Facts& facts, const Pointer& pointer, int w, int h, float dt);
 
+    // A level that was just chosen, of kLevelStarts, once; -1: none. And whether its opening scene is to be seen.
+    int jump() { return std::exchange(jump_, -1); }
+    bool with_intro() const { return intro_; }
+
 private:
+    int jump_ = -1;
+    bool intro_ = true;
     SDL_Renderer* renderer_;
     int tab_ = 0;     // the picture, the light, moving
     float scale_ = 0; // the resolution's slider while it is held (0: not)

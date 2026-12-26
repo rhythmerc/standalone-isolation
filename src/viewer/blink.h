@@ -14,7 +14,7 @@ public:
     static constexpr float kMost = 15;                               // seconds in the dark: then the eyes open on whatever there is
 
     // The film's first look has come.
-    void hold() { if (state_ == Open) state_ = Held, since_ = 0; }
+    void hold(float most = kMost) { if (state_ == Open) state_ = Held, since_ = 0, most_ = most; }
     // What it was kept for is done.
     void close() { if (state_ == Held) state_ = Closing, since_ = 0; }
     // The eyes may open before the game is done, as where she will be is known (else when it is).
@@ -24,12 +24,12 @@ public:
         since_ += dt;
         const State before = state_;
         if (state_ == Dark || hurries_) hurried_ += dt;
-        if (own || hurried_ > kMost) hurries_ = false;
+        if (own || hurried_ > most_) hurries_ = false;
         if (own && state_ != Open && state_ != Opening) { // (control has come: in the dark, or with no blink before it)
             if (state_ == Held) state_ = Open;
         }
         if (state_ == Closing && since_ >= kClose) state_ = Dark, since_ = 0, hurries_ = !own, hurried_ = 0;
-        else if (state_ == Dark && since_ >= (early_ || !hurries_ ? kBlack : kMost)) state_ = Opening, since_ = 0;
+        else if (state_ == Dark && since_ >= (early_ || !hurries_ ? kBlack : most_)) state_ = Opening, since_ = 0;
         else if (state_ == Opening && since_ >= kOpen) state_ = Open;
         return state_ != before && (state_ == Opening || (before == Held && state_ == Open));
     }
@@ -45,7 +45,7 @@ public:
 
 private:
     State state_ = Open;
-    float since_ = 0, hurried_ = 0;
+    float since_ = 0, hurried_ = 0, most_ = kMost;
     bool hurries_ = false, early_ = false;
 };
 

@@ -544,7 +544,8 @@ static int shows_ours(void) {
 }
 
 // What of the interface is shown at her hands: drawn into the strips instead of where the game has it, by its own means, so that it fades as
-// ever. Known by its texture's size, and by a corner of it being where it is known to be: containers' rows are as large as the health.
+// ever. Known by where it is drawn and how large it is there. Its texture only has the same rows: the game has these from a pool, and gives
+// a wider one when those of its size are taken (the health in one of 512 every fifth frame or so, in the second level); containers' rows are as large as the health.
 typedef struct { int wide, high, left, top, to; } AtHand; // left, top: in the game's window; to: where in the strip
 static const AtHand at_hands[] = {{736, 64, 658, 642, 0}, {480, 64, 138, 959, 960}}; // the prompt with its button; the health
 // Whether it covers their corner is asked of each draw anew: the game has its small textures from a pool, so one that held the health holds
@@ -561,7 +562,7 @@ static int covers(const Program* p, const AtHand* a) {
         static int times;
         float* const last = said[a != at_hands];
         if ((last[0] != x || last[1] != y) && times++ < 40) last[0] = x, last[1] = y, SAY("%dx%d drawn at %.1f %.1f, %.1f x %.1f\n", a->wide, a->high, (double)x, (double)y, (double)wide, (double)high);
-        return x < (float)a->left + 6 && x + wide > (float)a->left + 2 && y < (float)a->top + 6 && y + high > (float)a->top + 2;
+        return x > (float)a->left - 6 && x < (float)a->left + 6 && y > (float)a->top - 6 && y < (float)a->top + 6 && wide > 0.85f * (float)a->wide && wide < (float)a->wide + 2 && high > 0.7f * (float)a->high && high < (float)a->high + 2;
     }
     return 0;
 }
@@ -570,7 +571,7 @@ static const AtHand* at_hand(void) {
     if (strip) for (int i = 0; i < p->uniform_count; i++) if (p->uniforms[i].set == 1 && p->uniforms[i].whole >= 0 && p->uniforms[i].whole < UNITS && bound_texture[p->uniforms[i].whole]) {
         const Texture* t = texture_of(bound_texture[p->uniforms[i].whole]);
         if (t->of) t = texture_of(t->of);
-        for (unsigned k = 0; t->target && k < sizeof at_hands / sizeof *at_hands; k++) if (t->width == at_hands[k].wide && t->height == at_hands[k].high) return covers(p, &at_hands[k]) ? &at_hands[k] : NULL;
+        for (unsigned k = 0; t->target && k < sizeof at_hands / sizeof *at_hands; k++) if (t->width >= at_hands[k].wide && t->height == at_hands[k].high && covers(p, &at_hands[k])) return &at_hands[k];
     }
     return NULL;
 }

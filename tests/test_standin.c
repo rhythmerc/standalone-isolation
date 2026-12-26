@@ -37,5 +37,15 @@ int main(int argc, char** argv) {
     CHECK((f = fopen(odd, "r")) != NULL);
     if (f) fclose(f);
     CHECK(SLOT(s, 3, Name)(s, "a") && !SLOT(s, 3, Name)(s, "a") && SLOT(s, 15, int32_t (*)(void*))(s) == 1 && !SLOT(s, 0, Write)(s, "", "x", 1));
+    // A jump to another level (standin_saves_aside): the saves are all there, and what is written then does not reach them.
+    char aside[8192];
+    CHECK(SLOT(s, 0, Write)(s, "a", "real", 4) && ((int (*)(void))dlsym(lib, "standin_saves_aside"))() == 1);
+    CHECK(SLOT(s, 15, int32_t (*)(void*))(s) == 2 && SLOT(s, 1, Read)(s, "a", back, 16) == 4 && !memcmp(back, "real", 4));
+    CHECK(SLOT(s, 0, Write)(s, "a", "jumped", 6) && SLOT(s, 3, Name)(s, "b/../../%x") && ((int (*)(void))dlsym(lib, "standin_saves_aside"))() == 1 && SLOT(s, 12, int32_t (*)(void*, const char*))(s, "a") == 6);
+    snprintf(aside, sizeof aside, "%s/a", saves);
+    CHECK((f = fopen(aside, "r")) != NULL && fread(back, 1, 16, f) == 4 && !memcmp(back, "real", 4));
+    if (f) fclose(f);
+    CHECK((f = fopen(odd, "r")) != NULL);
+    if (f) fclose(f);
     return puts(wrong ? "stand-in: wrong" : "stand-in: all right"), wrong != 0;
 }

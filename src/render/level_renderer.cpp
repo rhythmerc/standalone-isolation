@@ -802,6 +802,54 @@ void LevelRenderer::find_levers(const Level& level) {
         of->places.push_back(int(i));
         of_phone_[i] = true; // (as the phones: blue for a hand, never the game's orange)
     }
+    // And their doors, one to either side of a lever: a shell with the hinge at its own place and two latches at its free edge, and what goes with it (panes, lamps).
+    const auto of_locker = [&](size_t i) {
+        const Placement& p = level.placements[i];
+        return p.count > 0 && level.renderables[size_t(p.first)].model >= 0 && !places_[i].parts.empty() && level.submeshes[size_t(level.renderables[size_t(p.first)].model)].model.find("SUITCUPBOARD_DISPLAY") != std::string::npos;
+    };
+    std::vector<int> pieces;
+    if (!levers_.empty()) for (size_t i = 0; i < level.placements.size(); i++) if (of_locker(i)) pieces.push_back(int(i));
+    std::set<int> shells;
+    for (const int i : pieces) {
+        gr::Vec3 low, high;
+        if (!box_of({i}, low, high) || std::abs(low.y + 0.963f) > 0.02f || std::abs(high.y - 0.963f) > 0.02f || std::abs(high.x - low.x - 0.932f) > 0.02f) continue;
+        const float* r = places_[size_t(i)].rows;
+        Door d;
+        d.places = {i}, d.hinge = {r[3], r[7], r[11]}, d.up = gr::normalize({r[1], r[5], r[9]}), d.in = gr::normalize({r[2], r[6], r[10]});
+        d.along = gr::normalize({r[0], r[4], r[8]}) * (high.x > -low.x ? 1.0f : -1.0f);
+        d.latch = d.along * (std::max(high.x, -low.x) - 0.055f) + d.in * (low.z + 0.03f);
+        d.way = gr::dot(gr::cross(d.up, d.along), d.in) < 0 ? 1.0f : -1.0f;
+        Pull* of = nullptr;
+        for (Pull& l : levers_) if (gr::length(l.hinge - d.hinge) < 1.6f && (!of || gr::length(l.hinge - d.hinge) < gr::length(of->hinge - d.hinge))) of = &l;
+        if (!of) continue;
+        shells.insert(i), of->doors.push_back(int(doors_.size())), doors_.push_back(std::move(d));
+    }
+    for (Door& d : doors_) for (const int i : pieces) {
+        gr::Vec3 low, high;
+        if (shells.count(i) || !box_of({i}, low, high) || high.y - low.y > 1.8f) continue;
+        const float* r = places_[size_t(i)].rows;
+        gr::Vec3 middle{r[3], r[7], r[11]};
+        const float c[3] = {(low.x + high.x) / 2, (low.y + high.y) / 2, (low.z + high.z) / 2};
+        for (int k = 0; k < 3; k++) middle = middle + gr::normalize({r[k], r[4 + k], r[8 + k]}) * c[k];
+        middle = middle - d.hinge;
+        const float x = gr::dot(middle, d.along), y = gr::dot(middle, d.up), z = gr::dot(middle, d.in);
+        if (x > 0 && x < 0.9f && std::abs(y) < 0.2f && z > -0.62f && z < 0) d.places.push_back(i);
+    }
+    if (!doors_.empty()) for (size_t i = 0; i < level.placements.size(); i++) {
+        const Placement& p = level.placements[i];
+        if (p.count <= 0 || level.renderables[size_t(p.first)].model < 0) continue;
+        const std::string& model = level.submeshes[size_t(level.renderables[size_t(p.first)].model)].model;
+        if (model.find("SPACESUIT", model.rfind('\\') + 1) != model.npos && model.find("HELMETS\\") == model.npos) suits_.push_back(int(i));
+    }
+}
+
+bool LevelRenderer::has_suit(const Door& d) const {
+    for (const int i : suits_) if (const Place& p = places_[size_t(i)]; p.shown) {
+        const gr::Vec3 at = gr::Vec3{p.rows[3], p.rows[7], p.rows[11]} - d.hinge;
+        const float x = gr::dot(at, d.along), z = gr::dot(at, d.in);
+        if (x > 0.1f && x < 0.85f && z > -0.5f && z < 0.7f && std::abs(at.y) < 2) return true;
+    }
+    return false;
 }
 
 // What the game makes as it goes has no placement in the level's files: what she can take along (parts to make things of, first of all).
@@ -1647,7 +1695,7 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
             Part p = parts_[size_t(k)];
             if (p.group >= 0 && p.from > 0) continue; // (its nearest shape)
             std::copy_n(e.rows, 12, p.instance.rows);
-            p.instance.room = room_of(p.instance.room) + (e.glows ? 2 * kGlows : 0);
+            p.instance.room = room_of(p.instance.room) + (e.cued ? 4 * kGlows : e.glows ? 2 * kGlows : 0);
             put(p);
             if (!in_view(p.center, p.half, p.radius)) continue;
             int as = p.other >= 0 ? p.other : batch_surface_[size_t(k)];
@@ -1779,7 +1827,7 @@ DrawStats LevelRenderer::draw(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass
     stats.cull_ms = cull_ms_;
     look_ = look;
     if (drawn_.empty()) return stats;
-    struct { float eye[2][4]; float grid[4]; Sint32 size[4]; float look[4], round[4], button[4]; } frame{};
+    struct { float eye[2][4]; float grid[4]; Sint32 size[4]; float look[4], round[4], button[4], cue[4]; } frame{};
     for (int v = 0; v < 2; v++) { const gr::Vec3 e = views.eye[v < views.count ? v : 0]; frame.eye[v][0] = e.x; frame.eye[v][1] = e.y; frame.eye[v][2] = e.z; }
     frame.eye[0][3] = look.bias; frame.eye[1][3] = look.depth_in_alpha;
     std::copy_n(grid_, 4, frame.grid);
@@ -1788,6 +1836,7 @@ DrawStats LevelRenderer::draw(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass
     frame.look[0] = look.exposure; frame.look[1] = look.ambient; frame.look[2] = look.srgb_target; frame.look[3] = look.albedo;
     frame.round[0] = bounce_ ? look.bounce * BounceLight::kOnSurfaces : 0; frame.round[1] = look.bounce_ambient; frame.round[2] = shadows.filter ? 1.0f : 0.0f; frame.round[3] = look.glow;
     for (const Button& b : buttons_) frame.button[0] = std::max(frame.button[0], b.glow);
+    std::copy_n(cue_at, 4, frame.cue), frame.button[1] = look.cue;
     const gr::Mat4 matrices[2] = {views.view_proj[0], views.view_proj[views.count > 1 ? 1 : 0]};
     SDL_PushGPUVertexUniformData(cmd, 0, matrices, sizeof matrices);
     SDL_PushGPUFragmentUniformData(cmd, 0, &frame, sizeof frame);

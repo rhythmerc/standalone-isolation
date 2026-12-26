@@ -1,4 +1,5 @@
 #include "viewer/debug_panel.h"
+#include "viewer/levels.h"
 
 #include <imgui.h>
 #include <imgui_impl_sdlrenderer3.h>
@@ -10,7 +11,7 @@
 namespace iso {
 
 std::vector<std::string> Display::options() const {
-    std::vector<std::string> all = {"--msaa", std::to_string(msaa), taa ? "--taa" : "--no-taa", upscale ? "--upscale" : "--no-upscale", "--enlarge", std::to_string(enlarge), "--taa-fall", std::to_string(fall), "--taa-blend", std::to_string(blend), "--eye-scale", std::to_string(scale), dynamic ? "--dynamic" : "--no-dynamic", "--dynamic-least", std::to_string(least),
+    std::vector<std::string> all = {"--msaa", std::to_string(msaa), taa ? "--taa" : "--no-taa", upscale ? "--upscale" : "--no-upscale", "--taa-fall", std::to_string(fall), "--taa-blend", std::to_string(blend), "--eye-scale", std::to_string(scale), dynamic ? "--dynamic" : "--no-dynamic", "--dynamic-least", std::to_string(least),
             "--sharpen", sharpening == Sharpening::Rcas ? "rcas" : sharpening == Sharpening::Qsr ? "qsr" : "off", "--rcas", std::to_string(rcas), qsr_quality ? "--qsr-quality" : "--qsr-fast",
             space_warp ? "--space-warp" : "--no-space-warp", "--foveation", std::to_string(foveation), "--grade", graded ? "game" : "plain", "--reflections", reflections == 0 ? "off" : reflections == 1 ? "game" : "room",
             "--particles", std::to_string(quality.particles), "--anisotropy", std::to_string(quality.anisotropy), "--cell-lamps", std::to_string(quality.lamps), "--lamp-map", std::to_string(quality.lamp_map), "--samples", std::to_string(quality.samples), "--smallest", std::to_string(quality.smallest), "--movement", quality.movement ? "whole" : "half", "--bounce", bounce ? "1" : "0", "--turn", comfort.snap ? "snap" : "smooth", "--turn-step", std::to_string(comfort.step), "--turn-speed", std::to_string(comfort.turn_speed), comfort.body ? "--body" : "--no-body", comfort.hands ? "--hands" : "--no-hands", comfort.blink ? "--blink" : "--no-blink", comfort.cards ? "--cards" : "--no-cards", comfort.things ? "--things" : "--no-things", "--hand-lean", std::to_string(comfort.hand_lean), "--hand-size", std::to_string(comfort.hand_size),
@@ -68,9 +69,9 @@ bool DebugPanel::draw(Display& d, const Facts& facts, const Pointer& pointer, in
     };
     ImGui::PushItemWidth(wide);
 
-    for (int n = 0; n < 4; n++) {
+    for (int n = 0; n < 5; n++) {
         ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(n == tab_ ? ImGuiCol_ButtonActive : ImGuiCol_FrameBg));
-        if (ImGui::Button(n == 0 ? "Picture" : n == 1 ? "Light" : n == 2 ? "Moving" : "Effects", {240, 0})) tab_ = n, scale_ = 0;
+        if (ImGui::Button(n == 0 ? "Picture" : n == 1 ? "Light" : n == 2 ? "Moving" : n == 3 ? "Effects" : "Levels", {232, 0})) tab_ = n, scale_ = 0;
         ImGui::PopStyleColor();
         ImGui::SameLine();
     }
@@ -87,12 +88,7 @@ bool DebugPanel::draw(Display& d, const Facts& facts, const Pointer& pointer, in
         row("TAA");
         ImGui::Checkbox("##taa", &d.taa);
         ImGui::BeginDisabled(!d.taa);
-        ImGui::SameLine(0, 36), ImGui::Checkbox("Upscale, at most", &d.upscale);
-        ImGui::BeginDisabled(!d.upscale);
-        ImGui::SameLine(0, 24);
-        for (float most : {1.2f, 1.5f, 0.0f}) if (choice(most == 0 ? "All the way" : most == 1.2f ? "1.2x" : "1.5x", d.enlarge == most)) d.enlarge = most;
-        ImGui::NewLine();
-        ImGui::EndDisabled();
+        ImGui::SameLine(0, 36), ImGui::Checkbox("Upscale", &d.upscale);
         row("  Sharpness");
         ImGui::SliderFloat("##fall", &d.fall, 0.5f, 20, "%.1f", ImGuiSliderFlags_AlwaysClamp);
         row("  New frame");
@@ -197,7 +193,7 @@ bool DebugPanel::draw(Display& d, const Facts& facts, const Pointer& pointer, in
             ImGui::SameLine(0, 36), ImGui::TextDisabled("%s", what);
         }
         ImGui::TextDisabled("Each off: what it costs. Bounce light, shadows and reflections are under Light.");
-    } else {
+    } else if (tab_ == 2) {
         row("Walk towards");
         ImGui::PushID("walk");
         for (int n = 0; n < 3; n++) if (choice(n == 0 ? "Head" : n == 1 ? "Off hand" : "Primary hand", d.comfort.walk_by == n)) d.comfort.walk_by = n;
@@ -232,6 +228,14 @@ bool DebugPanel::draw(Display& d, const Facts& facts, const Pointer& pointer, in
         ImGui::SliderFloat("##lean", &d.comfort.hand_lean, -10, 60, "%.0f degrees back", ImGuiSliderFlags_AlwaysClamp);
         row("Hand size");
         ImGui::SliderFloat("##size", &d.comfort.hand_size, 0.8f, 1.5f, "%.2f of the game's", ImGuiSliderFlags_AlwaysClamp);
+    }
+    if (tab_ == 4) {
+        ImGui::Checkbox("With its opening scene", &intro_);
+        ImGui::SameLine(0, 36), ImGui::TextDisabled(facts.starts.empty() ? "Only as the game runs." : "On a copy of the saves: not kept.");
+        for (size_t i = 0; i < facts.starts.size(); i++) {
+            if (i % 4) ImGui::SameLine();
+            if (ImGui::Button(kLevelStarts[facts.starts[i]].shown, {296, 0})) jump_ = facts.starts[i];
+        }
     }
     ImGui::SetCursorPosY(io.DisplaySize.y - 64); // (in one place, whatever is above)
     if (ImGui::Button("Defaults")) d = {}, scale_ = 0;

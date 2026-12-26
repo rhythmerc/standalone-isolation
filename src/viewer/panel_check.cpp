@@ -1,5 +1,6 @@
 // The headset's debug panel worked with a made-up pointer: each press must change what it should and nothing else.
 // panel_check [name]: also <name>-0.bmp to -3.bmp, its tabs.
+#include "viewer/levels.h"
 #include "viewer/debug_panel.h"
 
 #include <cstdio>
@@ -17,6 +18,7 @@ int main(int argc, char** argv) {
         Display d;
         DebugPanel::Facts facts;
         facts.width = 1680, facts.height = 1760, facts.msaa = {1, 2, 4}, facts.qsr = true, facts.rates = {72, 80, 90, 120};
+        for (int i = 0; i < int(std::size(kLevelStarts)); i++) facts.starts.push_back(i);
         int changes = 0;
         auto frame = [&](float x, float y, bool pressed) { changes += panel.draw(d, facts, {true, pressed, x / 1280, y / 720}, 1280, 720, 1 / 36.0f); };
         auto click = [&](float x, float y) { for (int i = 0; i < 9; i++) frame(x, y, i >= 3 && i < 6); };
@@ -30,7 +32,7 @@ int main(int argc, char** argv) {
             d = want;
         };
         frame(0, 700, false);
-        for (int tab = 0; tab < 4 && argc > 1; tab++) {
+        for (int tab = 0; tab < 5 && argc > 1; tab++) {
             click(130 + 250 * float(tab), 76);
             frame(0, 700, false);
             SDL_RenderPresent(renderer);
@@ -40,8 +42,6 @@ int main(int argc, char** argv) {
         d = {};
         expect("MSAA 4x", [](Display& w) { w.msaa = 4; }, [&] { click(518, 128); });
         expect("MSAA off", [](Display& w) { w.msaa = 1; }, [&] { click(279, 128); });
-        expect("enlarged as far as it goes", [](Display& w) { w.enlarge = 0; }, [&] { click(1010, 173); });
-        expect("enlarged 1.5 times at most", [](Display& w) { w.enlarge = 1.5f; }, [&] { click(870, 173); });
         expect("upscale off", [](Display& w) { w.upscale = false; }, [&] { click(350, 173); });
         expect("TAA off", [](Display& w) { w.taa = false; }, [&] { click(279, 173); });
         expect("TAA's sharpness, disabled", [](Display&) {}, [&] { click(700, 218); });
@@ -59,6 +59,10 @@ int main(int argc, char** argv) {
         expect("foveation medium", [](Display& w) { w.foveation = 2; }, [&] { click(533, 578); });
         expect("resolution, held: not yet", [](Display&) {}, [&] { for (int i = 0; i < 12; i++) frame(650 - float(i) * 40, 308, i >= 3); });
         expect("resolution, let go: 50%", [](Display& w) { w.scale = 0.5f; }, [&] { for (int i = 0; i < 3; i++) frame(210, 308, false); });
+        click(1090, 76), frame(0, 700, false);
+        expect("a level: no setting", [](Display&) {}, [&] { click(400, 173); });
+        if (panel.jump() != 1 || panel.jump() != -1 || !panel.with_intro()) std::printf("a level chosen WRONG\n"), wrong++;
+        click(130, 76);
         const int before = changes;
         expect("the pointer passing over", [](Display&) {}, [&] { for (int i = 0; i < 60; i++) frame(float(i) * 20, float(i) * 11, false); });
         wrong += changes != before;

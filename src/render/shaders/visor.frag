@@ -26,9 +26,11 @@ layout(set = 3, binding = 1) uniform Frame { vec4 drawn, one; }; // where in it 
 
 void main() {
     const highp vec2 at = gl_FragCoord.xy * one.xy * drawn.zw;
+    const bool black = look.w < 0.0; // (what closes the helmet below)
 #ifdef OVER
     if (v_depth * gl_FragCoord.w < textureLod(u_color, vec3(drawn.xy + at, float(v_view)), 0.0).a) discard;
 #endif
+    if (black) { o_color = vec4(0.0, 0.0, 0.0, 1.0); return; }
     const float edge = texture(t_dirt, v_uv.xy).r, bits = texture(t_small, v_uv.xy * look.w).r, drop = texture(t_drop, v_uv.xy * around.z).r * clamp(v_uv.z * 2.0, 0.0, 1.0);
     const float much = clamp(edge * (0.35 + 0.5 * bits) + 0.12 * v_uv.z * bits * bits, 0.0, 1.0);
 #ifdef OVER

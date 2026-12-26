@@ -10,6 +10,7 @@
 #include "viewer/glow.h"
 #include "viewer/lever.h"
 #include "viewer/screen.h"
+#include "viewer/swing.h"
 #include "viewer/things.h"
 #include "viewer/touch_button.h"
 #include "viewer/veil.h"
@@ -33,12 +34,21 @@ public:
         const bool own = frame.flags & LIVE_FIRST_PERSON;
         const std::string level = frame.level;
         terminal_ = frame.terminal;
+        eye_ = {frame.eye[0], frame.eye[1], frame.eye[2]};
         presses_ = frame.button && own, icon_ = {frame.button_at[0], frame.button_at[1], frame.button_at[2]};
         // Another level, or a save loaded: all of it anew. (Whatever is said of loads: she is in her pod only as the game begins.)
         const bool pod = !own && level.starts_with("Production/BSP_Torrens") && std::hypot(frame.eye[0] - 2.69f, frame.eye[1] - 8.02f, frame.eye[2] - 12.53f) < 0.03f;
         if (changes_) loads_ = frame.loads; // (the game makes her anew for that; it is no load)
         stands_there_ = own && frame.shade < 0.95f && frame.eye[1] - frame.body[1] > 0.5f, fades_ &= frame.shade > 0;
-        if (level != level_ || frame.loads != loads_ || (pod && woke_ && up_)) std::printf("moment: begun anew, load %u\n", frame.loads), begin(), level_ = level, loads_ = frame.loads;
+        if (level != level_ || frame.loads != loads_ || (pod && woke_ && up_)) {
+            std::printf("moment: begun anew, load %u\n", frame.loads);
+            const bool still = skips_ && level == level_; // (the level is there first, and then begins again at its start)
+            begin(), level_ = level, loads_ = frame.loads;
+            if (still || (!unseen_.empty() && level.starts_with(unseen_))) { // (its opening scene goes by behind shut eyes, faster: what it does to the game is done all the same)
+                woke_ = lay_ = keeps_ = skips_ = true, steady_ = 0, blink_.early(false), blink_.hold(60), blink_.close(), turned_ = 0, unseen_.clear();
+                std::printf("moment: its opening not seen\n");
+            }
+        }
         up_ |= own;
         std::copy_n(frame.pickups, LIVE_PICKUPS, near_her_.begin());
         veil_.scene(frame.shade, own, frame.body, frame.eye[1] - frame.body[1]);
@@ -74,7 +84,7 @@ public:
             std::printf("moment: into a vent, eyes shut\n");
         }
         was_first_ = own;
-        if (!blink_.holds() || changes_ || climbs_) return;
+        if (!blink_.holds() || changes_ || climbs_ || skips_) return;
         for (uint32_t i = 0; i < frame.changed; i++) if (const uint32_t what = lists.changed[i].first; blink_.state() == Blink::Held && !lies_) moving_ |= dressing_ ? what == kLocker[0] || what == kLocker[1] : what == kPodGlass;
         if (dressing_) return;
         // (however it goes: once she has sat up, or turned well away, there is nothing more to wait for)
@@ -87,6 +97,9 @@ public:
     // Once a frame; `own`: the game shows what her own eyes see. True: what is seen has changed at once.
     // `film`: there is no world to be seen.
     bool frame(float dt, bool own, bool film = false) {
+        film_shown_ = film;
+        if (skips_) steady_ = own && !film ? steady_ + dt : 0, own = steady_ > 2; // (she may be herself a moment before it begins, and before a film in it)
+        film &= !skips_;
         if (changes_ && own) own = stands_there_; // (she is herself a while before she is where she will stand, and the game's picture black for longer)
         if (film) { if ((film_ += dt) > 1) rise_ = -0.5f, rises_ = 0.8f; } // (after one the world comes out of the dark, once it has settled)
         else film_ = 0, rise_ += dt;
@@ -98,12 +111,12 @@ public:
         veil_.frame(dt, (woke_ && !up_) || keeps_ || fades_ || (blink_.state() != Blink::Open && !(lies_ && blink_.state() == Blink::Held)) || blink_.hurries());
         const Blink::State before = blink_.state();
         const bool cut = blink_.frame(dt, own);
-        if (before == Blink::Closing && blink_.state() == Blink::Dark && !dressing_ && !changes_ && !climbs_ && !lies_ && !own) stands_ = keeps_ = true;
+        if (before == Blink::Closing && blink_.state() == Blink::Dark && !dressing_ && !changes_ && !climbs_ && !skips_ && !lies_ && !own) stands_ = keeps_ = true;
         if (before == Blink::Dark && blink_.state() == Blink::Opening) lies_ = false, std::printf("moment: eyes open\n");
         if (keeps_ && (own || (blink_.state() != Blink::Held && blink_.state() != Blink::Closing && !blink_.hurries()))) {
             std::printf("moment: the game is done, %.1f s after the eyes shut\n", double(blink_.hurried()));
-            keeps_ = climbs_ = false;
-            if (changes_) back_ = own, changes_ = false, fades_ = true, lever_.clear();
+            keeps_ = climbs_ = skips_ = false;
+            if (changes_) back_ = own, changes_ = false, fades_ = true, lever_.clear(), door_.clear();
             if (dressing_) back_ = own, dressed_ = before != Blink::Held, dressing_ = false;
         }
         const bool hides = film ? false : blink_.light() < 1 || blink_.hurries() || (own && veil_.light() < 0.5f);
@@ -121,7 +134,7 @@ public:
         else if (was_own_ && !own && slot_ >= 0 && !slots_phone_) used_.insert(slot_); // (done with the button)
         was_own_ = own;
         press_ -= dt, pulled_ -= dt;
-        if (pulled_ <= 0 && pulled_ + dt > 0) lever_.clear(); // (the game did not hear: it can be pulled again)
+        if (pulled_ <= 0 && pulled_ + dt > 0) lever_.clear(), door_.clear(); // (the game did not hear: it can be pulled again)
         return cut;
     }
 
@@ -130,6 +143,8 @@ public:
     // She is in her pod yet, whose arms are not to be seen at work.
     bool in_pod() const { return woke_ && !up_; }
     // Her card is in something, or on its way: the game has its own camera and arms at it, she keeps her eyes and so her hands.
+    // Her own eyes are kept while the game already moves her: her hands are the player's until they shut.
+    bool keeps_hands() const { return keeps_ && !stands_ && blink_.state() != Blink::Dark; }
     bool at_card() const { return stays_; }
     // Once: she is to be seen from where she will stand, before the game has her there (the first level's pod).
     struct Standing { float body[3], heading; };
@@ -152,8 +167,10 @@ public:
     struct CardThing { bool is = false, in = false; gr::Vec3 at; };
     const CardThing& card_thing() const { return takes_; }
     // How much what is pointed at glows now; `use`: what of the game's that is (LIVE_USES).
-    float glow(float dt, uint32_t use) { glow_.frame(dt, card_.state() == CardReader::In ? -1 : aimed_ || things_.shows_any() || lever_.glows() ? 1 << 20 : int(use) - 1); return glow_.now(); }
-    bool busy(int hand) const { return things_.held(hand) >= 0 || things_.near(hand) >= 0 || card_.holder() == hand || lever_.takes(hand) || (card_.state() == CardReader::Ready && (near_[hand] || to_card_[hand])); }
+    float glow(float dt, uint32_t use) { glow_.frame(dt, card_.state() == CardReader::In ? -1 : aimed_ || things_.shows_any() ? 1 << 20 : int(use) - 1); return glow_.now(); }
+    // And what has to be found (Look::cue).
+    float cue() const { return cue_.now(); }
+    bool busy(int hand) const { return things_.held(hand) >= 0 || things_.near(hand) >= 0 || card_.holder() == hand || lever_.takes(hand) || door_.takes(hand) || (card_.state() == CardReader::Ready && (near_[hand] || to_card_[hand])); }
 
     struct Hand { bool is = false; Stand at; float trigger = 0, grip = 0; gr::Vec3 from, along; bool press = false; }; // OpenXR's grip, in the game's world; its aim: from where, and which way
     struct Buzz { int hand = -1; float strength = 0, seconds = 0; };
@@ -223,7 +240,7 @@ public:
         }
         if (const int took = things(level, dt, hand, eye, free && comfort.things, comfort.hand_size); took && buzz.hand < 0) buzz = {took >> 1, 0.35f, 0.02f};
         if (const int touched = screen(level, dt, hand, eye, free && comfort.hands, comfort.hand_size); touched && buzz.hand < 0) buzz = {touched - 1, 0.5f, 0.025f};
-        if (const Buzz b = lever(level, dt, hand, free); b.hand >= 0 && buzz.hand < 0) buzz = b;
+        if (const Buzz b = lever(level, dt, hand, eye, free); b.hand >= 0 && buzz.hand < 0) buzz = b;
         if (const Buzz b = button(level, dt, hand, eye, free, comfort.hand_size); b.hand >= 0 && buzz.hand < 0) buzz = b;
         const float quick = 1 - std::exp(-dt / 0.04f);
         for (int h = 0; h < 2; h++) {
@@ -238,7 +255,12 @@ public:
                 const gr::Vec3 side = shape_.side * (gr::dot(to.thumb, shape_.side) < 0 ? -1.0f : 1.0f), ahead = to.ahead - side * gr::dot(to.ahead, side);
                 to.at = lever_.held_at(), to.thumb = side, to.ahead = gr::length(ahead) > 0.2f ? gr::normalize(ahead) : shape_.out * -1.0f;
             }
-            const float grip = has || pulls ? 1.0f : hand[h].grip, point = has ? 1.0f : std::max(hand[h].trigger, hand[h].trigger > 0.05f ? grip : 0.0f);
+            const bool swings = door_.holder() == h;
+            if (swings) { // round its edge, upright
+                const gr::Vec3 up = gr::Vec3{0, 1, 0} * (to.thumb.y < 0 ? -1.0f : 1.0f), ahead = to.ahead - up * gr::dot(to.ahead, up);
+                to.at = door_.held_at(), to.thumb = up, to.ahead = gr::length(ahead) > 0.2f ? gr::normalize(ahead) : door_.turned(shape_.out * -1.0f);
+            }
+            const float grip = has || pulls || swings ? 1.0f : hand[h].grip, point = has ? 1.0f : std::max(hand[h].trigger, hand[h].trigger > 0.05f ? grip : 0.0f);
             float wants[5] = {has ? 1.0f : 0.15f + 0.65f * std::max(grip, 0.5f * hand[h].trigger), 0.12f + 0.88f * point, 0.18f + 0.82f * grip, 0.22f + 0.78f * grip, 0.26f + 0.74f * grip};
             if (const float p = has ? 0 : std::max(screen_.points(h), button_.points(h)); p > 0) { // the first finger stretched out, the others closed
                 constexpr float kPointing[5] = {0.7f, 0.0f, 0.85f, 0.9f, 0.9f};
@@ -259,6 +281,7 @@ public:
     }
 
     const Lever& pull() const { return lever_; }
+    const Swing& door() const { return door_; }
     // The button for a finger that is near.
     const TouchButton& button() const { return button_; }
     // The terminal's screen: a ray goes to that.
@@ -299,8 +322,13 @@ public:
 
     // --orders "card": a hand of its own takes the card and puts it in, to try all of it with nobody there.
     void try_documents() { given_ = true, gives_ = 1; } // --orders "documents": as if they were in her hand (level 1's end, and on to the next)
+    // The next time this level ("Production/HAB_Airport") begins, its opening scene is not seen. Empty: it is.
+    void unseen(const std::string& level) { unseen_ = level; }
+    bool skips() const { return skips_; }                         // its opening goes by, unseen;
+    bool skips_film() const { return skips_ && film_shown_; }      // and a film of it is on, which the game ends when A is held
     void try_card() { acts_ = 0; }
-    void try_lever() { pulls_ = true; } // --orders "lever": the one she is at is pulled
+    void try_lever() { pulls_ = true; } // --orders "lever": the one she is at is pulled; again, and the door it let go is thrown open
+    void try_suit() { suited_ = true; } // as if she came in one
 
 private:
     // The screen she is at: the running terminal's, or one that is off and near enough to touch. The hand (1, 2) whose finger has just touched it.
@@ -331,19 +359,46 @@ private:
         if (screen_.tapped() && !terminal_.state) touched_++, touched_at_ = screen_.end(), std::printf("moment: a terminal touched\n");
         return screen_.tapped() ? screen_.tapper() + 1 : 0;
     }
-    // The lever nearest to her, if the game says that its locker can be used. (Its icon is at the locker's foot.)
-    Buzz lever(LevelRenderer& level, float dt, const Hand (&hand)[2], bool free) {
+    // The lever nearest to her, if the game says that its locker can be used. (Its icon is at the locker's foot.) As she comes in a suit it lets go the door of the side
+    // that has none, and she opens that; only then is the game told, which does all of it by itself. Else the lever alone does it.
+    Buzz lever(LevelRenderer& level, float dt, const Hand (&hand)[2], const gr::Vec3& eye, bool free) {
         const LevelRenderer::Pull* best = nullptr;
         float nearest = 0.6f;
         for (const auto& l : level.levers())
             if (const float away = std::hypot(l.hinge.x - icon_.x, l.hinge.z - icon_.z); away < nearest && std::abs(l.hinge.y - icon_.y) < 2.2f && level.place_shown(l.places[0])) nearest = away, best = &l;
-        if (best) lever_places_ = best->places, shape_.hinge = best->hinge, shape_.side = best->side, shape_.up = best->up, shape_.out = best->out;
-        else if (!lever_.moved()) { lever_.clear(); return {}; }
+        if (door_.on() && !changes_ && gr::length(eye - shape_.hinge) > 3.5f) door_.clear(), lever_.clear(); // (she left it)
+        if (door_.on()) best = nullptr;
+        else if (best) lever_places_ = best->places, shape_.hinge = best->hinge, shape_.side = best->side, shape_.up = best->up, shape_.out = best->out;
+        else if (!lever_.moved()) { lever_.clear(), cue_.frame(dt, false, 1e9f); return {}; }
         Lever::Hand hands[2];
         for (int h = 0; h < 2; h++) hands[h] = {hand[h].is, things_.held(h) < 0 && things_.near(h) < 0 && card_.holder() != h, hand[h].at.at, hand[h].from, hand[h].along, hand[h].grip};
-        const bool tried = std::exchange(pulls_, false) && best && free && presses_;
-        if (lever_.frame(dt, best && free && presses_, shape_, hands) || tried) pulled_ = 3, touched_++, touched_at_ = icon_, std::printf("moment: a lever pulled\n");
-        if (lever_.moved() || lever_.glows()) for (const int place : lever_places_) {
+        const bool can = best && free && presses_, tried = std::exchange(pulls_, false);
+        const auto told = [&](const gr::Vec3& at) { pulled_ = 3, touched_++, touched_at_ = at; };
+        if (lever_.frame(dt, can || door_.on(), shape_, hands) || (tried && can)) {
+            std::printf("moment: a lever pulled\n");
+            int lets = -1;
+            if (suited_ || !level.helmets(eye_).empty()) for (const int d : best->doors) if (level.place_shown(level.doors()[size_t(d)].places[0]) && !level.has_suit(level.doors()[size_t(d)])) { lets = d; break; }
+            if (lets < 0) told(icon_);
+            else {
+                const LevelRenderer::Door& d = level.doors()[size_t(lets)];
+                which_ = lets, used_at_ = icon_, door_.begin({d.hinge, d.latch, d.up, d.way});
+            }
+        }
+        Swing::Hand holds[2];
+        for (int h = 0; h < 2; h++) holds[h] = {hands[h].is, hands[h].free && lever_.holder() != h, hands[h].at, hands[h].from, hands[h].along, hands[h].grip};
+        if (door_.frame(dt, free && lever_.holder() < 0, holds) || (tried && door_.on() && !can && !door_.opened())) {
+            if (!door_.opened()) door_.throw_open();
+            told(used_at_), std::printf("moment: the locker's door opened\n");
+        }
+        // What is next of the two shines, wherever the hands are.
+        const bool door = door_.waits(), bar = can && !door_.on() && lever_.holder() < 0;
+        float away = 1e9f;
+        for (int h = 0; h < 2; h++) if (hands[h].is) away = std::min(away, door ? door_.away(hands[h].at) : gr::length(lever_.bar() - hands[h].at));
+        for (int h = 0; h < 2; h++) if (door ? door_.takes(h) : lever_.takes(h)) away = 0;
+        cue_.frame(dt, door || bar, away);
+        level.cue_at[3] = 0;
+        const bool lit = cue_.now() > 0;
+        if (lever_.moved() || (lit && !door_.on())) for (const int place : lever_places_) {
             LevelRenderer::Elsewhere e;
             const float* r = level.place_rows(place);
             const float turn = lever_.angle() - shape_.rest, c = std::cos(turn), s = std::sin(turn);
@@ -353,9 +408,25 @@ private:
                 const gr::Vec3 to = shape_.side * x + shape_.up * (y * c - z * s) + shape_.out * (z * c + y * s) + (k == 3 ? shape_.hinge : gr::Vec3{});
                 e.rows[k] = to.x, e.rows[4 + k] = to.y, e.rows[8 + k] = to.z;
             }
-            e.place = place, e.glows = lever_.glows();
+            e.place = place, e.cued = lit && !door_.on();
             level.elsewhere.push_back(e);
         }
+        if (door_.on() && which_ >= 0 && size_t(which_) < level.doors().size()) {
+            const LevelRenderer::Door& d = level.doors()[size_t(which_)];
+            const gr::Vec3 at = door_.edge(); // (it has no handle: the middle of its free edge)
+            level.cue_at[0] = at.x, level.cue_at[1] = at.y, level.cue_at[2] = at.z, level.cue_at[3] = 0.3f;
+            for (const int place : d.places) {
+                LevelRenderer::Elsewhere e;
+                const float* r = level.place_rows(place);
+                for (int k = 0; k < 4; k++) {
+                    const gr::Vec3 v = gr::Vec3{r[k], r[4 + k], r[8 + k]} - (k == 3 ? d.hinge : gr::Vec3{}), to = door_.turned(v) + (k == 3 ? d.hinge : gr::Vec3{});
+                    e.rows[k] = to.x, e.rows[4 + k] = to.y, e.rows[8 + k] = to.z;
+                }
+                e.place = place, e.cued = lit;
+                level.elsewhere.push_back(e);
+            }
+        }
+        if (door_.ticks() >= 0) return {door_.ticks(), door_.strength(), 0.02f};
         return lever_.ticks() < 0 ? Buzz{} : Buzz{lever_.ticks(), lever_.strength(), lever_.strength() > 0.8f ? 0.06f : 0.02f};
     }
     // The button nearest to her: the game says which can be pressed, by its icon; the level has it.
@@ -382,7 +453,7 @@ private:
         return {};
     }
     void begin() {
-        pickups_.clear(), picked_.fill(0), near_her_ = {}, at_belt_[0] = at_belt_[1] = false, lever_.clear(), pulled_ = 0, changes_ = climbs_ = fades_ = false, button_.clear(), presses_ = false;
+        pickups_.clear(), picked_.fill(0), near_her_ = {}, at_belt_[0] = at_belt_[1] = false, lever_.clear(), door_.clear(), pulled_ = 0, changes_ = climbs_ = skips_ = fades_ = false, button_.clear(), presses_ = false;
         veil_.begin(), given_ = false, gives_ = 0;
         blink_.reset(), lid_.reset(), used_.clear(), first_ = {};
         woke_ = lay_ = lies_ = dressing_ = dressed_ = keeps_ = stands_ = up_ = was_first_ = stays_ = scripted_ = back_ = was_own_ = here_ = false;
@@ -406,7 +477,7 @@ private:
         }
         fit(level, eye, hand, size);
         Things::Hand holds[2];
-        for (int h = 0; h < 2; h++) holds[h] = {hand[h].is, free && !near_[h] && card_.holder() != h && !lever_.takes(h), hand[h].at, hand[h].grip, hand[h].from, hand[h].along, to_card_[h]};
+        for (int h = 0; h < 2; h++) holds[h] = {hand[h].is, free && !near_[h] && card_.holder() != h && !lever_.takes(h) && !door_.takes(h), hand[h].at, hand[h].grip, hand[h].from, hand[h].along, to_card_[h]};
         const int had[2] = {things_.held(0), things_.held(1)};
         int took = things_.frame(dt, holds, eye, [&](const gr::Vec3& at, float radius, std::vector<Things::Triangle>& out) { level.solid_near(at, radius, out); });
         // The documents: in her hand for good. A second on, the game is told that they were used: it goes black by itself, and on to its film.
@@ -561,12 +632,20 @@ private:
     float looks_ = 1;
     TouchButton button_;
     Lever lever_;
+    Swing door_; // of the suit locker, once its lever is down;
+    int which_ = -1; // that of LevelRenderer::doors()
+    gr::Vec3 used_at_, eye_; // the icon the lever is used by; the game's eye
+    Cue cue_;
+    bool suited_ = false;
     Lever::Shape shape_;
     std::vector<int> lever_places_;
     bool pulls_ = false;     // try_lever
     float pulled_ = 0;       // seconds more in which the game may take what a lever does
     bool changes_ = false;   // into a suit, or out of it;
     bool climbs_ = false;    // into a vent;
+    bool skips_ = false, film_shown_ = false; // through a level's opening scene;
+    float steady_ = 0;       // since when she is herself in it
+    std::string unseen_;
     bool stands_there_ = false, fades_ = false; // she has come to stand again; and the rest of the game's own way out of the black is not seen
     bool presses_ = false;   // the game's button there can be pressed
     gr::Vec3 icon_{1e9f, 0, 0}, faces_;

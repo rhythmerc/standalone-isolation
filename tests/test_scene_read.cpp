@@ -222,7 +222,7 @@ TEST(a_button_for_a_finger_is_told_and_not_pointed_at) {
     CHECK(scene_read(&f, &lists) == 1 && f.button == 23 && f.button_at[2] == 2 && f.button_middle[1] == 1.1f && f.clock == 33.5);
     w.put(use + 0xA6, uint8_t(0x85)); // (not now)
     CHECK(scene_read(&f, &lists) == 1 && f.button == 0);
-    w.put(use + 0xA6, uint8_t(0x87)), w.put(use + 0x48, 3.5f); // (too far)
+    w.put(use + 0xA6, uint8_t(0x87)), w.put(use + 0x48, 6.5f); // (too far)
     CHECK(scene_read(&f, &lists) == 1 && f.button == 0);
     w.put(use + 0x48, 2.0f), w.put(use + 0x5C, 0x12345678u); // (another button of the same kind is the pad's as ever)
     CHECK(!by_touch(use) && scene_read(&f, &lists) == 1 && f.button == 0);

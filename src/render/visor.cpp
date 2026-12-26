@@ -8,6 +8,8 @@
 #include "render/shaders/spirv/visor_vert_multiview.h"
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstring>
 
 namespace iso {
@@ -55,7 +57,51 @@ void LevelRenderer::find_helmets(gr::Uploader& up, const Level& level) {
             if (const float* const often = materials_.parameter(m, 9, 1)) v.drops = *often;
             visors_.push_back(v);
         }
+        // A suit's is open below, and the eyes of a headset see past the edge there: closed with black. It follows the edge as it is seen from between the eyes, and goes
+        // over that by a hair, a little before it: it is drawn small, and would leave a thread of the room beside it.
+        const std::string& name = level.submeshes[size_t(r.model)].model;
+        gr::Vec3 low, high;
+        if (name.find("SPACESUIT") == name.npos || !box_of({int(i)}, low, high) || high.y - low.y < 0.28f || high.x - low.x < 0.28f) continue;
+        constexpr int kRound = 48;
+        const gr::Vec3 eye{(low.x + high.x) / 2, low.y + 0.177f, high.z - 0.044f};
+        std::array<gr::Vec3, kRound> edge;
+        std::array<float, kRound> nearest;
+        nearest.fill(1e9f);
+        for (int k = p.first; k < p.first + p.count; k++) {
+            const Renderable& x = level.renderables[size_t(k)];
+            if (x.material_source || x.model_source || x.model < 0) continue;
+            const Submesh& s = level.submeshes[size_t(x.model)];
+            for (const auto& c : decode(s, level.formats[size_t(s.format)]).positions) {
+                const gr::Vec3 d = gr::Vec3{c[0], c[1], c[2]} - eye;
+                if (d.y > -0.08f) continue;
+                const float out = std::hypot(d.x, d.z) / -d.y;
+                const int way = int((std::atan2(d.z, d.x) / 6.2831853f + 1) * kRound) % kRound;
+                if (out < nearest[size_t(way)]) nearest[size_t(way)] = out, edge[size_t(way)] = d;
+            }
+        }
+        // (Its corners are few: of each way and the two to either side the farthest out, and then the mean of those: smooth, and nowhere short of the edge.)
+        const auto around = [&](const auto& of, int k, auto&& take) { for (int o = -2; o <= 2; o++) take(of[size_t((k + o + kRound) % kRound)]); };
+        std::array<float, kRound> most, outs;
+        for (int k = 0; k < kRound; k++) { float far = 0; around(nearest, k, [&](float v) { far = std::max(far, v); }); most[size_t(k)] = nearest[size_t(k)] > 1.6f ? 1e9f : std::min(far, nearest[size_t(k)] * 1.15f); }
+        for (int k = 0; k < kRound; k++) { float sum = 0; around(most, k, [&](float v) { sum += v / 5; }); outs[size_t(k)] = sum; }
+        std::vector<Corner> corners{{{eye.x, low.y, eye.z}, {0, 0}, 0}};
+        std::vector<uint16_t> indices;
+        for (int k = 0; k < kRound; k++) {
+            const float a = (float(k) + 0.5f) * 6.2831853f / kRound;
+            gr::Vec3 d = edge[size_t(k)];
+            float down = 1; // (as near as the nearest of them: so it is before the shell all along)
+            for (int o = -4; o <= 4; o++) if (const size_t n = size_t((k + o + kRound) % kRound); nearest[n] < 1.6f) down = std::min(down, -edge[n].y);
+            if (outs[size_t(k)] > 1.6f) d = {std::cos(a) * 0.15f, low.y - eye.y, std::sin(a) * 0.15f}; // (behind her: it is open there, and never seen)
+            else d = gr::Vec3{std::cos(a) * outs[size_t(k)] * 1.02f, -1, std::sin(a) * outs[size_t(k)] * 1.02f} * (down * 0.95f);
+            corners.push_back({{eye.x + d.x, eye.y + d.y, eye.z + d.z}, {0, 0}, 0});
+            for (const int c : {0, 1 + k, 1 + (k + 1) % kRound}) indices.push_back(uint16_t(c));
+        }
+        SDL_GPUTexture* const white = gpu_.white_texture();
+        Visor v{int(i), nullptr, nullptr, Uint32(indices.size()), {white, white, nullptr, white, white}, 1, 1, true};
+        v.corners = up.buffer(SDL_GPU_BUFFERUSAGE_VERTEX, corners.data(), Uint32(corners.size() * sizeof(Corner))), v.indices = up.buffer(SDL_GPU_BUFFERUSAGE_INDEX, indices.data(), Uint32(indices.size() * 2));
+        visors_.push_back(v);
     }
+    std::stable_partition(visors_.begin(), visors_.end(), [](const Visor& v) { return v.black; }); // (behind the glass)
 }
 
 std::vector<int> LevelRenderer::helmets(const gr::Vec3& eye) const {
@@ -75,7 +121,7 @@ void LevelRenderer::gather_visors() {
         std::copy_n(worn != elsewhere.end() ? worn->rows : p.rows, 12, n.rows);
         std::copy_n(grid_, 4, n.grid), std::copy_n(grid_size_, 4, n.cells);
         round_of(n.around, uint64_t(1) << 63 | uint64_t(v.place), {n.rows[3], n.rows[7], n.rows[11]}, true);
-        n.around[2] = v.drops, n.look[2] = kDirt, n.look[3] = v.often;
+        n.around[2] = v.drops, n.look[2] = kDirt, n.look[3] = v.black ? -1 : v.often;
         shown_visors_.push_back({&v, n});
     }
 }

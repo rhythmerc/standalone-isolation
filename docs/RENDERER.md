@@ -296,8 +296,12 @@ That table was made in light rooms with nobody in them. In a heavy one, the firs
 | All effects off together | 3.8 |
 
 Enlarging costs by what is shown, not by what is drawn, so it did not shrink as the load made the eyes smaller: a heavy place was drawn at 50 to 60% to pay for it. What is shown is
-now at most 1.5 times as large a side as what is drawn (`--enlarge`, the panel's "Upscale, at most"; 0: all the way, as before). Work at 640 MHz, drawn at 75%, of 15.7 million cycles: 120% in place of 130% takes
-6.7% off, at most 1.5 times 7.5%, at most 1.2 times 26%.
+now 120% (`--eye-scale`), which is enough to the eye. Work at 640 MHz, drawn at 75%, of 15.7 million cycles: 120% in place of 130% takes 6.7% off.
+
+For a day the picture was also enlarged to at most 1.5 (or 1.2) times what is drawn, 7.5% (26%) less work. That was seen as artifacts in the headset, and is gone. The pictures themselves were right
+(`--check-sizes DEGREES`: a view that turns, its size stepping and TAA and the enlarging switched on the way, each frame against 16 added up: nothing is worse after a change than well after it).
+What differed was that the size handed to the headset went up and down with the load, with space warp between the frames; open-ac hands over one size, and so does this again. Any switch of
+TAA, enlarging, dynamic resolution, RCAS, MSAA or the size makes all of the pictures anew and takes nothing over from the last frames.
 
 The headset is told how large the eyes are really drawn (`Session::set_drawn_size`) and trades a CPU level for a GPU level (the manifest), as open-ac does; `viewer.log` has the clock beside each time.
 Times are only to be compared at the same clock: it went from 492 to 640 MHz between tests here.

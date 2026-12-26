@@ -191,11 +191,11 @@ int own_dark(float at[3]) {
     place_of(one, (const float*)(uintptr_t)(eyes() + 0xC0), at);
     return !(glows && AT(uint32_t, glows + 0xC));
 }
-// The nearest button for a finger that is there to be pressed, in reach of a step or two.
+// The nearest button for a finger (or lever for a hand) that is there to be used, across a room: a lever is to be seen from there (viewer/glow.h, Cue).
 int own_button(float at[3], float middle[3]) {
     const uint64_t uses = AT(uint64_t, USES), camera = eyes();
     if (!uses || !camera || !own_first_person() || own_paused()) return 0;
-    float least = 3;
+    float least = 6;
     int which = 0;
     for (int i = 0; i < USE_COUNT; i++) {
         const uint64_t one = use_at(i);
