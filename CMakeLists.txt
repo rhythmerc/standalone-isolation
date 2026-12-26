@@ -47,7 +47,7 @@ if(ISO_VIEWER)
   target_include_directories(iso_steam_parts PUBLIC src)
   target_include_directories(iso_steam_parts SYSTEM PUBLIC third_party/lzma third_party/qrcodegen)
   target_link_libraries(iso_steam_parts PUBLIC revisited::engine mbedtls mbedx509 mbedcrypto)
-  set(ISO_VIEWER_SOURCES src/viewer/viewer.cpp src/viewer/game_host.cpp src/viewer/debug_panel.cpp src/render/level_renderer.cpp src/render/particles.cpp src/render/visor.cpp src/render/hand_rig.cpp src/render/bounce_light.cpp src/render/shadow_maps.cpp src/render/shadow_casting.cpp src/render/occlusion.cpp src/render/temporal.cpp src/render/meter.cpp
+  set(ISO_VIEWER_SOURCES src/viewer/viewer.cpp src/viewer/game_host.cpp src/viewer/debug_panel.cpp src/render/level_renderer.cpp src/render/particles.cpp src/render/visor.cpp src/render/haze.cpp src/render/missing.cpp src/render/hand_rig.cpp src/render/bounce_light.cpp src/render/shadow_maps.cpp src/render/shadow_casting.cpp src/render/occlusion.cpp src/render/temporal.cpp src/render/meter.cpp
       src/render/dynamic_resolution.cpp src/render/gpu_timer.cpp)
   if(ANDROID) # libmain.so, which SDL's activity loads (android/)
     add_library(main SHARED ${ISO_VIEWER_SOURCES})

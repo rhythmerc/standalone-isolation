@@ -194,6 +194,22 @@ int own_button(float at[3], float middle[3]) {
     }
     return which;
 }
+void own_pickups(LivePickup to[LIVE_PICKUPS]) {
+    const uint64_t uses = AT(uint64_t, USES), camera = eyes();
+    float far[LIVE_PICKUPS];
+    int count = 0;
+    memset(to, 0, sizeof(LivePickup) * LIVE_PICKUPS);
+    if (!uses || !camera || !own_first_person() || own_paused()) return;
+    for (int i = 0; i < USE_COUNT; i++) {
+        const uint64_t one = use_at(i);
+        if ((AT(uint8_t, one + 0xA6) & 0x47) != 7 || !is_pickup(one)) continue;
+        const float away = apart((const float*)(uintptr_t)(one + 0x40), (const float*)(uintptr_t)(camera + 0xC0));
+        if (away > 3 || (count == LIVE_PICKUPS && away >= far[count - 1])) continue;
+        int k = count < LIVE_PICKUPS ? count++ : count - 1;
+        for (; k > 0 && far[k - 1] > away; k--) far[k] = far[k - 1], to[k] = to[k - 1];
+        far[k] = away, to[k].number = (uint32_t)i + 1, memcpy(to[k].at, (const void*)(uintptr_t)(one + 0x40), 12);
+    }
+}
 void own_uses(void) {
     const LiveHead h = now_given();
     const uint64_t uses = AT(uint64_t, USES), camera = eyes();
@@ -208,7 +224,7 @@ void own_uses(void) {
     for (int i = 0; i < USE_COUNT; i++) {
         const uint8_t is = AT(uint8_t, use_at(i) + 0xA6);
         kept[i] = is & 4 ? is & 3 : 0;
-        if ((is & 0x47) != 7 || by_touch(use_at(i))) continue;
+        if ((is & 0x47) != 7 || by_touch(use_at(i)) || by_hand(&h, use_at(i), i)) continue;
         const float* const at = (const float*)(uintptr_t)(use_at(i) + 0x40);
         const int takes_card = h.card && apart(at, h.slot) < .9f && at[1] > h.slot[1]; // (what is below it is a cupboard)
         float off;

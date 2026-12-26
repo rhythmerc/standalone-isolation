@@ -86,6 +86,26 @@ and it is where it was after the level is loaded again.
 - What was lying on a thing that is taken stays in the air; two things pass through one another where both have been taken.
 - `viewer ... --live <file> --live-at <n> --at <eye> --try-thing NODDINGBIRD,throw` has a hand do it, `near`, `held`, `far` and `drop` likewise; `,left` for the other hand.
 
+## What she takes along
+
+Scrap, batteries, flares, ammunition: small things that the game has her point at and press a button for. They shine blue for a hand and are taken like any loose thing.
+Let go of at her chest or belt (within 24 cm of under the eyes, 22 cm to 1 m below them) a thing is hers: the hand feels it come there and it shines once more, and then the game is told that it
+was used, which puts it in her pockets. Let go of anywhere else it falls, and can be picked up again. What the game does not take is where it was after 1.5 seconds.
+
+The game names the six nearest of them (`LiveFrame::pickups`: their icon is the same one, REQUIRED_ASSETS\PICKUPS\PICKUP_COMMON); the renderer looks for what is seen there
+(`LevelRenderer::pickup_at`); and what is found is told back (`LiveHead::picks`), so only that has no prompt and no button. An icon with nothing to be seen at it stays as the game has it.
+
+Most of them are in no file of the level: the game makes them as it goes. The renderer has a few unseen places of each kind for that (`add_spares`).
+
+## Levers
+
+A lever's bar shines blue when a hand is at it (15 cm) or points at it from no farther than 90 cm, and a grip takes it from there. It goes with the hand about its hinge, with a tick every 15 degrees;
+the hand is seen round the bar wherever the real one is. Let go of early it goes back by itself. At its end the hand feels it, and the game is told that the thing was used (`src/viewer/lever.h`).
+
+The lockers for a space suit have one: CLOSE at the top, OPEN at the bottom. The game's own go at it (a camera of its own for 4.5 seconds as she gets out of the suit, 13 and more as she gets into
+one; black; and she stands there) is not seen: the eyes shut as the lever is down, the game hurries through it, and they open 0.9 seconds later,
+once she stands before it again (she is herself 0.8 seconds before that, over a floor she has not come to yet, and in the black). The locker cannot be used again after that, so its lever is at rest.
+
 ## How a thing sits in the hand
 
 Nobody posed a hand for the 176 kinds of props: `viewer/grips.h` works it out from each one's own triangles, once, beside the game and the nearest thing
@@ -119,7 +139,7 @@ missions that come back here later). Nothing past the first room has been played
 
 | What | How many | In the game | How, in VR |
 |---|---|---|---|
-| Small things to pick up | 75 | Held button | Blue, by the grip, as loose things; let go at the belt or the chest to keep it. Full pockets: it stays in the hand |
+| Small things to pick up | 75 | Held button | Blue, by the grip, as loose things; let go at the belt or the chest to keep it (see What she takes along). With full pockets the game offers none, and none shines |
 | Levers, one and two hands | 7 | A button, an animation | Blue: take hold and pull; at its end the game is told. A camera animation goes away with it |
 | Braces on doors | 4 | Animation, with a tool | Blue at the brace: grip and turn. Until then orange, with a blink |
 | Vents in walls and floors | 9 and 4 | Animated in and out, then crawling | Orange and a blink to go in and out. Crawling is hers already; the eyes' height has to follow, whether one sits or stands |
@@ -129,7 +149,7 @@ missions that come back here later). Nothing past the first room has been played
 | Panels to cut | not counted | A tool, traced with the stick | Later, with the tool itself: the hand draws the line |
 | Containers | 9 | Held button, an animation | Orange at first; then as a locker's door |
 | Places to hide | 1 as it starts | Animation, a camera held inside, breath held | The hiding lockers' design (agreed); under desks the head goes in by itself |
-| Suit lockers | 4, two in the first room | An animation | To be looked at |
+| Suit lockers | 4, two in the first room | An animation | Blue: their lever (see Levers) |
 | Recorders, ID tags, blueprints | 5, 2, 4 | A button | Blue, brought to the eyes or simply kept; then as now |
 | Emergency phones, terminals | 8, 4 | | Built, as in the first level |
 
@@ -144,13 +164,11 @@ the body for each. This is the largest piece.
 
 | What | Placed there | Placed in the first level |
 |---|---|---|
-| Fog volumes (family 32) | 1637 | 184 |
 | Marks of blood, acid and burns (30) | 1314 | 81 |
-| Shafts of light (31) | 739 | 181 |
 | What bends the light: some panes, puddles (43) | 264 | 31 |
 | Boxes of frost, wet or grime on surfaces (51) | 218 | none |
 | Ribbons: sparks, cables of light (13) | 209 | 23 |
 | Light painted round small lamps (61) | 57 | 51 |
 | Water that lies there (53) | 17 | 1 |
 
-(What is placed is not all shown: marks, for one, wait for something to happen.) By their number, fog and shafts would be missed first.
+(What is placed is not all shown: marks, for one, wait for something to happen.) Fog and shafts of light are drawn since: RENDERER.md, "Fog and beams of light".

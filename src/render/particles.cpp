@@ -153,7 +153,7 @@ void LevelRenderer::make_particle_pipeline(int over, SDL_GPUTextureFormat color,
 // Before the pass: which there are to draw, and what their shaders are told but for the look.
 void LevelRenderer::gather_particles(SDL_GPUCommandBuffer* cmd, const Views& views) {
     shown_particles_.clear();
-    if (!particle_pipelines_[0][0]) return;
+    if (!particle_pipelines_[0][0] || !effects.particles) return;
     const Uint32 puffs = std::min(Uint32(puffs_.size()), kMostPuffs);
     if (puffs_new_ && puffs) {
         SDL_GPUDevice* const device = gpu_.device();
@@ -249,6 +249,7 @@ void LevelRenderer::draw_over(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass
 }
 
 void LevelRenderer::draw_small(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Views& views, const Over& on) {
+    draw_haze(cmd, pass, views, on);
     make_particle_pipeline(3, kSmall, kSmallDepth, SDL_GPU_SAMPLECOUNT_1, views.count, false);
     const SDL_GPUTextureSamplerBinding frame{on.frame, on.point};
     SDL_BindGPUFragmentSamplers(pass, 2, &frame, 1);

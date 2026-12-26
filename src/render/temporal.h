@@ -25,6 +25,7 @@ struct TemporalOptions {
     float sharpen = 0;    // what is shown (not the history), after AMD's RCAS: its strength, 0..1
     float bias = 0;   // the pictures' mip level
     float particles = 1;  // water and the like (LevelRenderer::draw_over): their picture's size, of what is shown, a side; 1: right onto it
+    bool mixed = true;    // and mixed with it as light, as in the game; else as the display has both
     bool corners = false; // enlarging: nine of the frame's samples for each pixel, not five
     bool sharp = true;    // the history read with a Catmull-Rom filter, else bilinear
 };

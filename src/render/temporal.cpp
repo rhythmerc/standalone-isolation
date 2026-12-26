@@ -311,7 +311,7 @@ void Temporal::resolve(SDL_GPUCommandBuffer* cmd, const Views& views, SDL_GPUTex
     };
     // Particles in a smaller picture of their own, behind what the frame has before them.
     const SDL_Rect in = part();
-    const bool small = level && level->has_over() && options.particles < 0.99f;
+    const bool small = level && level->has_over() && (options.particles < 0.99f || level->has_haze()); // (haze has no other way)
     int small_w = 0, small_h = 0;
     if (small) {
         make_small(options.particles);
@@ -344,7 +344,7 @@ void Temporal::resolve(SDL_GPUCommandBuffer* cmd, const Views& views, SDL_GPUTex
     SDL_GPURenderPass* pass = sharpening ? begin({history_[next]}) : begin({target, history_[next]});
     if (!pass) fail("its pass");
     struct { float was_at[2][16], size[4], share[4], reach[4], motion[4], part[4], before[4], weights[12], up[4], movers[4], left[4], added[4]; } u{};
-    if (small) u.added[0] = float(small_w) / float(small_w_), u.added[1] = float(small_h) / float(small_h_);
+    if (small) u.added[0] = float(small_w) / float(small_w_), u.added[1] = float(small_h) / float(small_h_), u.added[2] = options.mixed;
     std::memcpy(u.left, moved_before_, sizeof u.left);
     std::memcpy(u.movers, moved_size_, sizeof u.movers);
     const SDL_Rect at = part();

@@ -8,6 +8,7 @@
 #include "formats/lights.h"
 #include "formats/rooms.h"
 #include "render/bounce_light.h"
+#include "render/effects.h"
 #include "render/gpu_context.h"
 #include "render/hand_rig.h"
 #include "render/math3d.h"
@@ -15,6 +16,11 @@
 #include "render/shadow_maps.h"
 #include "scene/live.h"
 
+#include <tuple>
+#include <string>
+#include <set>
+#include <map>
+#include <functional>
 #include <unordered_map>
 
 namespace iso {
@@ -34,6 +40,19 @@ struct Culling { bool occlusion = true, lods = true, faces = true; float lod_sca
 
 struct LiveStats { size_t followed = 0, lights = 0, figures = 0, swapped = 0, strangers[16] = {}; double light_ms = 0; size_t shadowed = 0, maps = 0, casters = 0; double shadow_ms = 0; }; // the game's objects that are placements of the level; `figures`: characters' parts; by type, those that are neither
 
+// What the game shows and we do not draw (render/missing.cpp): of one kind of shader, or with no place in the level.
+struct Missing {
+    enum State { New, ToDo, Settled }; // nobody has looked at it; it is to be drawn one day; it is left out for good
+    State state = New;
+    int family = 0;               // -1: its material is not one of the level's own
+    const char* what = "";        // the family's name and what is known of it
+    bool placeless = false;       // the game made it as it went, and there was no place left for it: always New
+    std::set<uint64_t> features;  // of its shaders
+    std::map<std::string, int> models; // whose they are, and how many of each
+    std::unordered_map<uint64_t, gr::Vec3> at; // each object: where it was last
+    float nearest = 1e9f;         // it was to the eyes, metres: missing_near
+};
+
 struct DrawStats { size_t batches = 0, instances = 0, triangles = 0; double cull_ms = 0; };
 
 class LevelRenderer {
@@ -46,6 +65,10 @@ public:
 
     // `live`: nothing is shown until the running game says what is, frame after frame (scene/live.h).
     void follow(const LiveFrame& frame, const LiveLists& lists);
+    // What follow() was shown and nothing draws. `count_missing`: every object is counted (else a line is printed for each model of a kind that is New).
+    std::vector<Missing> missing() const;
+    void missing_near(const gr::Vec3& eye);
+    bool count_missing = false;
     // What a film shows, in place of a texture (TextureRef's source and index); without pixels: the texture's own picture again.
     void film(int source, int index, int width, int height, const uint8_t* rgba);
     const LiveStats& live_stats() const { return live_stats_; }
@@ -65,12 +88,14 @@ public:
     void draw_over(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Views& views, const Over& on);
     // The same into a small picture of its own: `depth` holds the frame's depths already (kSmallDepth, a fresh kSmall).
     static constexpr SDL_GPUTextureFormat kSmall = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT /* (alpha: how much it hides) */, kSmallDepth = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
-    bool has_over() const { return (!shown_particles_.empty() || !shown_visors_.empty()) && !look_.albedo; }
+    bool has_over() const { return (!shown_particles_.empty() || !shown_visors_.empty() || has_haze()) && !look_.albedo; }
+    bool has_haze() const { return !shown_fog_.empty() || !shown_shafts_.empty(); }
     void draw_small(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Views& views, const Over& on);
     // Another number of samples for the passes from here on (none being drawn): the pipelines made again.
     void set_samples(SDL_GPUSampleCount samples);
     std::string summary() const { return summary_; }
     Culling culling;
+    Effects effects;
     ShadowOptions shadows;
     bool cards = true; // her card is put in by hand: the phones that take it never glow as something to press a button at
     bool try_torch = false; // the player's torch lit, for a look at it (of a running game's level): as it is held, or else at the eye
@@ -96,6 +121,8 @@ public:
     // (axes of length 1, its middle, halves). lively: the game moves parts of it, which goes on in the hand.
     struct Loose { std::vector<int> places; std::string name; gr::Vec3 middle, half; bool lively; };
     const std::vector<Loose>& loose() const { return loose_; }
+    // The small thing the game lets her take along at `at`, its icon's place, as one of loose() (-1: none is seen there). They are not there before they are asked for.
+    int pickup_at(const gr::Vec3& at);
     std::vector<std::array<gr::Vec3, 3>> loose_solid(const Loose& thing) const; // its own triangles, in its box's space from its middle
     const float* place_rows(int place) const { return places_[size_t(place)].rows; } // where the level, or the game, has it
     bool place_shown(int place) const { return places_[size_t(place)].shown; }
@@ -113,6 +140,9 @@ public:
     // now, in metres, and how much it shines green.
     struct Button { int place; gr::Vec3 at, out; float radius; float in = 0, glow = 0; };
     std::vector<Button>& buttons() { return buttons_; }
+    // The levers that a hand pulls (viewer/lever.h): what moves of each, and the middle of its hinge; side: along the bar; out: towards who pulls it.
+    struct Pull { std::vector<int> places; gr::Vec3 hinge, side, up, out; };
+    const std::vector<Pull>& levers() const { return levers_; }
     double try_particles = 0; // (of a level that is not live: its systems of particles, as they are so many seconds after their start; 0: none)
     bool own_body = true; // the running game's player: her own body drawn, too
 
@@ -121,7 +151,7 @@ private:
     struct Instance { float rows[12], vertex_scale[4], diffuse_scale[4], atlas[4]; Sint32 room = -1; Uint32 emits = 0; std::array<float, 4> lightmap{0, 0, -1, -1}; }; // emits: packed(); room: whose cube it reflects (-1: its material's own); lightmap: BounceLight::place
     struct Part { Instance instance; gr::Vec3 center, half[3]; float radius, from, to; int group, cell, geometry, place, renderable, other = -1, button = -1; }; // drawn from .. to metres from its LOD group (-1: always); other: the surface a script gave it
     struct Geometry { Uint32 first_index = 0, index_count = 0; Sint32 vertex = 0; gr::Vec3 center, half; float radius = 0; bool ready = false, skinned = false; };
-    struct Surface { float tint[4], shine[4], numbers[4], emission[4], glass[4], dirt[4], shade[4]; Uint32 flags[4]; SDL_GPUTexture* textures[6]; Kind kind; bool two_sided; }; // (the shader's Material first)
+    struct Surface { float tint[4], shine[4], numbers[4], emission[4], glass[4], dirt[4], shade[4]; Uint32 flags[4]; SDL_GPUTexture* textures[6]; Kind kind; bool two_sided; bool clothes = false; }; // (the shader's Material first)
     struct Batch { int geometry, surface; size_t first, count; };              // of parts_
     struct Drawn { int geometry, surface; Uint32 first, count; float nearest; bool skinned = false; }; // of the instances uploaded
 
@@ -180,6 +210,28 @@ private:
     std::vector<Visor> visors_;
     std::vector<std::pair<const Visor*, VisorNumbers>> shown_visors_;
     SDL_GPUGraphicsPipeline* visor_pipelines_[4] = {}; // by make_particle_pipeline's `over`
+    // Fog and beams of light (haze.cpp).
+    struct Haze { int renderable; float rows[12], numbers[13]; };
+    struct Sheet { SDL_GPUBuffer *corners, *indices; Uint32 count; float reach; };
+    struct Shaft { int sheet; SDL_GPUTexture *dust, *beam; float distance, angle, start, softness, thickness, speed, scale; bool turns; }; // turns: about its length, to the eye
+    struct FogNumbers { float place[4], light[4], thick[4], fades[4]; };   // fog.vert's Ball
+    struct ShaftNumbers { float rows[12], light[4], fades[4], dust[4]; };  // shaft.vert's Beam
+    void find_haze(gr::Uploader& up, const Level& level);
+    bool follow_haze(const LiveObject& object);
+    void gather_haze(const Views& views, const std::function<bool(const gr::Vec3&, const gr::Vec3 (&)[3], float)>& in_view);
+    void draw_haze(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Views& views, const Over& on);
+    void release_haze();
+    std::map<int, uint64_t> fogs_;     // by renderable: the features of those that can be drawn
+    std::map<int, Shaft> shafts_;      // as well
+    std::vector<Sheet> sheets_;
+    std::map<uint64_t, Haze> hazes_;   // those that are on, by the game's object
+    struct ShownFog { float away; FogNumbers is; };
+    struct ShownShaft { const Shaft* of; ShaftNumbers is; };
+    std::vector<ShownFog> shown_fog_;      // this frame's, the farthest first
+    std::vector<ShownShaft> shown_shafts_; // by what they are drawn with
+    SDL_GPUGraphicsPipeline *fog_pipeline_ = nullptr, *shaft_pipeline_ = nullptr;
+    SDL_GPUBuffer *ball_ = nullptr, *ball_indices_ = nullptr;
+    Uint32 ball_count_ = 0;
     static bool is_worn(const std::string& model);
     void find_helmets(gr::Uploader& up, const Level& level);
     void gather_visors();
@@ -233,13 +285,21 @@ private:
     int black_ = -1;                    // a surface with no light on it
     std::vector<char> of_hands_;        // by submesh: a character's hands, or what is on them
     std::vector<CardSlot> card_slots_;
-    std::vector<bool> of_phone_; // by placement: a part of an emergency phone
+    std::vector<bool> of_phone_; // by placement: a part of an emergency phone, or of a lever: what a hand is for
     std::vector<Loose> loose_;
+    std::vector<Pull> levers_;
     struct Shape { Uint32 point = 0, index = 0, count = 0; };
     std::vector<Shape> solids_;         // by submesh: what of the two below is its
     std::vector<std::array<int16_t, 3>> solid_points_; // 32767: half the submesh's box from its middle
     std::vector<uint16_t> solid_indices_;
     void find_loose(const Level& level);
+    void find_levers(const Level& level);
+    void add_spares(Level& level);
+    void note(const LiveObject& o); // into missing_, if there is something of it that is not drawn
+    std::map<std::pair<int, bool>, Missing> missing_;
+    std::set<std::tuple<uint32_t, uint32_t, bool>> judged_;
+    size_t spares_from_ = 0; // the placements from here on are for what the game makes as it goes
+    bool box_of(const std::vector<int>& places, gr::Vec3& low, gr::Vec3& high) const; // in the first one's own space, metres
     void keep_solid(const std::vector<Mesh>& meshes);
     bool is_solid(const Part& part, size_t i) const; // of parts_
     std::map<int, int> clear_of_;       // a surface -> the same, seen through

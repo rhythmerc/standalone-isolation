@@ -211,6 +211,43 @@ was nearly black and blue where the original's is brown. Against walls it fades 
 
 Left out: what bends the light behind it, ribbons (family 13), and the lamps' shadows in smoke. What smoke costs on the Quest is not measured yet.
 
+The small picture holds light, not yet toned: what lies in it is mixed with the frame as light and toned once, together (`curve.glsl`, `temporal.frag`).
+
+## Fog and beams of light
+
+`render/haze.cpp`, into the particles' small picture (always, whatever its size), before them. The original draws both at half size as well.
+
+**Balls of fog** (family 32). Read from the running game's shaders: a ball of radius R that the sight goes through from t0 to t1, cut short by what stands in it, is
+
+    density = D / (1 + q)^16      q: how near the sight comes to the middle, of R
+    hides   = (1 - exp(-(t1 - t0) density)) * opacity * fades
+
+and adds as much of its colour. Two fades by the distance to it (features 9, 10), and one where it meets a surface (6). By that 16th power nearly all of
+a ball is near its middle, so ours is drawn only as large as there is a 0.0003 of white to see in it. Its far side is what is drawn, without a depth test: one may stand in it.
+A live object's constants (type 8): colour, strength, opacity, density, -, softness, the two fades (all of it, none of it), radius. The level's file does not hold them:
+a level looked at without the running game has no fog. Left out: those that lamps light (features 7, 8; 27 of 1637 in the second level).
+
+**Beams of light** (family 31). Sheets with a picture (slot 2) times a moving dust (slot 0, green, squared), which only add. They fade near the eye, far
+from it, seen along their plane, and where they meet a surface. Constants (type 5): how the material's start, distance and angle are changed, -, -, colour, opacity,
+softness, the dust's speed and size; lamps that flicker change them as they go. What is seen from both sides has a sheet for each. Those with feature 0 are turned
+about their length to the eye here; where the game does it is not known. Left out: planes of fog without pictures, some twenty in a level.
+
+Both are cut by the view and by the walls that hide things, and drawn up to 64 of a kind at a time. Checked against the original's pictures: a lamp's beam in the second level.
+What they cost on the Quest is not measured yet.
+
+## What can be turned off
+
+The panel's Effects tab, to see what each costs (`render/effects.h`):
+
+| | Option |
+|---|---|
+| Water, smoke | `--no-particles` |
+| Fog | `--no-fog` |
+| Light shafts | `--no-shafts` |
+| All three mixed as light, else as the display has them | `--no-mixed` |
+| Clothes: their dirt, wear, folds and fuzz | `--no-clothes` |
+| Things and people lit by the walls about them | `--no-probes` |
+
 ## The visor
 
 `render/visor.cpp`: the glass of a helmet that is worn (family 64, CA_SPACESUIT_VISOR), drawn after the particles into the same small picture. Dirt round the edge where
@@ -424,8 +461,22 @@ fast, are the hard case, above all seen through; that plain backgrounds show it 
 ## Not done yet
 
 Diffuse bias and
-area lights, true mirrors (feature 11: the first room's floor), occlusion maps (feature 32), second layers (features 16, 20, 24), parallax, fog, terrain and its blends (family 52), the rest of the characters' shaders' rules,
+area lights, true mirrors (feature 11: the first room's floor), occlusion maps (feature 32), second layers (features 16, 20, 24), parallax, terrain and its blends (family 52), the rest of the characters' shaders' rules,
 the glare about what is bright, the colors a script chooses.
+
+## What is not drawn
+
+`render/missing.cpp` holds each thing the running game shows against what was made for it, part by part, and keeps a list of what nothing draws. Three states: **new**
+(nobody has looked at it), **to do** and **settled** (left out for good); the last two come from the table at the top of that file. A thing the game made as it went,
+for which no place was left, is always new: that is how the second level's pickups were missed.
+
+- `viewer LEVEL --missing --live FILE`: all that a recording shows, with models, features and how near she came to it. Ends with 2 if there is something new.
+- `viewer LEVEL --missing`: the same of what the level's files place. The game may never show some of it (blood for every wound there could be, say).
+- `tools/missing.py VIEWER GAME`: that over all levels, a line for each kind.
+- In play, on the headset too, a line "missing: ..." goes to the log for each new model.
+
+What it cannot see: what is drawn but looks wrong; a lamp that is left out; what the runtime does not pass on (`tools/recomp/runtime/scene.c`); the whole picture's effects
+(lens glare, grain); and a family that is "to do" hides news within itself, so read its models and features too.
 
 ## Handedness
 

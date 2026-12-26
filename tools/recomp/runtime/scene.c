@@ -185,6 +185,7 @@ int scene_read(LiveFrame* f, LiveLists* lists) {
         own_went(f->went);
         f->heard = own_heard();
         f->dark = (uint32_t)own_dark(f->use);
+        own_pickups(f->pickups);
         f->button = (uint32_t)own_button(f->button_at, f->button_middle);
         f->flags = (own_first_person() ? LIVE_FIRST_PERSON : 0) | (own_paused() ? LIVE_PAUSED : 0) | own_used() << LIVE_USES;
     }

@@ -1,5 +1,5 @@
 // The headset's debug panel worked with a made-up pointer: each press must change what it should and nothing else.
-// panel_check [name]: also <name>-0.bmp to -2.bmp, its tabs.
+// panel_check [name]: also <name>-0.bmp to -3.bmp, its tabs.
 #include "viewer/debug_panel.h"
 
 #include <cstdio>
@@ -30,7 +30,7 @@ int main(int argc, char** argv) {
             d = want;
         };
         frame(0, 700, false);
-        for (int tab = 0; tab < 3 && argc > 1; tab++) {
+        for (int tab = 0; tab < 4 && argc > 1; tab++) {
             click(130 + 250 * float(tab), 76);
             frame(0, 700, false);
             SDL_RenderPresent(renderer);
@@ -78,6 +78,13 @@ int main(int argc, char** argv) {
         expect("turning by 30", [](Display& w) { w.comfort.step = 30; }, [&] { click(391, 263); });
         expect("turning smoothly", [](Display& w) { w.comfort.snap = false; }, [&] { click(421, 218); });
         expect("own body", [](Display& w) { w.comfort.body = true; }, [&] { click(279, 308); });
+        expect("effects' tab", [](Display&) {}, [&] { click(896, 76); });
+        expect("no water", [](Display& w) { w.effects.particles = false; }, [&] { click(279, 128); });
+        expect("no fog", [](Display& w) { w.effects.fog = false; }, [&] { click(279, 173); });
+        expect("no light shafts", [](Display& w) { w.effects.shafts = false; }, [&] { click(279, 218); });
+        expect("not mixed as light", [](Display& w) { w.mixed = false; }, [&] { click(279, 263); });
+        expect("plain clothes", [](Display& w) { w.effects.clothes = false; }, [&] { click(279, 308); });
+        expect("no probes", [](Display& w) { w.effects.probes = false; }, [&] { click(279, 353); });
         expect("defaults", [](Display& w) { w = {}; }, [&] { click(80, 676); });
     }
     SDL_DestroyRenderer(renderer);

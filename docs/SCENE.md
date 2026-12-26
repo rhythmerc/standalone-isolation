@@ -176,7 +176,7 @@ Eight axes follow from +0x1200. A layer: its class's table first, +0x44 shown, +
 ## Next
 
 1. Characters: the game's own rules for skin, hair and eyes; the four parts that are not drawn (skin occlusion); morph targets.
-2. Objects that are no placement of the level (5 in the first one, beside characters), particles that the processor moves, and the menus.
+2. Objects that are no placement of the level (5 in the first one, beside characters; what lies there to be taken along has spare places: `LevelRenderer::add_spares`), particles that the processor moves, and the menus.
 
 ## What can be used, and glows
 
@@ -188,6 +188,8 @@ long, go the way the camera in use looks (its +0xC0 and +0xD0) and are answered 
 game meanwhile, what the hand points at (`LiveHead::hand`, 20 degrees to either side), and turns that way to it for the step; only once the rays have met
 it is it chosen. (Without them things behind walls could be begun, and the game was left between two cameras.) What takes her card
 is left out until the card is in it. Which one it is comes back in LiveFrame::flags, from bit LIVE_USES on.
+LiveFrame::pickups are the six nearest things to take along (their icon is always the one numbered 1321FBF7), and LiveHead::picks says which of them a hand takes: those are left out of the search,
+and are used by where their icon is, as buttons are (docs/VR_MOMENTS.md, "What she takes along").
 LiveFrame::loads counts the times she came to be: a save loaded begins the moments anew, though the level is the same.
 
 What glows the game draws once more over itself (`selection_overlay`, 0x125cb40): the objects with bit 0x100 of the 16 bits at +0x34, told as

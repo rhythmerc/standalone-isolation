@@ -30,7 +30,7 @@ layout(set = 3, binding = 0) uniform Temporal {
     vec4 up;                 // UPSCALE: the jitter, the frame's pixels; how fast a sample's weight falls; and the new frame's share
     vec4 movers;             // the size of u_movers and one over it; 0: nothing moved
     vec4 left;               // u_left's
-    vec4 added;              // ADDED: the part of u_added that is used
+    vec4 added;              // ADDED: the part of u_added that is used; 1: mixed as light
 };
 #ifdef HISTORY_ALONE // (temporal_sharpen.frag then writes the target)
 layout(location = 0) out highp vec4 o_history;
@@ -40,21 +40,15 @@ layout(location = 1) out highp vec4 o_history;
 #endif
 
 #ifdef ADDED
-// The game's curve (render/grade.h) and the way back.
-mediump float curve(mediump float x) { return x < 0.25 ? 0.232727 * x / (0.25 - 0.2 * x) : 0.709091 * (x - 0.25) / (0.95 * x + 0.25) + 0.290909; }
-mediump float light_of(mediump float y) {
-    const mediump float t = min((y - 0.290909) * 1.410256, 1.0);
-    return y < 0.290909 ? y * 0.25 / (0.232727 + 0.2 * y) : (0.25 + 0.25 * t) / (1.0 - 0.95 * t);
-}
-// Smoke over the picture. Both are toned already, and smoke hides light, not what a display makes of it: a lamp ten times white is
-// still white behind it. So their brightness is mixed as light, and toned again.
+#include "curve.glsl"
+// Smoke, fog and beams of light over the picture. They are kept as light, the picture is toned: so the brightness of both is mixed as light, as
+// it is in the game (a lamp ten times white is still white behind smoke), and toned again.
 mediump vec3 through(mediump vec3 c, mediump vec4 s) {
-    const mediump vec3 BRIGHT = vec3(0.299, 0.587, 0.114);
-    const mediump float most = max(c.r, max(c.g, c.b)), y = max(dot(c, BRIGHT), 1e-3), y_s = max(dot(s.rgb, BRIGHT), 1e-3), share = max(s.a, y_s);
-    const mediump float of_c = (most > 1.0 ? 4.0 * exp2(min((most - 1.0) * (1.0 / 0.06), 6.0)) : light_of(min(y, 0.947))) * (1.0 - s.a); // (BEYOND, tone.glsl)
-    const mediump float of_s = light_of(y_s / share) * share;
-    const mediump vec3 both = c * (of_c / y) + s.rgb * (of_s / y_s);
-    return both * (curve(of_c + of_s) / max(dot(both, BRIGHT), 1e-3));
+    const mediump float y = max(dot(c, BRIGHT), 1e-3), y_s = max(dot(s.rgb, BRIGHT), 1e-4);
+    if (added.z < 0.5) return c * (1.0 - s.a) + s.rgb * (curve(y_s) / y_s); // (TemporalOptions::mixed)
+    const mediump float of_c = light_behind(c, y) * (1.0 - s.a);
+    const mediump vec3 both = c * (of_c / y) + s.rgb;
+    return both * (curve(of_c + y_s) / max(dot(both, BRIGHT), 1e-3));
 }
 #endif
 const mediump float OWN_MOVES = 0.8; // how much of the trust below goes as a thing moves by itself, two pixels a frame: its light changes, too
@@ -164,7 +158,7 @@ void main() {
     mediump vec3 light = c * c;
 #ifdef ADDED
     const mediump vec4 before_it = textureLod(u_added, vec3(gl_FragCoord.xy * size.zw * added.xy, float(v_layer)), 0.0);
-    if (max(before_it.a, max(before_it.r, max(before_it.g, before_it.b))) > 0.002) light = through(light, before_it);
+    if (max(before_it.a, max(before_it.r, max(before_it.g, before_it.b))) > 0.0002) light = through(light, before_it);
 #endif
     o_color = vec4(share.w > 0.5 ? light : pow(light, vec3(1.0 / 2.2)), 1.0);
 #endif

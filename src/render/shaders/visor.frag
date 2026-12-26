@@ -16,6 +16,10 @@ layout(set = 2, binding = 3) uniform mediump sampler2D t_drops;    // which way 
 layout(set = 2, binding = 4) uniform mediump sampler2D t_drop;     // where they are
 layout(set = 2, binding = 5) uniform mediump sampler3D t_grade;    // (level.frag's)
 #include "tone.glsl"
+#ifndef OVER
+#include "as_light.glsl"
+#include "curve.glsl"
+#endif
 VISOR(set = 3);
 layout(set = 3, binding = 1) uniform Frame { vec4 drawn, one; }; // where in it the frame was drawn: top left, size; one over the picture's size
 
@@ -26,12 +30,22 @@ void main() {
 #endif
     const mediump float edge = texture(t_dirt, v_uv.xy).r, bits = texture(t_small, v_uv.xy * look.w).r, drop = texture(t_drop, v_uv.xy * around.z).r * clamp(v_uv.z * 2.0, 0.0, 1.0);
     const mediump float much = clamp(edge * (0.35 + 0.5 * bits) + 0.12 * v_uv.z * bits * bits, 0.0, 1.0);
+#ifdef OVER
     const mediump vec3 color = toned(v_light * (0.25 + 0.75 * bits) * look.x);
+#else // (kept as light)
+    const mediump vec3 color = as_light(v_light * (0.25 + 0.75 * bits) * look.x);
+#endif
     mediump vec4 seen = vec4(color * much, much);
     if (drop > 0.02) {
         const mediump vec2 way = texture(t_drops, v_uv.xy * around.z).rg * 2.0 - 1.0;
-        const mediump vec3 through = textureLod(u_color, vec3(drawn.xy + clamp(at + way * vec2(-0.12, 0.12), vec2(0.0), drawn.zw), float(v_view)), 0.0).rgb;
-        seen = mix(seen, vec4(min(through, vec3(1.0)), 1.0), drop * 0.75 * clamp(dot(way, way) * 2.0, 0.15, 1.0));
+        mediump vec3 through = textureLod(u_color, vec3(drawn.xy + clamp(at + way * vec2(-0.12, 0.12), vec2(0.0), drawn.zw), float(v_view)), 0.0).rgb;
+#ifndef OVER
+        const mediump float y = max(dot(through, BRIGHT), 1e-3);
+        through *= light_behind(through, y) / y;
+#else
+        through = min(through, vec3(1.0));
+#endif
+        seen = mix(seen, vec4(through, 1.0), drop * 0.75 * clamp(dot(way, way) * 2.0, 0.15, 1.0));
     }
     if (max(seen.a, max(seen.r, max(seen.g, seen.b))) < 0.004) discard;
     if (look.y < 0.5) seen.rgb = pow(clamp(seen.rgb, 0.0, 1.0), vec3(1.0 / 2.2));

@@ -36,7 +36,7 @@ using namespace iso;
 namespace {
 constexpr const char* kKept = "display.txt"; // (the Quest app's, in its files)
 
-struct Options { float exposure = 0; /* 0: as the game finds it */ std::filesystem::path level; std::string shot, live, game, player; std::vector<std::string> game_settings; std::string press, go, orders, try_hands, try_moves, try_thing, try_screen, try_use, try_grips; double try_particles = 0; float try_button[2] = {}; Quality quality = kHere; int live_at = 0, live_run = 0, try_scroll = 0; std::string shot_motion; bool movers = true; gr::Vec3 at; float heading = 0, pitch = 0; int width = 1600, height = 900, msaa = 4, frames = 0, foveation = 0; float eye_scale = 1; int check = 0; bool xr = false, half_rate = true; bool taa = false, space_warp = false, check_shimmer = false, panel = false, check_display = false, dynamic = false, check_dynamic = false, made_head = false, still = false; bool upscale = false; float dynamic_least = 0.5f, part = 0; Sharpening sharpening = Sharpening::Off; float rcas = 0.5f; bool qsr_quality = true; std::string trace; Comfort comfort; TemporalOptions temporal; Culling culling; int bounce_parts = 8; Look look; ShadowOptions shadows; bool torch = false; int refresh = 72; };
+struct Options { Effects effects; bool missing = false; float exposure = 0; /* 0: as the game finds it */ std::filesystem::path level; std::string shot, live, game, player; std::vector<std::string> game_settings; std::string press, go, orders, try_hands, try_moves, try_thing, try_screen, try_use, try_grips; double try_particles = 0; float try_button[2] = {}; Quality quality = kHere; int live_at = 0, live_run = 0, try_scroll = 0; std::string shot_motion; bool movers = true; gr::Vec3 at; float heading = 0, pitch = 0; int width = 1600, height = 900, msaa = 4, frames = 0, foveation = 0; float eye_scale = 1; int check = 0; bool xr = false, half_rate = true; bool taa = false, space_warp = false, check_shimmer = false, panel = false, check_display = false, dynamic = false, check_dynamic = false, made_head = false, still = false; bool upscale = false; float dynamic_least = 0.5f, part = 0; Sharpening sharpening = Sharpening::Off; float rcas = 0.5f; bool qsr_quality = true; std::string trace; Comfort comfort; TemporalOptions temporal; Culling culling; int bounce_parts = 8; Look look; ShadowOptions shadows; bool torch = false; int refresh = 72; };
 
 // What a quality says, where it is used.
 void use(Options& o) {
@@ -59,6 +59,7 @@ Options read_options(int argc, char** argv) {
         else if (a == "--orders") o.orders = next(); // a file looked at while it runs: a line "go <as --go>" "press <as --press, own+ from now>", "look <degrees up, for the game>" or "movers 0" does that next
         else if (a == "--live") o.live = next();
         else if (a == "--live-run") o.live_run = std::atoi(next()); // so many of its last frames drawn one after another
+        else if (a == "--missing") o.missing = true; // lists what the game shows and we do not draw: in a recording (--live), else of all that the level's files place
         else if (a == "--no-movers") o.movers = false;
         else if (a == "--live-at") o.live_at = std::atoi(next());
         else if (a == "--heading") o.heading = std::strtof(next(), nullptr);
@@ -157,6 +158,12 @@ Options read_options(int argc, char** argv) {
         else if (a == "--torch-shadows") o.shadows.torch = std::atoi(next()) != 0;
         else if (a == "--torch-map") { const int side = std::atoi(next()); o.shadows.torch_side = side < 768 ? 512 : side < 1536 ? 1024 : 2048; }
         else if (a == "--shadow-filter") { const std::string how = next(); if (how != "sharp" && how != "soft") throw std::runtime_error("--shadow-filter sharp or soft"); o.shadows.filter = how == "soft"; }
+        else if (a == "--no-particles") o.effects.particles = false;
+        else if (a == "--no-fog") o.effects.fog = false;
+        else if (a == "--no-shafts") o.effects.shafts = false;
+        else if (a == "--no-clothes") o.effects.clothes = false;
+        else if (a == "--no-probes") o.effects.probes = false;
+        else if (a == "--no-mixed") o.temporal.mixed = false;
         else if (a == "--bounce-parts") o.bounce_parts = std::atoi(next());
         else if (a == "--reflections") {
             const std::string how = next();
@@ -197,8 +204,8 @@ struct Recording {
         constexpr size_t before = offsetof(LiveFrame, use);
         frame = {};
         if (!file.read(reinterpret_cast<char*>(&frame), before)) return false;
-        const size_t all = frame.magic == LIVE_BEFORE ? before : frame.magic == LIVE_BUTTONLESS ? (offsetof(LiveFrame, button) + 7) / 8 * 8 : frame.magic == LIVE_CLOUDLESS ? offsetof(LiveFrame, clouds) : sizeof frame; // (its end filled up to eight)
-        if (frame.magic == LIVE_BEFORE || frame.magic == LIVE_BUTTONLESS || frame.magic == LIVE_CLOUDLESS) frame.magic = LIVE_MAGIC;
+        const size_t all = frame.magic == LIVE_BEFORE ? before : frame.magic == LIVE_BUTTONLESS ? (offsetof(LiveFrame, button) + 7) / 8 * 8 : frame.magic == LIVE_CLOUDLESS ? offsetof(LiveFrame, clouds) : frame.magic == LIVE_PICKLESS ? offsetof(LiveFrame, pickups) : sizeof frame; // (its end filled up to eight)
+        if (frame.magic == LIVE_BEFORE || frame.magic == LIVE_BUTTONLESS || frame.magic == LIVE_CLOUDLESS || frame.magic == LIVE_PICKLESS) frame.magic = LIVE_MAGIC;
         file.read(reinterpret_cast<char*>(&frame) + before, std::streamsize(all - before));
         if (all <= offsetof(LiveFrame, button_middle)) frame.button = 0;
         if (frame.magic != LIVE_MAGIC || frame.changed > 1000000 || frame.removed > 1000000 || frame.bones > 1000000 || frame.parts > 1000000 || frame.clouds > 1000 || frame.puffs > 100000) throw std::runtime_error("not a recording of the game's scene");
@@ -349,7 +356,7 @@ void write_picture(gr::GpuContext& gpu, const Target& t, const std::string& path
 Display display_of(const Options& o) {
     Display d;
     d.msaa = o.msaa, d.taa = o.taa, d.fall = o.temporal.fall, d.blend = o.temporal.blend, d.scale = o.eye_scale, d.upscale = o.upscale, d.dynamic = o.dynamic, d.least = o.dynamic_least;
-    d.sharpening = o.sharpening, d.rcas = o.rcas, d.qsr_quality = o.qsr_quality, d.space_warp = o.space_warp, d.foveation = o.foveation, d.reflections = int(o.look.reflections), d.quality = o.quality, d.graded = o.look.graded, d.bounce = o.look.bounce > 0, d.shadows = o.shadows, d.torch = o.torch, d.refresh = o.refresh, d.comfort = o.comfort;
+    d.sharpening = o.sharpening, d.rcas = o.rcas, d.qsr_quality = o.qsr_quality, d.space_warp = o.space_warp, d.foveation = o.foveation, d.reflections = int(o.look.reflections), d.quality = o.quality, d.effects = o.effects, d.mixed = o.temporal.mixed, d.graded = o.look.graded, d.bounce = o.look.bounce > 0, d.shadows = o.shadows, d.torch = o.torch, d.refresh = o.refresh, d.comfort = o.comfort;
     return d;
 }
 
@@ -407,7 +414,7 @@ int run_headset(Options& o) {
         const Uint64 began = SDL_GetTicksNS();
         level.reset();
         level = std::make_unique<LevelRenderer>(*gpu, folder, Temporal::kColor, gpu->depth_format(), gpu->sample_count(), 2, session->foveated(), !o.game.empty(), o.shadows);
-        level->culling = o.culling, level->shadows = o.shadows, level->try_torch = display.torch, level->cards = display.comfort.cards;  level->bounce_parts = o.look.bounce > 0 ? o.bounce_parts : 0;
+        level->culling = o.culling, level->shadows = o.shadows, level->try_torch = display.torch, level->cards = display.comfort.cards, level->effects = o.effects;  level->bounce_parts = o.look.bounce > 0 ? o.bounce_parts : 0;
         std::printf("%s in %.1f s: %s\n", folder.filename().c_str(), double(SDL_GetTicksNS() - began) / 1e9, level->summary().c_str());
     };
     std::printf("%s; eyes %d x %d\n", session->runtime_name().c_str(), facts.width, facts.height);
@@ -494,7 +501,8 @@ int run_headset(Options& o) {
         o.look.reflections = Reflections(display.reflections), o.look.graded = display.graded;
         o.look.bounce = display.bounce ? o.look.bounce > 0 ? o.look.bounce : 1 : 0;
         o.quality = display.quality, o.shadows = display.shadows, use(o);
-        if (level) level->culling = o.culling, level->shadows = o.shadows, level->try_torch = display.torch, level->cards = display.comfort.cards;
+        if (level) level->culling = o.culling, level->shadows = o.shadows, level->try_torch = display.torch, level->cards = display.comfort.cards, level->effects = o.effects = display.effects;
+        o.temporal.mixed = display.mixed;
         if (level) level->bounce_parts = display.bounce ? o.bounce_parts : 0;
         session->set_settings(settings);
         std::printf("display: %d x %d", w, h);
@@ -740,10 +748,11 @@ int run_headset(Options& o) {
             person.screen(before ? middle : nullptr, faces, at_head);
             if (person.frame(turning, display.comfort, at_head, dt, carries)) temporal->restart();
             const auto& takes = moments.card_thing();
+            const auto& picks = moments.picks();
             game->head({1, person.heading(at_head), look_up < 5 ? look_up : head_up, {person.went()[0], person.went()[1]}, double(SDL_GetTicksNS()) / 1e9, moments.clock(),
                         points.is, {points.from.x, points.from.y, points.from.z}, {points.along.x, points.along.y, points.along.z}, uint32_t(takes.is) + takes.in, {takes.at.x, takes.at.y, takes.at.z},
-                        panel_open ? 0 : moments.screen().state(), {moments.screen().x(), moments.screen().y()}, screen_roll, moments.touched(), {moments.touched_at().x, moments.touched_at().y, moments.touched_at().z}, !panel_open && moments.screen().lights()});
-        } else if (game) game->head({0, 0, 0, {person.went()[0], person.went()[1]}, double(SDL_GetTicksNS()) / 1e9, moments.clock(), 0, {}, {}, 0, {}, 0, {}, 0, moments.touched(), {}, 0});
+                        panel_open ? 0 : moments.screen().state(), {moments.screen().x(), moments.screen().y()}, screen_roll, moments.touched(), {moments.touched_at().x, moments.touched_at().y, moments.touched_at().z}, !panel_open && moments.screen().lights(), {picks[0], picks[1], picks[2], picks[3], picks[4], picks[5]}});
+        } else if (game) game->head({0, 0, 0, {person.went()[0], person.went()[1]}, double(SDL_GetTicksNS()) / 1e9, moments.clock(), 0, {}, {}, 0, {}, 0, {}, 0, moments.touched(), {}, 0, {}});
         if (game && moments.frame(dt, live.flags & LIVE_FIRST_PERSON, SDL_GetTicksNS() - last_scene > 500'000'000)) temporal->restart();
         if (const auto* at = moments.stands()) { // (seen from there as the game still brings her to it)
             person.begin(at->heading + scripted.left, at_head), own_since = double(SDL_GetTicksNS()) / 1e9;
@@ -1223,6 +1232,57 @@ void check_shimmer(gr::GpuContext& gpu, LevelRenderer& level, const Target& targ
 }
 } // namespace
 
+// --missing: 2 if there is something that nobody has looked at yet.
+int tell_missing(LevelRenderer& level, const Options& o) {
+    level.count_missing = true;
+    size_t frames = 0;
+    if (!o.live.empty()) {
+        for (Recording r(o.live); r.next(); frames++) {
+            level.follow(r.frame, r.lists());
+            if (frames % 30 == 0) level.missing_near({r.frame.eye[0], r.frame.eye[1], r.frame.eye[2]});
+        }
+    } else { // as if the game showed all that the level's files place
+        const Level all = load_level(o.level);
+        const Materials materials = load_materials(o.level);
+        std::vector<LiveObject> objects;
+        for (const Placement& p : all.placements) {
+            if (p.count <= 0 || p.cull & 4) continue; // (4: not rendered)
+            const Renderable& r = all.renderables[size_t(p.first)];
+            const int family = r.material < 0 || r.material_source ? 0 : materials.shaders[size_t(materials.materials[size_t(r.material)].shader)].family;
+            LiveObject x{};
+            x.id = objects.size() + 1, x.first = uint32_t(p.first), x.count = uint8_t(p.count);
+            x.type = family == 27 ? 0 : family == 12 ? 1 : r.model >= 0 && !r.model_source && !all.submeshes[size_t(r.model)].bones.empty() ? 4 : 3;
+            for (size_t a = 0; a < 3; a++) for (size_t k = 0; k < 4; k++) x.rows[a * 4 + k] = p.transform[k * 4 + a];
+            std::memcpy(x.constants, p.constants.data(), sizeof x.constants);
+            objects.push_back(x);
+        }
+        LiveFrame f{};
+        f.magic = LIVE_MAGIC, f.number = 1, f.objects = f.changed = uint32_t(objects.size());
+        LiveLists lists{};
+        lists.changed = objects.data();
+        level.follow(f, lists), frames = 1;
+    }
+    size_t news = 0;
+    for (const Missing& m : level.missing()) {
+        news += m.state == Missing::New;
+        std::printf("%s family %d, %zu things", m.state == Missing::New ? "NEW     " : m.state == Missing::ToDo ? "to do   " : "settled ", m.family, m.at.size());
+        if (m.nearest < 1e8f) std::printf(", the nearest she came %.1f m", double(m.nearest));
+        std::printf("%s%s%s\n", m.placeless ? "; made as the game goes, and no place left for them" : "", *m.what ? ": " : "", m.what);
+        if (m.state == Missing::Settled) continue;
+        std::vector<std::pair<int, std::string>> models;
+        for (const auto& [name, count] : m.models) models.push_back({count, name});
+        std::sort(models.rbegin(), models.rend());
+        for (size_t i = 0; i < models.size() && i < 12; i++) std::printf("          %5d  %s\n", models[i].first, models[i].second.c_str());
+        if (models.size() > 12) std::printf("                 and %zu more models\n", models.size() - 12);
+        std::printf("          features");
+        size_t told = 0;
+        for (const uint64_t f : m.features) if (told++ < 6) std::printf(" %llx", static_cast<unsigned long long>(f));
+        std::printf("%s\n", told > 6 ? " ..." : "");
+    }
+    std::printf("missing: %zu kinds, %zu of them new, in %zu frames of %s\n", level.missing().size(), news, frames, o.level.filename().string().c_str());
+    return news ? 2 : 0;
+}
+
 int main(int argc, char** argv) try {
 #ifdef SDL_PLATFORM_ANDROID
     // The Quest app: its options are args.txt's lines, its messages go to viewer.log, both in the app's files.
@@ -1267,10 +1327,11 @@ int main(int argc, char** argv) try {
         const Uint64 began = SDL_GetTicksNS();
         const bool blended = o.taa || o.check_shimmer;
         const SDL_GPUTextureFormat drawn_format = blended ? Temporal::kColor : gr::GpuContext::kColorFormat;
-        const auto level_held = std::make_unique<LevelRenderer>(*gpu, o.level, drawn_format, gpu->depth_format(), gpu->sample_count(), 1, false, !o.live.empty() || !o.try_use.empty(), o.shadows); // (large: not for a thread's stack)
+        const auto level_held = std::make_unique<LevelRenderer>(*gpu, o.level, drawn_format, gpu->depth_format(), gpu->sample_count(), 1, false, !o.live.empty() || !o.try_use.empty() || o.missing, o.shadows); // (large: not for a thread's stack)
         LevelRenderer& level = *level_held;
         std::printf("read in %.1f s: %s\n", double(SDL_GetTicksNS() - began) / 1e9, level.summary().c_str());
-        level.culling = o.culling, level.shadows = o.shadows, level.try_torch = o.torch, level.cards = o.comfort.cards;  level.bounce_parts = o.look.bounce > 0 ? o.bounce_parts : 0;
+        level.culling = o.culling, level.shadows = o.shadows, level.try_torch = o.torch, level.cards = o.comfort.cards, level.effects = o.effects;  level.bounce_parts = o.look.bounce > 0 ? o.bounce_parts : 0;
+        if (o.missing) return tell_missing(level, o);
         Target target;
         std::unique_ptr<Temporal> temporal;
         auto size_to = [&](int w, int h) {
@@ -1494,6 +1555,85 @@ int main(int argc, char** argv) try {
                 const gr::Vec3 seen = level.hand_rig().tip(1, level.hands[1], 1);
                 std::printf("poke: %d clicks, %u told to the game; the button %.1f mm in, the finger as drawn %.1f mm from where its front was\n", clicks, moments.touched(), double(b->in * 1000), double(gr::dot(seen - b->at, b->out) * 1000));
             }
+            if (int pulls = 0; !o.live.empty() && std::sscanf(o.try_moves.c_str(), "suit,%d", &pulls) == 1) { // "suit,FRAME": the recording goes on (--live-at: from there) as the game would, and a hand has pulled the nearest lever down by that frame of it
+                Recording r(o.live);
+                while (r.frame.number + 90 < uint32_t(pulls) && r.next()) level.follow(r.frame, r.lists());
+                Moments moments;
+                double clock = r.frame.clock, end = clock + 30;
+                int state = -1, shots = 0;
+                for (int i = 0; clock < end; i++) {
+                    const float dt = 1 / 36.0f;
+                    clock += double(dt * moments.clock());
+                    bool more = true;
+                    while (more && r.frame.clock < clock) if ((more = r.next())) { level.follow(r.frame, r.lists()); moments.scene(r.frame, r.lists(), o.comfort); }
+                    if (!more) break;
+                    const bool own = r.frame.flags & LIVE_FIRST_PERSON;
+                    Moments::Hand hands[2];
+                    if (const LevelRenderer::Pull* l = nullptr; r.frame.button) {
+                        for (const auto& k : level.levers()) if (!l || std::hypot(k.hinge.x - r.frame.button_at[0], k.hinge.z - r.frame.button_at[2]) < std::hypot(l->hinge.x - r.frame.button_at[0], l->hinge.z - r.frame.button_at[2])) l = &k;
+                        const float in = (float(r.frame.number) - float(pulls) + 60) / 60, a = 0.3f + std::clamp(in * 1.3f - 0.3f, 0.0f, 1.0f) * 2.54f;
+                        const gr::Vec3 at = l->hinge + (l->up * std::cos(a) + l->out * std::sin(a)) * 0.146f, ahead = l->out * -1.0f, thumb = l->side;
+                        hands[1] = {true, {at, gr::cross(ahead, thumb), ahead * -1.0f, thumb * -1.0f}};
+                        hands[1].from = at, hands[1].along = ahead, hands[1].grip = in > 0.1f ? 1.0f : 0.0f;
+                    }
+                    const bool cut = moments.frame(dt, own);
+                    moments.hands(level, dt, hands, {r.frame.eye[0], r.frame.eye[1], r.frame.eye[2]}, {0, 0, 1}, own && !moments.stays(), true, o.comfort);
+                    const bool back = moments.came_back();
+                    const int now = own | moments.stays() << 1 | (moments.light() > 0.99f) << 2 | (moments.light() < 0.01f) << 3 | (moments.pull().holder() == 1) << 4;
+                    if (now != state || cut || back) state = now, shots++, std::printf("suit: %.2f s, frame %u, the game's clock %.2f, x%.0f, own %d, kept %d, light %.2f, shade %.2f, lever %.0f, eyes %.2f over her feet, button %u, load %u%s%s\n", double(i) / 36, r.frame.number, r.frame.clock, double(moments.clock()), own, moments.stays(),
+                        double(moments.light()), double(r.frame.shade), double(moments.pull().angle() * 57.3f), double(r.frame.eye[1] - r.frame.body[1]), r.frame.button, r.frame.loads, cut ? ", cut" : "", back ? ", back" : "");
+                }
+            }
+            if (float x = 0, y = 0, z = 0; std::sscanf(o.try_moves.c_str(), "stow,%f,%f,%f", &x, &y, &z) == 3) { // "stow,X,Y,Z[,drop|,held]": the right hand takes the pickup whose icon is there and lets go of it at the chest; or before her; or has it there still
+                const bool drop = o.try_moves.ends_with("drop"), stays = o.try_moves.ends_with("held");
+                Moments moments;
+                LiveFrame said{};
+                const LiveLists none{};
+                const gr::Vec3 icon{x, y, z}, ahead = gr::normalize(gr::Vec3{x - o.at.x, 0, z - o.at.z});
+                said.flags = LIVE_FIRST_PERSON, said.pickups[0] = {317, {x, y, z}};
+                Comfort comfort = o.comfort;
+                comfort.hand_lean = 0;
+                const gr::Vec3 chest = o.at + ahead * 0.12f - gr::Vec3{0, 0.4f, 0}, before = o.at + ahead * 0.42f - gr::Vec3{0, 0.12f, 0};
+                for (int i = 0; i < (stays || drop ? 130 : 170); i++) {
+                    const auto ease = [&](int from, int frames) { const float e = std::clamp(float(i - from) / float(frames), 0.0f, 1.0f); return e * e * (3 - 2 * e); };
+                    const gr::Vec3 up = icon + gr::Vec3{0, 0.06f, 0}, at = up + (before - up) * ease(60, 25) + (chest - before) * (stays || drop ? 0.0f : ease(95, 20));
+                    Moments::Hand hands[2];
+                    const gr::Vec3 fore = gr::normalize(ahead - gr::Vec3{0, 0.4f, 0}), thumb = gr::normalize(gr::cross(gr::Vec3{0, 1, 0}, ahead) * -1.0f);
+                    hands[1] = {true, {at, gr::cross(fore, thumb), fore * -1.0f, thumb * -1.0f}};
+                    hands[1].from = at, hands[1].along = fore, hands[1].grip = i > 40 && (stays || i < (drop ? 95 : 125)) ? 1.0f : 0.0f;
+                    if (moments.touched()) said.pickups[0].number = 0; // (the game has heard)
+                    moments.scene(said, none, comfort);
+                    const float felt = moments.hands(level, 1 / 36.0f, hands, o.at, ahead, true, true, comfort).strength;
+                    if (i % 15 == 0 || felt > 0) std::printf("stow: %d, picks %u, busy %d, %zu drawn elsewhere, told %u%s\n", i, moments.picks()[0], moments.busy(1), level.elsewhere.size(), moments.touched(), felt > 0 ? ", felt" : "");
+                }
+            }
+            if (float to = 0, tilt = 0; std::sscanf(o.try_moves.c_str(), "pull,%f,%f", &to, &tilt) >= 1) { // "pull,DEGREES,TILT": the right hand takes the nearest lever, its thumb so far from along the bar, and pulls it so far; below 0: it only comes near
+                const LevelRenderer::Pull* l = nullptr;
+                for (const auto& i : level.levers()) if (!l || gr::length(i.hinge - o.at) < gr::length(l->hinge - o.at)) l = &i;
+                if (!l) throw std::runtime_error("no lever");
+                std::printf("pull: %zu levers; the nearest of %zu parts at %.3f %.3f %.3f\n", level.levers().size(), l->places.size(), double(l->hinge.x), double(l->hinge.y), double(l->hinge.z));
+                Moments moments;
+                LiveFrame said{};
+                const LiveLists none{};
+                said.flags = LIVE_FIRST_PERSON, said.button = 1;
+                said.button_at[0] = l->hinge.x, said.button_at[1] = l->hinge.y - 1.6f, said.button_at[2] = l->hinge.z;
+                Comfort comfort = o.comfort;
+                comfort.hand_lean = 0;
+                const Lever::Shape shape{l->hinge, l->side, l->up, l->out};
+                const float t = tilt * 0.0174533f;
+                const gr::Vec3 ahead = l->out * -1.0f, thumb = gr::normalize(l->side * (gr::dot(l->side, gr::cross(gr::Vec3{0, 1, 0}, ahead)) > 0 ? -std::cos(t) : std::cos(t)) + l->up * std::sin(t));
+                int ticks = 0;
+                for (int i = 0; i < 100; i++) {
+                    Moments::Hand hands[2];
+                    const float comes = std::max(0.3f - float(i) * 0.02f, 0.0f), a = shape.rest + std::clamp(float(i - 25) / 60, 0.0f, 1.0f) * std::max(to, 0.0f) * 0.0174533f;
+                    const gr::Vec3 at = l->hinge + (l->up * std::cos(a) + l->out * std::sin(a)) * shape.reach + l->out * comes;
+                    hands[1] = {true, {at, gr::cross(ahead, thumb), ahead * -1.0f, thumb * -1.0f}};
+                    hands[1].from = at, hands[1].along = ahead, hands[1].grip = i > 18 && to >= 0 ? 1.0f : 0.0f;
+                    moments.scene(said, none, comfort);
+                    ticks += moments.hands(level, 1 / 36.0f, hands, o.at, ahead, true, true, comfort).strength > 0;
+                    if (i % 11 == 0) std::printf("pull: hand at %.0f degrees, the lever at %.0f, held %d, blue %d, told %u, %d ticks\n", double(a / 0.0174533f), double(moments.pull().angle() / 0.0174533f), moments.pull().holder() == 1, moments.pull().glows(), moments.touched(), ticks);
+                }
+            }
             std::vector<uint8_t> rolls, rolled;
             std::pair<int, int> rolls_on;
             if (float x = 0, y = 0, from = 0; std::sscanf(o.try_screen.c_str(), "%f,%f,%f", &x, &y, &from) == 3) {
@@ -1595,7 +1735,7 @@ int main(int argc, char** argv) try {
                 }
                 if (o.try_button[0] > 0 || o.try_button[1] > 0) for (auto& b : level.buttons()) b.in = o.try_button[0] / 1000, b.glow = o.try_button[1];
                 if (o.try_particles > 0) level.try_particles = o.try_particles + double(f) / 36;
-                if (!o.try_moves.empty() && !held && !o.try_moves.starts_with("poke")) pose_hands(float(f - frames));
+                if (!o.try_moves.empty() && !held && !o.try_moves.starts_with("poke") && !o.try_moves.starts_with("pull") && !o.try_moves.starts_with("stow")) pose_hands(float(f - frames));
                 if (o.try_moves == "look") views = view_from(o.at + gr::Vec3{std::cos(o.heading * 0.0174533f), 0, -std::sin(o.heading * 0.0174533f)} * (0.015f * float(f - frames)), o.heading, o.pitch, float(o.width) / float(o.height));
                 SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(gpu->device());
                 stats = frame(cmd, views);

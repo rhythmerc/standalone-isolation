@@ -4,6 +4,7 @@
 // changed while it runs. The right controller points at it, its trigger or A clicks.
 
 #include "viewer/quality.h"
+#include "render/effects.h"
 #include "render/shadow_maps.h"
 #include "viewer/first_person.h"
 
@@ -34,6 +35,8 @@ struct Display {
     int reflections = 2;             // none, as the game has them, as if on the room's walls (render/level_renderer.h)
     Quality quality = kHere;         // what a PC has better than the headset (viewer/quality.h)
     bool bounce = true;              // light that goes round (render/bounce_light.h)
+    Effects effects;                 // what is drawn at all, to see what it costs (render/level_renderer.h)
+    bool mixed = true;               // smoke and fog mixed as light (render/temporal.h)
     ShadowOptions shadows;           // the lamps' and the torch's
     bool torch = false;              // the player's torch lit in the right hand, until the game's own is there
     Comfort comfort;         // turning and walking, in the running game

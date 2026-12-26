@@ -283,8 +283,14 @@ static int is_of(uint64_t record, uint32_t id) { return AT(uint32_t, record + 0x
 static int terminal_icon(uint64_t record) { return is_of(record, ICON); }
 // (The documents at the end of the first level are taken in the hand (src/viewer/moments.h), which uses them so, too.)
 // (Every button's icon is the same one of ARCHETYPES\GAMEPLAY\USE; what follows its id is made of where it is among the level's scripts.)
-enum { BUTTON_ICON = 0x447656CD, SHOWER_WHERE = (int)0xE22CEC2E, DOCUMENTS_WHERE = (int)0xCC3A9A6A };
-int by_touch(uint64_t record) { return AT(uint32_t, record + 0x58) == BUTTON_ICON && (AT(uint32_t, record + 0x5C) == (uint32_t)SHOWER_WHERE || AT(uint32_t, record + 0x5C) == (uint32_t)DOCUMENTS_WHERE); }
+// (That of the lockers for a space suit is their own: a lever pulled by hand. All that can be taken along has one of its own, too: REQUIRED_ASSETS\PICKUPS\PICKUP_COMMON.)
+enum { SUIT_ICON = 0x1CD39A0C, PICKUP_ICON = 0x1321FBF7, BUTTON_ICON = 0x447656CD, SHOWER_WHERE = (int)0xE22CEC2E, DOCUMENTS_WHERE = (int)0xCC3A9A6A };
+int is_pickup(uint64_t record) { return AT(uint32_t, record + 0x58) == PICKUP_ICON; }
+int by_hand(const LiveHead* h, uint64_t record, int which) {
+    if (h->on && is_pickup(record)) for (int k = 0; k < LIVE_PICKUPS; k++) if (h->picks[k] == (uint32_t)which + 1) return 1;
+    return 0;
+}
+int by_touch(uint64_t record) { return AT(uint32_t, record + 0x58) == SUIT_ICON || (AT(uint32_t, record + 0x58) == BUTTON_ICON && (AT(uint32_t, record + 0x5C) == (uint32_t)SHOWER_WHERE || AT(uint32_t, record + 0x5C) == (uint32_t)DOCUMENTS_WHERE)); }
 // A finger on the screen of one that is off, or on a button of the world, uses it as the pad's button would, if it can be used now.
 void terminal_press(const LiveHead* h) {
     static uint32_t heard;
@@ -297,7 +303,7 @@ void terminal_press(const LiveHead* h) {
     for (int i = 0; i < 1024; i++) {
         const uint64_t r = uses + 0x78 + 0xB0 * (uint64_t)i;
         const float far = apart((const float*)(uintptr_t)(r + 0x40), h->touch);
-        if ((AT(uint8_t, r + 0xA6) & 0x47) == 7 && (terminal_icon(r) || by_touch(r)) && far < least) least = far, one = r;
+        if ((AT(uint8_t, r + 0xA6) & 0x47) == 7 && (terminal_icon(r) || by_touch(r) || by_hand(h, r, i)) && far < least) least = far, one = r;
     }
     const uint64_t over = run(LAYER_CALLED, all, P("pickupOverlay"), 0);
     if (one && over) AT(uint8_t, over + 0x46C) = 1, run(USE, uses, player, one); // (it takes that as the button's)
