@@ -2,7 +2,7 @@
 #pragma once
 #include <stdint.h>
 
-enum { LIVE_BEFORE = 0x354F5349, LIVE_BUTTONLESS = 0x374F5349, LIVE_CLOUDLESS = 0x394F5349, LIVE_PICKLESS = 0x3A4F5349, LIVE_MAGIC = 0x3B4F5349, LIVE_CONSTANTS = 180, LIVE_EMITS = 80 }; // LIVE_EMITS: from there on how it glows, as Emits (formats/level.h), of what is no light and no particles
+enum { LIVE_BEFORE = 0x354F5349, LIVE_BUTTONLESS = 0x374F5349, LIVE_CLOUDLESS = 0x394F5349, LIVE_PICKLESS = 0x3A4F5349, LIVE_HANDLESS = 0x3B4F5349, LIVE_MAGIC = 0x3C4F5349, LIVE_CONSTANTS = 180, LIVE_EMITS = 80 }; // LIVE_EMITS: from there on how it glows, as Emits (formats/level.h), of what is no light and no particles
 enum { LIVE_GLOWS = 0x40 };       // in LiveObject::hidden too: the game has it glow, as something she can use
 enum { LIVE_OWN = 0x80 };         // in LiveObject::hidden: a part of the player's own body (the rest: the game does not show it)
 enum { LIVE_USES = 8 };            // LiveFrame::flags from this bit on: what her hand points at to use, by the game's number and 1 (0: nothing)
@@ -29,6 +29,12 @@ typedef struct LiveTerminal {
 enum { LIVE_PICKUPS = 6 };
 // A small thing that she can take along, near her: the game's number of it and 1, and where its icon is.
 typedef struct LivePickup { uint32_t number; float at[3]; } LivePickup;
+
+// What she has in her hand of what she carries (tools/recomp/runtime/carried.c), and what the player's hand would do with it: one thing at a time, until the
+// frame says that it was done.
+typedef struct LiveHeld { uint32_t is, lit, count, did; float left; } LiveHeld; // 1: a flare, 0: nothing that we know; how many she has; LiveAsk::number of the last that was done; seconds it still burns
+enum { ASK_NOTHING, ASK_GIVE, ASK_HOLD, ASK_LIGHT, ASK_THROW, ASK_AWAY, ASK_DROP, ASK_TAKE }; // one more in her pockets; into her hand; lit (and into her hand before that); thrown, burning; back into her pockets; out of her hand and no longer hers; one that was thrown into her hand again, burning on
+typedef struct LiveAsk { uint32_t number, what; float rows[12], goes[3]; uint32_t of; } LiveAsk; // thrown: from where, its z the way its burning end is, and how fast, m/s; of: the number that the one to take was thrown by
 
 typedef struct LiveFrame {
     uint32_t magic, number, objects, changed, removed; // (LiveLists; in a recording they follow, in its order)
@@ -58,6 +64,8 @@ typedef struct LiveFrame {
     uint32_t clouds, puffs; // the systems of particles that its processor moves, and the particles of all of them
     // (Those of LIVE_PICKLESS here.)
     LivePickup pickups[LIVE_PICKUPS]; // the nearest first; number 0: no more of them
+    // (Those of LIVE_HANDLESS here.)
+    LiveHeld held;
 } LiveFrame;
 
 // A part of the level whose material is told: all of them at first, then those a script gave another (a screen that comes on).
@@ -105,4 +113,5 @@ typedef struct LiveHead {
     uint32_t ray;     // the ray from the hand to the terminal's screen is seen: what it is at lights up (a finger lights nothing)
     uint32_t picks[LIVE_PICKUPS]; // the pickups (LivePickup::number) that a hand takes, and so nothing else
     float wish[2];    // how she is meant to walk, m/s over the world's x and z, whatever stops her
+    LiveAsk ask;
 } LiveHead;

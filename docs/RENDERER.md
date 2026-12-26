@@ -195,6 +195,7 @@ The original's picture is what is aimed at, not a limit. What is kept though the
 - No glare of the lens, grain or darkened corners: they belong to a camera, not to eyes.
 - Particles that hang before the camera wherever it looks are not drawn: not for a headset.
 - Smoke that is stopped finishes: what is in the air lives out its time and no more comes. The original takes all of it away at once, as under a sliding door that has opened.
+- A flare's smoke: each of its cards faces the eyes by itself. All of them facing one way, as elsewhere, they were seen edge on from the hand that holds it.
 
 ## Particles
 

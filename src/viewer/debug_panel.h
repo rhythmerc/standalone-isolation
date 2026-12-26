@@ -59,10 +59,12 @@ public:
 
     // A level that was just chosen, of kLevelStarts, once; -1: none. And whether its opening scene is to be seen.
     int jump() { return std::exchange(jump_, -1); }
+    bool flare() { return std::exchange(flare_, false); } // one more is wanted, and in her hand
     bool with_intro() const { return intro_; }
 
 private:
     int jump_ = -1;
+    bool flare_ = false;
     bool intro_ = true;
     SDL_Renderer* renderer_;
     int tab_ = 0;     // the picture, the light, moving

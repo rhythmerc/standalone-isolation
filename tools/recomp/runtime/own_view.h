@@ -6,6 +6,7 @@ int own_first_person(void);  // she looks out of her own eyes (no film, no scrip
 uint32_t own_doing(void);    // LiveFrame::doing
 float own_pace(void);        // m/s, pushed all the way
 int own_paused(void);        // time stands still
+double own_clock(void); // seconds
 void own_view_look(void);    // before the game's camera steps: where she looks
 void own_view_step(void);    // before its characters are moved: that, and her step
 __attribute__((visibility("default"))) void game_head(const LiveHead* head); // from the headset, whenever it has something new

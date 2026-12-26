@@ -132,7 +132,9 @@ void LevelRenderer::gather_haze(const Views& views, const std::function<bool(con
     auto seen = [&](const gr::Vec3& at, float reach) { const gr::Vec3 half[3] = {{reach, 0, 0}, {0, reach, 0}, {0, 0, reach}}; return in_view(at, half, reach); };
     for (const auto& [id, h] : hazes_) {
         const float* const n = h.numbers;
-        const gr::Vec3 at{h.rows[3], h.rows[7], h.rows[11]};
+        float r[12];
+        std::copy_n(h.rows, 12, r), goes_along(r);
+        const gr::Vec3 at{r[3], r[7], r[11]};
         const float away = gr::length(at - middle);
         if (const auto fog = fogs_.find(h.renderable); fog != fogs_.end()) { // its colour, how strong, how opaque, dense, -, how softly it meets things, where it fades: twice, its size
             if (!effects.fog || !(n[4] > 0) || !(n[5] > 0) || !(n[12] > 0)) continue;
@@ -155,7 +157,6 @@ void LevelRenderer::gather_haze(const Views& views, const std::function<bool(con
         } else { // when it starts, how far, which way, -, -, its colour, how opaque, how softly it meets things, its dust's speed and size
             const Shaft& s = shafts_.at(h.renderable);
             if (!effects.shafts || !(n[8] > 0) || !(s.thickness > 0)) continue;
-            const float* const r = h.rows;
             const float large = std::sqrt(std::max({r[0] * r[0] + r[4] * r[4] + r[8] * r[8], r[1] * r[1] + r[5] * r[5] + r[9] * r[9], r[2] * r[2] + r[6] * r[6] + r[10] * r[10]}));
             const float reach = sheets_[size_t(s.sheet)].reach * large, start = s.start * n[0], by = 1 / (s.distance * n[1] - start + 1e-5f), angle = s.angle * n[2];
             if (!seen(at, reach)) continue;

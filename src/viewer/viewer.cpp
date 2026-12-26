@@ -135,6 +135,8 @@ Options read_options(int argc, char** argv) {
         else if (a == "--no-cards") o.comfort.cards = false;
         else if (a == "--things") o.comfort.things = true;
         else if (a == "--no-things") o.comfort.things = false;
+        else if (a == "--flares") o.comfort.flares = true;
+        else if (a == "--no-flares") o.comfort.flares = false;
         else if (a == "--hand-size") o.comfort.hand_size = std::clamp(std::strtof(next(), nullptr), 0.8f, 1.5f);
         else if (a == "--hand-lean") o.comfort.hand_lean = std::strtof(next(), nullptr);
         else if (a == "--try-grips") o.try_grips = next(); // (a folder: a picture of every loose thing of the level in the right hand, from two sides)
@@ -212,8 +214,8 @@ struct Recording {
         constexpr size_t before = offsetof(LiveFrame, use);
         frame = {};
         if (!file.read(reinterpret_cast<char*>(&frame), before)) return false;
-        const size_t all = frame.magic == LIVE_BEFORE ? before : frame.magic == LIVE_BUTTONLESS ? (offsetof(LiveFrame, button) + 7) / 8 * 8 : frame.magic == LIVE_CLOUDLESS ? offsetof(LiveFrame, clouds) : frame.magic == LIVE_PICKLESS ? offsetof(LiveFrame, pickups) : sizeof frame; // (its end filled up to eight)
-        if (frame.magic == LIVE_BEFORE || frame.magic == LIVE_BUTTONLESS || frame.magic == LIVE_CLOUDLESS || frame.magic == LIVE_PICKLESS) frame.magic = LIVE_MAGIC;
+        const size_t all = frame.magic == LIVE_BEFORE ? before : frame.magic == LIVE_BUTTONLESS ? (offsetof(LiveFrame, button) + 7) / 8 * 8 : frame.magic == LIVE_CLOUDLESS ? offsetof(LiveFrame, clouds) : frame.magic == LIVE_PICKLESS ? offsetof(LiveFrame, pickups) : frame.magic == LIVE_HANDLESS ? offsetof(LiveFrame, held) : sizeof frame; // (its end filled up to eight)
+        if (frame.magic == LIVE_BEFORE || frame.magic == LIVE_BUTTONLESS || frame.magic == LIVE_CLOUDLESS || frame.magic == LIVE_PICKLESS || frame.magic == LIVE_HANDLESS) frame.magic = LIVE_MAGIC;
         file.read(reinterpret_cast<char*>(&frame) + before, std::streamsize(all - before));
         if (all <= offsetof(LiveFrame, button_middle)) frame.button = 0;
         if (frame.magic != LIVE_MAGIC || frame.changed > 1000000 || frame.removed > 1000000 || frame.bones > 1000000 || frame.parts > 1000000 || frame.clouds > 1000 || frame.puffs > 100000) throw std::runtime_error("not a recording of the game's scene");
@@ -579,7 +581,7 @@ int run_headset(Options& o) {
             };
             if (gpu->msaa() > 1) samples = both_eyes(Temporal::kColor, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, gpu->sample_count());
             depth = both_eyes(gpu->depth_format(), SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET, gpu->sample_count());
-            if (!o.shot.empty()) shot = both_eyes(format, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER, SDL_GPU_SAMPLECOUNT_1);
+            if (!o.shot.empty() || !o.orders.empty()) shot = both_eyes(format, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER, SDL_GPU_SAMPLECOUNT_1);
         }
         if (anew || display.space_warp != wanted.space_warp || display.refresh != wanted.refresh) dynamic.restart();
         display = wanted;
@@ -657,6 +659,15 @@ int run_headset(Options& o) {
         std::printf("jump: %s, its opening %s\n", to.shown, seen ? "seen" : "not seen");
         moments.unseen(seen ? "" : std::string("Production/") + to.level), game->jump(to.level, to.start);
     };
+    std::string shot_next;
+    bool shot_taken = false;
+    const auto pictures = [&](const std::string& name) {
+        if (shot) for (int eye = 0; eye < 2; eye++) {
+            Target t;
+            t.color = shot; t.w = temporal->shown_width(); t.h = temporal->shown_height();
+            write_picture(*gpu, t, name + (eye ? ".right.ppm" : ".left.ppm"), Uint32(eye), format == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB || format == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM);
+        }
+    };
     const auto take_orders = [&](double now) { // --orders
         if (o.orders.empty() || now < orders_next) return;
         orders_next = now + 0.5;
@@ -684,6 +695,13 @@ int run_headset(Options& o) {
             else if (line == "card") moments.try_card();
             else if (line == "documents") moments.try_documents();
             else if (line == "lever") moments.try_lever();
+            else if (line == "flare" || line.starts_with("flare ")) {
+                const auto says = [&](const char* w) { return line.find(w) != line.npos; };
+                const size_t number = line.find_first_of("0123456789");
+                moments.try_flare(!says("back") && !says("unlit"), number == line.npos ? 3.5f : std::stof(line.substr(number)), says("back"), says("take"), says("drop"));
+            }
+            else if (line.starts_with("shot ")) shot_next = line.substr(5); // (a picture of both eyes, as it goes on)
+            else if (line == "give flare") moments.give_flare();
             else if (line.starts_with("jump ")) jump_to(std::stoi(line.substr(5)), line.ends_with(" seen")); // which of kLevelStarts
             else if (line.starts_with("press ")) ordered = Presses(line.substr(6)), ordered_since = now;
             std::printf("--orders: %s\n", line.c_str());
@@ -778,6 +796,8 @@ int run_headset(Options& o) {
                 if (live.terminal.over == 2 && std::abs(rolled) > std::abs(turning)) screen_roll = std::abs(rolled) > 0.2f ? rolled : 0, turning = 0;
             }
             for (int h = 0; h < 2; h++) if (moments.busy(h)) all.buttons &= ~(1u << (9 + h)); // (a grip that takes hold of something of ours)
+            if (moments.has_flare()) all.axes[4] = all.axes[5] = 0; // (lit and thrown by the hand that has it)
+            if (moments.games_flare()) all.buttons &= ~4u; // (X lights it, or has it aimed and put down, by the game's own arms, behind the hand's back)
             if (moments.presses()) all.buttons |= 1;
             game->pad(panel_open ? Pad{} : all);
         }
@@ -864,8 +884,8 @@ int run_headset(Options& o) {
             const auto& picks = moments.picks();
             game->head({1, person.heading(at_head), look_up < 5 ? look_up : head_up, {person.went()[0], person.went()[1]}, double(SDL_GetTicksNS()) / 1e9, moments.clock(),
                         points.is, {points.from.x, points.from.y, points.from.z}, {points.along.x, points.along.y, points.along.z}, uint32_t(takes.is) + takes.in, {takes.at.x, takes.at.y, takes.at.z},
-                        panel_open ? 0 : moments.screen().state(), {moments.screen().x(), moments.screen().y()}, screen_roll, moments.touched(), {moments.touched_at().x, moments.touched_at().y, moments.touched_at().z}, !panel_open && moments.screen().lights(), {picks[0], picks[1], picks[2], picks[3], picks[4], picks[5]}, {wish[0], wish[1]}});
-        } else if (game) game->head({0, 0, 0, {person.went()[0], person.went()[1]}, double(SDL_GetTicksNS()) / 1e9, moments.clock(), 0, {}, {}, 0, {}, 0, {}, 0, moments.touched(), {}, 0, {}, {}});
+                        panel_open ? 0 : moments.screen().state(), {moments.screen().x(), moments.screen().y()}, screen_roll, moments.touched(), {moments.touched_at().x, moments.touched_at().y, moments.touched_at().z}, !panel_open && moments.screen().lights(), {picks[0], picks[1], picks[2], picks[3], picks[4], picks[5]}, {wish[0], wish[1]}, moments.ask()});
+        } else if (game) game->head({0, 0, 0, {person.went()[0], person.went()[1]}, double(SDL_GetTicksNS()) / 1e9, moments.clock(), 0, {}, {}, 0, {}, 0, {}, 0, moments.touched(), {}, 0, {}, {}, moments.ask()});
         if (game && moments.frame(dt, live.flags & LIVE_FIRST_PERSON, SDL_GetTicksNS() - last_scene > 500'000'000)) temporal->restart();
         if (const auto* at = moments.stands()) { // (seen from there as the game still brings her to it)
             person.begin(at->heading + scripted.left, at_head), own_since = double(SDL_GetTicksNS()) / 1e9;
@@ -1035,7 +1055,7 @@ int run_headset(Options& o) {
             const Views drawn_views = temporal->jittered(views, o.temporal);
             if (level && !game) level->try_particles = o.try_particles > 0 ? o.try_particles + double(drawn) / 36 : 0;
             if (level && !dark) level->prepare(cmd, views);
-            const bool last = shot && drawn + 1 == most;
+            const bool last = shot && (drawn + 1 == most || !shot_next.empty());
             pass_into(cmd, drawn_views, temporal->color());
             if (measured) meter.look(cmd, temporal->color(), w, h, temporal->part(), drawn_views.view_proj[0], seen.exposure);
             if (level && !dark && o.movers) temporal->movers(cmd, *level, views);
@@ -1045,6 +1065,7 @@ int run_headset(Options& o) {
                     temporal->motion(cmd, views, warp.motion, warp.depth, warp.motion_format, warp.depth_format, warp.width, warp.height);
             }
             if (!display.taa) temporal->restart(); // (no history: each frame as it is)
+            shot_taken = last && !shot_next.empty();
             temporal->resolve(cmd, views, last ? shot : target, o.temporal, dark ? nullptr : level.get());
             last_cpu_ms = double(SDL_GetTicksNS() - began) / 1e6;
             record_ms += last_cpu_ms;
@@ -1083,6 +1104,7 @@ int run_headset(Options& o) {
             const bool tracked = session->aim(1, aim);
             p.on = tracked && session->pointer(p.u, p.v, p.pressed);
             if (const int to = panel.jump(); to >= 0) jump_to(to, panel.with_intro());
+            if (panel.flare()) moments.give_flare();
             if (panel.draw(wanted, facts, p, session->canvas_width(), session->canvas_height(), dt)) {
 #ifdef SDL_PLATFORM_ANDROID
                 std::ofstream kept(kKept);
@@ -1103,14 +1125,11 @@ int run_headset(Options& o) {
         SDL_RenderPresent(gpu->renderer2d());
         gpu->frame_presented();
         session->end_frame();
+        if (shot_taken) SDL_WaitForGPUIdle(device), pictures(std::exchange(shot_next, {})), shot_taken = false;
     }
     SDL_WaitForGPUIdle(device);
     std::printf("%d frames, %zu draws and %zu triangles a frame, recording %.2f ms (culling %.2f)\n", drawn, drawn ? draws / size_t(drawn) : 0, drawn ? triangles / size_t(drawn) : 0, drawn ? record_ms / drawn : 0, drawn ? cull_ms / drawn : 0);
-    if (shot) for (int eye = 0; eye < 2; eye++) {
-        Target t;
-        t.color = shot; t.w = temporal->shown_width(); t.h = temporal->shown_height();
-        write_picture(*gpu, t, o.shot + (eye ? ".right.ppm" : ".left.ppm"), Uint32(eye), format == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB || format == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM);
-    }
+    if (!o.shot.empty()) pictures(o.shot);
     release();
     for (SDL_Gamepad* p : pads) SDL_CloseGamepad(p);
     return 0;

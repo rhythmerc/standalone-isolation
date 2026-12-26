@@ -134,3 +134,41 @@ TEST(what_is_kept_is_not_let_go) {
     for (int i = 0; i < 60; i++) step(t, hand({0.5f, 1.3f, 0}, 0));
     CHECK(t.held(1) == 0 && gap(t.all[0].now.at, {0.5f, 1.25f, 0}) < 0.01f);
 }
+
+TEST(what_is_given_needs_no_grip_and_is_the_levels_again_when_forgotten) {
+    Things t = one({5, 1, 5}, {0.02f, 0.14f, 0.017f});
+    t.give(0, 1, hand({0, 1.2f, 0}, 0), {0, 1, 0}), t.all[0].kept = true;
+    CHECK(t.held(1) == 0 && t.all[0].out);
+    for (int i = 0; i < 40; i++) step(t, hand({0, 1.2f, 0}, 0));
+    CHECK(t.held(1) == 0 && gap(t.all[0].now.at, {0, 1.2f, 0}) < 0.001f);
+    CHECK(gap(t.all[0].now.y, hand({}, 0).at.z * -1.0f) < 0.001f); // (its top on the thumb's side)
+    CHECK(gap(gt3r::render::cross(t.all[0].now.x, t.all[0].now.y), t.all[0].now.z) < 0.001f);
+    t.all[0].kept = false; // (gripped once: from then on it is let go like all others)
+    for (int i = 0; i < 12; i++) step(t, hand({0.02f * float(i), 1.2f, 0}, 1));
+    step(t, hand({0.26f, 1.2f, 0}, 0));
+    CHECK(t.held(1) < 0 && t.all[0].awake && t.all[0].speed.x > 1.0f);
+    t.forget(0); CHECK(!t.all[0].out && !t.all[0].awake && t.held(1) < 0);
+}
+
+TEST(one_that_goes_on_as_another_keeps_its_place_and_its_speed) { // (a flare as it is thrown)
+    Things t = one({0, 1.2f, 0}, {0.02f, 0.14f, 0.017f});
+    t.all.push_back(t.all[0]), t.all[1].rest.at = {9, 9, 9};
+    t.give(0, 1, hand({0, 1.2f, 0}, 0), {0, 1, 0});
+    for (int i = 0; i < 12; i++) step(t, hand({0.02f * float(i), 1.2f, 0}, 1));
+    step(t, hand({0.26f, 1.2f, 0}, 0));
+    const gt3r::render::Vec3 at = t.all[0].now.at, speed = t.all[0].speed;
+    t.goes_on(0, 1, t.all[0].now);
+    CHECK(!t.all[0].out && t.all[1].out && t.all[1].awake && t.held(1) < 0);
+    CHECK(gap(t.all[1].now.at, at) < 1e-5f && gap(t.all[1].speed, speed) < 1e-5f);
+    step(t, hand({0.26f, 1.2f, 0}, 0));
+    CHECK(t.all[1].now.at.x > at.x && gap(t.all[1].now.at, at) < 0.1f); // (on from there: no jump)
+}
+
+TEST(what_is_given_is_not_mirrored_by_a_hand_whose_axes_are) {
+    Things t = one({5, 1, 5}, {0.02f, 0.14f, 0.017f});
+    Things::Hand h = hand({0, 1.2f, 0}, 0);
+    h.at.x = h.at.x * -1.0f;
+    t.give(0, 1, h, {0, 1, 0});
+    CHECK(gap(gt3r::render::cross(t.all[0].now.x, t.all[0].now.y), t.all[0].now.z) < 0.001f);
+    CHECK(gap(t.all[0].now.y, h.at.z * -1.0f) < 0.001f);
+}

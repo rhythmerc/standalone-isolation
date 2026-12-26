@@ -5,6 +5,7 @@
 #include "pc_own.h"
 #include "jump.h"
 #include "own_view.h"
+#include "carried.h"
 #include "scene.h"
 #include "sounds.h"
 #include "steps.h"
@@ -194,7 +195,7 @@ void pc_own_begin(void) {
     if (!steps_begin(guest_around, guest_instead, guest_call) || !guest_around(0xb99a30, frame_begins, NULL) || !guest_around(0xc28c30, own_view_step, NULL)
         || !guest_around(0xb99a60, own_view_look, NULL) || !guest_around(0xbf98f0, own_view_look, NULL) || !guest_around(0xc269f0, own_uses, own_uses_after)
         || !guest_around(0xd000c0, terminal_roll, terminal_rolled) || !guest_instead(0xcd5270, NULL) || !guest_instead(0xcd5660, NULL) || !guest_around(0xb99fa0, NULL, frame_ends) || !guest_around(0x1917e90, film_step, NULL)) { SAY("a step is missing\n"); abort(); } // (as quest_run.c)
-    terminal_begin(guest_call_with), jump_begin(guest_call_with, saves_aside), sounds_begin(guest_call_with);
+    terminal_begin(guest_call_with), carried_begin(guest_call_with, guest_floats), jump_begin(guest_call_with, saves_aside), sounds_begin(guest_call_with);
     pthread_t t;
     pthread_create(&t, NULL, listens, NULL);
     SAY("the viewer is there\n");

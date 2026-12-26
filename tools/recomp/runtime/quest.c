@@ -164,9 +164,12 @@ uint64_t guest_call(uint64_t to, uint64_t a, uint64_t b, uint64_t c) {
     return saved[0];
 }
 
+static _Thread_local float first_floats[2];
+void guest_floats(float a, float b) { first_floats[0] = a, first_floats[1] = b; }
 uint64_t guest_call_with(uint64_t to, const uint64_t with[8]) {
     uint64_t saved[26] = {0}, none[8] = {0};
     memcpy(saved, with, 64);
+    memcpy(saved + 10, &first_floats[0], 4), memcpy(saved + 12, &first_floats[1], 4), first_floats[0] = first_floats[1] = 0;
     iso_enter_c(saved, to, none);
     return saved[0];
 }

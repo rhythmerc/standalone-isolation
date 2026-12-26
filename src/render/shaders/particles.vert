@@ -118,7 +118,10 @@ void main() {
         x = cross(goes, across.xyz - at); // (across: what cards face, for these)
         x *= inversesqrt(max(dot(x, x), 1e-12));
     } else {
-        if (across.w < 1.5) x = across.xyz, y = upward.xyz;
+        if (across.w < 1.5 && dot(upward.xyz, upward.xyz) < 0.25) { // each by itself, towards that place
+            const vec3 to = normalize(across.xyz - at);
+            x = cross(vec3(0.0, 1.0, 0.0), to), x *= inversesqrt(max(dot(x, x), 1e-6)), y = cross(to, x);
+        } else if (across.w < 1.5) x = across.xyz, y = upward.xyz;
         else x = vec3(row0.x, row1.x, row2.x), y = normalize(cross(vec3(row0.z, row1.z, row2.z), x));
         const float spin = near.w * a.w * kRound + t * (mix(turn.x, turn.y, b.w) + (turn.z + turn.w * (2.0 * b.w - 1.0)) / (1.0 + t * near.x));
         put = vec2(put.x * cos(spin) - put.y * sin(spin), put.y * cos(spin) + put.x * sin(spin));

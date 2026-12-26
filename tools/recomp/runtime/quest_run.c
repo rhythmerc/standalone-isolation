@@ -19,6 +19,7 @@
 #include "steps.h"
 #include "film_decoder.h"
 #include "own_view.h"
+#include "carried.h"
 #include "jump.h"
 #include "sounds.h"
 #include "terminal.h"
@@ -513,6 +514,7 @@ __attribute__((visibility("default"))) int game_run(int count, char** given, voi
         if (!IN_LIFTED(guest_around)(0xc28c30, own_view_step, NULL) || !IN_LIFTED(guest_around)(0xb99a60, own_view_look, NULL) || !IN_LIFTED(guest_around)(0xbf98f0, own_view_look, NULL)) return SAY("no camera steps\n"), 1; // (docs/SCENE.md)
         if (!IN_LIFTED(guest_around)(0xc269f0, own_uses, own_uses_after)) return SAY("no choice of what is used\n"), 1; // (docs/SCENE.md: the step that calls 0xc25ee0, as that is never called through a pointer)
         terminal_begin(IN_LIFTED(guest_call_with));
+        carried_begin(IN_LIFTED(guest_call_with), IN_LIFTED(guest_floats));
         jump_begin(IN_LIFTED(guest_call_with), other_saves);
         sounds_begin(IN_LIFTED(guest_call_with));
         if (!IN_LIFTED(guest_around)(0xd000c0, terminal_roll, terminal_rolled) || !IN_LIFTED(guest_instead)(0xcd5270, NULL) || !IN_LIFTED(guest_instead)(0xcd5660, NULL)) return SAY("no terminals\n"), 1; // (docs/SCENE.md)

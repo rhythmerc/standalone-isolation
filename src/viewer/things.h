@@ -46,6 +46,38 @@ public:
     bool shows_any() const { for (const int i : {near_[0], near_[1], points_[0], points_[1]}) if (i >= 0 && shows(i)) return true; return false; }
     void clear() { all.clear(); for (int h = 0; h < 2; h++) held_[h] = near_[h] = points_[h] = -1, grip_[h] = nullptr, closed_[h] = true; }
 
+    // Put into a hand, by nobody's grip: as it is held best with that way of its box on the thumb's side.
+    void give(int i, int h, const Hand& hand, const V& up) {
+        const Grip* best = nullptr;
+        float most = -1e9f;
+        if (all[size_t(i)].grips[h]) for (const Grip& g : *all[size_t(i)].grips[h]) if (const float good = g.good - g.in.way(up).z * 2; good > most) most = good, best = &g;
+        take(i, h, hand, false);
+        Stand in; // (if no way to hold it is known: its middle in the palm)
+        const V side = std::abs(up.x) > 0.7f ? V{0, 1, 0} : V{1, 0, 0}, third = gt3r::render::cross(up, side);
+        const auto axis = [&](const V& a) { return V{gt3r::render::dot(a, side), -gt3r::render::dot(a, third), -gt3r::render::dot(a, up)}; };
+        in.x = axis({1, 0, 0}), in.y = axis({0, 1, 0}), in.z = axis({0, 0, 1});
+        const auto handed = [](const Stand& s) { return gt3r::render::dot(gt3r::render::cross(s.x, s.y), s.z); };
+        if (handed(hand.at * in) * handed(all[size_t(i)].rest) < 0) (std::abs(up.x) > 0.7f ? in.y : in.x) = (std::abs(up.x) > 0.7f ? in.y : in.x) * -1.0f; // (a controller's axes are the other way round in the game's world)
+        grip_[h] = best, in_[h] = from_[h] = to_[h] = best ? best->in : in, pull_[h] = {};
+        all[size_t(i)].now = hand.at * in_[h];
+    }
+    // One goes on as another, of the same shape: where that is and as fast, or in the same hand; `from` is the level's again.
+    void goes_on(int from, int as, const Stand& now) {
+        Thing &a = all[size_t(from)], &b = all[size_t(as)];
+        const int h = a.hand;
+        b.now = now, b.speed = a.speed, b.spin = a.spin, b.out = b.shown = true, b.awake = h < 0, b.kept = false, b.hand = h;
+        for (int k = 0; k < 2; k++) if (!b.grips[k]) b.grips[k] = a.grips[k];
+        const Grip* const grip = h < 0 ? nullptr : grip_[h];
+        forget(from);
+        if (h >= 0) held_[h] = as, grip_[h] = grip;
+    }
+    // No longer ours: it is where the level has it.
+    void forget(int i) {
+        Thing& t = all[size_t(i)];
+        if (t.hand >= 0) held_[t.hand] = -1, grip_[t.hand] = nullptr;
+        t.hand = -1, t.out = t.awake = t.kept = false, t.speed = t.spin = {};
+    }
+
     // How far a point is from a thing's box, and the box's point next to it.
     static float away(const Thing& t, const V& p, V* on = nullptr) {
         const V l = t.at().back(p - t.at().at), c{std::clamp(l.x, -t.half.x, t.half.x), std::clamp(l.y, -t.half.y, t.half.y), std::clamp(l.z, -t.half.z, t.half.z)};

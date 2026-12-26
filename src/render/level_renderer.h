@@ -107,7 +107,7 @@ public:
     bool own_hands = true; // else the hands the game itself shows of her are drawn with own_body
     bool scene_hands = false; // a scene has her: her hands are on her arms, as the game moves them, not the player's
     // A thing of the level's drawn elsewhere than the game has it, and how opaque (0: not at all); by its placement. The game's is not shown.
-    struct Elsewhere { int place = -1; float rows[12]; float opacity = 1; bool glows = false, carried = false, worn = false, cued = false; }; // (cued: blue and from afar, by Look::cue and cue_at; glows: blue, as something to be taken; carried: by the hand that has the torch; worn: on her head, and no lamp has its shadow)
+    struct Elsewhere { int place = -1; float rows[12]; float opacity = 1; bool glows = false, carried = false, worn = false, cued = false, keeps = false; }; // (cued: blue and from afar, by Look::cue and cue_at; glows: blue, as something to be taken; keeps: in the other colour, what goes into her pockets; carried: by the hand that has the torch; worn: on her head, and no lamp has its shadow)
     std::vector<Elsewhere> elsewhere;
     // The placements that are what she wears on her head, if she does and it is shown; `eye`: the game's.
     std::vector<int> helmets(const gr::Vec3& eye) const;
@@ -123,6 +123,18 @@ public:
     const std::vector<Loose>& loose() const { return loose_; }
     // The small thing the game lets her take along at `at`, its icon's place, as one of loose() (-1: none is seen there). They are not there before they are asked for.
     int pickup_at(const gr::Vec3& at);
+    // The flare that the game shows in her hand, as one of loose() (-1: none), and how it lies there: its burning end the way its y goes.
+    int held_flare();
+    // What the game shows about a flare, its light, its haze and its sparks, goes with it to where the player has it: a move, of all that is so near to a place, by the nearest of them.
+    struct Move { gr::Vec3 at; float by[12]; bool held; }; // held: in a hand
+    std::vector<Move> along;
+    const Move* goes_along(float (&rows)[12]) const; // moves them, if so: by which
+    // The thrown flares that the game has in the world, or one that lies there: their places. And places as one of loose().
+    std::vector<int> flares() const;
+    int one_of(const std::vector<int>& places);
+    // One more of a thing of loose(), of places the game does not use, lying as that one does; -1: there are none left. And those places given back.
+    int copy_of(int loose);
+    void give_back(int loose);
     std::vector<std::array<gr::Vec3, 3>> loose_solid(const Loose& thing) const; // its own triangles, in its box's space from its middle
     const float* place_rows(int place) const { return places_[size_t(place)].rows; } // where the level, or the game, has it
     bool place_shown(int place) const { return places_[size_t(place)].shown; }
@@ -309,12 +321,14 @@ private:
     std::vector<std::array<int16_t, 3>> solid_points_; // 32767: half the submesh's box from its middle
     std::vector<uint16_t> solid_indices_;
     void find_loose(const Level& level);
+    int as_loose(const std::vector<int>& places, const std::string& name);
     void find_levers(const Level& level);
     void add_spares(Level& level);
     void note(const LiveObject& o); // into missing_, if there is something of it that is not drawn
     std::map<std::pair<int, int>, Missing> missing_;
     std::set<std::tuple<uint32_t, uint32_t, bool>> judged_;
     size_t spares_from_ = 0; // the placements from here on are for what the game makes as it goes
+    static constexpr uint64_t kOurs = ~uint64_t(0); // the owner of one of those that is not the game's: what the player has let go of (copy_of)
     bool box_of(const std::vector<int>& places, gr::Vec3& low, gr::Vec3& high) const; // in the first one's own space, metres
     void keep_solid(const std::vector<Mesh>& meshes);
     bool is_solid(const Part& part, size_t i) const; // of parts_

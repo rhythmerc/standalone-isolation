@@ -27,6 +27,7 @@ together later.
 |---|---|
 | Orange | Point at it and press A |
 | Blue | Take hold of it with the grip |
+| Violet | The same, and it goes into her pockets: bring it to her chest and let go |
 | Green, a slow pulse | Touch it yourself. There is no other way: no A, and no prompt |
 
 Blue is enough for a card reader: it is the card that shines. The renderer never lights an emergency phone orange either, with cards by hand on, whatever the game says of it. The pulse is there so that green need not be told from orange by its colour.
@@ -89,14 +90,37 @@ and it is where it was after the level is loaded again.
 
 ## What she takes along
 
-Scrap, batteries, flares, ammunition: small things that the game has her point at and press a button for. They shine blue for a hand and are taken like any loose thing.
-Let go of at her chest or belt (within 24 cm of under the eyes, 22 cm to 1 m below them) a thing is hers: the hand feels it come there and it shines once more, and then the game is told that it
+Scrap, batteries, flares, ammunition: small things that the game has her point at and press a button for. They shine violet for a hand and are taken like any loose thing.
+Let go of at her chest or belt (within 24 cm of under the eyes, 22 cm to 1 m below them) a thing is hers: the hand feels it come there and it pulses in the same violet for as long as it is there, and then the game is told that it
 was used, which puts it in her pockets. Let go of anywhere else it falls, and can be picked up again. What the game does not take is where it was after 1.5 seconds.
 
 The game names the six nearest of them (`LiveFrame::pickups`: their icon is the same one, REQUIRED_ASSETS\PICKUPS\PICKUP_COMMON); the renderer looks for what is seen there
 (`LevelRenderer::pickup_at`); and what is found is told back (`LiveHead::picks`), so only that has no prompt and no button. An icon with nothing to be seen at it stays as the game has it.
 
 Most of them are in no file of the level: the game makes them as it goes. The renderer has a few unseen places of each kind for that (`add_spares`).
+
+## Flares
+
+The game shows a flare at a hand of its own, lights it with X and drops it where she stands when she takes something else. Here it is in the player's hand (`Moments::give`):
+
+- It comes to the right hand, or to the left one if that is busy, its burning end on the thumb's side. It stays there without a grip until it has been gripped once; from then on it is let go of
+  like any other thing.
+- That hand's trigger lights it. The triggers do nothing in the game meanwhile. A short buzz says that it burns.
+- Let go of while it burns, it flies as the hand moved, falls and lies like any loose thing, and can be picked up and thrown again until it has burnt down. The game has its own thrown flare
+  in the world all the while, begun with that place and that speed, so that whoever looks for one finds it. It is not seen: its light, haze and sparks are, at ours (`Moments::burning`). The first
+  version went over to the game's flare as that appeared, a few frames late and from where the hand had been: it was seen to jump. Picked up again, it is
+  in her hand for the game, too, and burns for what was left of its two minutes. Only one can burn in her hands at a time; the other hand may have an unlit one.
+- Let go of unlit, it is a thing like any other, thrown or dropped. The game no longer counts it. Only at her chest does it go back into her pockets.
+- One of those picked up again is hers once it is lit, or brought to her chest. A save loaded takes away those that lie about.
+- X does nothing in the game while it has a flare in her hand: it would light it or have it aimed and put down by the game's own arms, behind the hand's back.
+- One picked up from the world is lit by the same trigger: it becomes hers, is put into her hand by the game, and takes the place of the one that was picked up.
+
+How it is held was set by hand (`Grips::kAuthored`), as is worth it for what is held often or looked at closely. The fingers' last joints lie along it and the thumb is folded over them; one
+entry serves both hands, bare and gloved. Measured with the bare hand's skin, not its bones: nowhere more than 2 mm in the flare. (The bones alone said it was clear when it was not.) All other
+things are held as worked out ("How a thing sits in the hand").
+
+The debug menu's "Moving" page has "Flares": off, and all is the game's again; and a button that puts one more into her hand. `--orders`: "give flare", "flare" (lit and thrown), "flare unlit" (thrown as it is), "flare back"
+(brought to her chest), "flare take" (the nearest that lies about is picked up first), "flare 20" (held for so long; goes with the others), and "shot NAME" for a picture of both eyes as it goes on.
 
 ## Levers
 

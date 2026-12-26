@@ -329,7 +329,7 @@ void main() {
     // The room in it, from the cube taken there. As the game has it this is a part of the surface's own color: it is lit, or
     // dark, with the room (and hardly ever light by itself).
     half3 room = vec3(0.0), glow = vec3(0.0);
-    const int glows = (v_room.x + 32768) >> 16; // 1: to be used, 2: to be taken, 3: to be pressed with a finger, 4: to be taken, and shows it from afar
+    const int glows = (v_room.x + 32768) >> 16; // 1: to be used, 2: to be taken, 3: to be pressed with a finger, 4: to be taken, and shows it from afar, 5: to be taken, and goes into her pockets
     if ((has & MIRRORS) != 0u && grid_size.w > 0) {
         const int room_of = v_room.x - (glows << 16);
         const uint id = room_of >= 0 ? uint(room_of) : flags.y;
@@ -364,6 +364,7 @@ void main() {
     half3 color = (diffuse * lit + reflected * gleam + glow) * look.x;
     if ((has & EMISSIVE) != 0u) color += diffuse * emits * (alpha * 8.0 * look.x); // (8: the game's, over all that glows)
     if (glows == 2) color += vec3(0.05, 0.36, 1.0) * (round.w * cover); // (the same over all of it, as the game's selection_overlay)
+    else if (glows == 5) color += vec3(0.5, 0.09, 1.0) * (round.w * cover);
     else if (glows == 1 && (has & BLENDED) == 0u) color += vec3(1.0, 0.32, 0.04) * round.w;
     else if (glows == 4) { // (a spot is as bright on a door's pane as on its frame)
         const half off = cue.w > 0.0 ? 1.0 - smoothstep(0.6, 1.0, length(v_pos - cue.xyz) / cue.w) : 1.0;

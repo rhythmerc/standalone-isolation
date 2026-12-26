@@ -12,7 +12,7 @@ from capstone.x86 import X86_OP_IMM
 from image import Image
 from lift import GameLifter, PRELUDE, RUNTIME
 HERE = os.path.dirname(os.path.abspath(__file__))
-PC_OWN = ('pc_own.c', 'pc_probe.c', 'own_view.c', 'terminal.c', 'scene.c', 'steps.c', 'jump.c', 'sounds.c') # (the headset's side of it, for work without one)
+PC_OWN = ('pc_own.c', 'pc_probe.c', 'own_view.c', 'terminal.c', 'carried.c', 'scene.c', 'steps.c', 'jump.c', 'sounds.c') # (the headset's side of it, for work without one)
 EACH = 32768 # bytes of the original's code a file: by address, so that a function more or less leaves the others' files as they are
 FLAGS = '-O1 -fPIC -fvisibility=hidden -fwrapv -fno-strict-aliasing -ffp-contract=off -fno-stack-protector -w'.split()
 

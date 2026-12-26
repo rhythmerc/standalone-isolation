@@ -46,6 +46,7 @@ public:
         for (const char* tool : {"WRENCH", "HAMMER", "SPANNER", "SCREWDRIVER", "AXE_", "CROWBAR"}) g.tool_ |= name.find(tool) != std::string::npos;
         for (const char* neck : {"BOTTLE", "KETCHUP"}) g.bottle_ |= name.find(neck) != std::string::npos; // (by its neck is as good)
         g.by_top_ = name.find("GAMEPAD") != std::string::npos; // (a stick on a box)
+        for (const Authored& a : kAuthored) if (name.find(a.of) != std::string::npos) return g.as_authored(a);
         g.try_all();
         // Roughly first, by some of its points; then the best of those again, by all of them.
         std::sort(g.found_.begin(), g.found_.end(), [](const Found& a, const Found& b) { return a.good > b.good; });
@@ -59,6 +60,15 @@ public:
         return g.best();
     }
 
+    // Set by hand, for what is held often or looked at closely: all other things are worked out. It is a bar in a fist: which of the thing's axes goes to the
+    // thumb's side (and which way), where the middle of the thing is, from the middle of the hand ahead and to the thumb's side, how deep the bar is let into the palm, how far
+    // it leans ahead (radians), and the fingers. The same for both hands.
+    struct Authored { const char* of; int axis; float up, ahead, thumb, into, lean; float bent[5][3], across; };
+    static constexpr Authored kAuthored[] = {
+        // Flares, the lit end up: as they lie about, and as the game holds them. The fingers' last joints lie along it, the thumb is folded over them.
+        {"WEAPONS\\FLARE\\BASE_TP", 2, 1, 0.025f, 0.03f, 0.0034f, 0.23f, {{0.98f, 0.97f, -0.3f}, {0.54f, 1.0f, 0.97f}, {0.60f, 1.0f, 0.71f}, {0.72f, 0.91f, 0.98f}, {0.80f, 0.85f, 0.81f}}, 0.54f},
+        {"WEAPONS\\FLARE\\BASE", 1, 1, 0.025f, 0.03f, 0.0034f, 0.23f, {{0.98f, 0.97f, -0.3f}, {0.54f, 1.0f, 0.97f}, {0.60f, 1.0f, 0.71f}, {0.72f, 0.91f, 0.98f}, {0.80f, 0.85f, 0.81f}}, 0.54f},
+    };
     // The one nearest to how the hand is about the thing already.
     static const Grip* nearest(const std::vector<Grip>& all, const Stand& in) {
         const Grip* best = nullptr;
@@ -109,6 +119,25 @@ private:
         p.axes[three] = gt3r::render::cross(along, across) * (turned != mirrored_ ? 1.0f : -1.0f);
         p.at = rest_.middle + rest_.ahead * at.x + rest_.thumb * at.y + rest_.palm * at.z;
         return p;
+    }
+
+    std::vector<Grip> as_authored(const Authored& a) const {
+        using namespace gt3r::render;
+        const int M = (a.axis + 1) % 3, N = (a.axis + 2) % 3;
+        const V along = rest_.thumb * std::cos(a.lean) + rest_.ahead * std::sin(a.lean), side = normalize(cross(along, rest_.palm));
+        // The bar itself, by what there is of it below the thing's middle: a tag or a catch puts the box's middle beside it.
+        float lo[2] = {1e9f, 1e9f}, hi[2] = {-1e9f, -1e9f};
+        for (const V& q : skin_) {
+            const float v[3] = {q.x, q.y, q.z}, at = v[a.axis] * a.up / half_[a.axis];
+            if (at > -0.2f || at < -0.6f) continue;
+            for (int k = 0; k < 2; k++) lo[k] = std::min(lo[k], v[k ? N : M]), hi[k] = std::max(hi[k], v[k ? N : M]);
+        }
+        Put p = put(a.axis, along * a.up, M, side, {a.ahead, a.thumb, rest_.skin + (hi[0] - lo[0] + hi[1] - lo[1]) / 4 - a.into});
+        p.at = p.at - p.axes[M] * ((lo[0] + hi[0]) / 2) - p.axes[N] * ((lo[1] + hi[1]) / 2);
+        Grip g;
+        std::copy_n(&a.bent[0][0], 15, &g.bent[0][0]), g.across = a.across, g.good = 1, g.way = "authored";
+        g.in = hold_.inverse() * Stand{p.at, p.axes[0], p.axes[1], p.axes[2]};
+        return {g};
     }
 
     struct Found : Grip { Way by; Put put; float gap; bool close, with_palm; };

@@ -2,6 +2,7 @@
 // slow to start and stop, swaying as she goes. In a headset the head looks by itself, and a walk is steady from its first
 // frame to its last. So the game is told where she looks, for what she aims at and touches, and her step is made here.
 #include "own_view.h"
+#include "carried.h"
 #include "terminal.h"
 #include <math.h>
 #include <pthread.h>
@@ -172,6 +173,7 @@ static uint64_t use_at(int i) { return AT(uint64_t, USES) + 0x78 + USE_SIZE * (u
 uint32_t own_used(void) { return (uint32_t)(chosen + 1); }
 uint32_t own_used_is(void) { return chosen < 0 || !AT(uint64_t, USES) ? 0 : is_terminal(use_at(chosen)) ? LIVE_SCREEN : 0; }
 static double clock_now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (double)t.tv_sec + (double)t.tv_nsec * 1e-9; }
+double own_clock(void) { return clock_now(); }
 static float apart(const float* a, const float* b) { return sqrtf((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2])); }
 // How far off the hand's line a thing is, 0 right on it; below 0: it is not pointed at.
 static float off_line(const LiveHead* h, const float* at) {
@@ -252,6 +254,7 @@ void own_uses(void) {
     if (reach < 0) reach = getenv("ISO_REACH") != NULL;
     if (reach && uses) for (int i = 0; i < USE_COUNT; i++) if (AT(uint8_t, use_at(i) + 0xA6) & 4 && apart((const float*)(uintptr_t)(use_at(i) + 0x40), h.touch) < .5f) AT(uint8_t, use_at(i) + 0xA6) |= 3;
     terminal_press(&h);
+    carried_step(&h);
     terminal_step(&h, camera && own_first_person() && !own_paused() ? (const float*)(uintptr_t)(camera + 0xC0) : NULL);
     if (!uses || !camera || !h.on || !h.points || !own_first_person() || own_paused()) { chosen = asked = -1; return; }
     const float* const eye = (const float*)(uintptr_t)(camera + 0xC0);

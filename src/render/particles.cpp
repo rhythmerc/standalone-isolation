@@ -259,22 +259,28 @@ void LevelRenderer::gather_particles(SDL_GPUCommandBuffer* cmd, const Views& vie
         const float* const n = e.numbers; // PARTICLE_GPU_CONSTANTS: its end, its start, its random number, -, width over height, ...
         const double now = live_ ? clock_ : try_particles, since = now - double(n[1]), whole = double(n[0]) - double(n[1]);
         if (p.laid ? !e.count || e.first + e.count > puffs : !(since > 0 && (since < whole || stopped > 0)) || (!live_ && try_particles <= 0)) return; // (at its end each of its particles has ended)
-        const gr::Vec3 at{e.rows[3], e.rows[7], e.rows[11]};
+        float rows[12];
+        std::copy_n(e.rows, 12, rows);
+        const Move* const with = goes_along(rows);
+        const gr::Vec3 at{rows[3], rows[7], rows[11]};
         const float away = gr::length(at - middle);
         ParticleSystem s = p.is;
         const bool sky = s.far[3] > 0;
         if (!sky && away > (p.laid ? s.shape[1] : n[5]) + 4) return;
-        std::memcpy(s.rows, e.rows, sizeof s.rows);
+        std::memcpy(s.rows, rows, sizeof s.rows);
         const float set[][4] = {{float(since), float(whole), n[2], float(std::fmod(now, 1000.0))}, {n[16], n[17], n[18], n[19]}, {n[8], n[9], n[10], n[11]}, {n[4], n[5], n[6], n[7]}};
         std::memcpy(s.time, set, p.laid ? sizeof set[0] : sizeof set);
         if (!p.laid) std::copy_n(n + 20, 3, s.wind);
         s.middle[0] = middle.x, s.middle[1] = middle.y, s.middle[2] = middle.z, s.middle[3] = s.tint[3] > 0 ? kSmoke : kLight;
-        if (s.across[3] == 1 && s.upward[0] == 0) { // (a level one says how it lies itself)
+        if (with && s.across[3] == 1 && s.upward[0] == 0 && !p.upright) { // (a flare's smoke: begun at arm's length and gone by overhead, so each of its cards faces the eyes by itself, and at once)
+            const gr::Vec3 to = with->held ? middle : faced_;
+            s.across[0] = to.x, s.across[1] = to.y, s.across[2] = to.z, s.upward[0] = s.upward[1] = s.upward[2] = 0;
+        } else if (s.across[3] == 1 && s.upward[0] == 0) { // (a level one says how it lies itself)
             const gr::Vec3 to = live_ ? faces(e.faces, at, away) : gr::normalize(middle - at), x = gr::normalize(gr::cross({0, 1, 0}, to)), y = gr::cross(to, x);
             s.across[0] = x.x, s.across[1] = x.y, s.across[2] = x.z, s.upward[0] = y.x, s.upward[1] = y.y, s.upward[2] = y.z;
             if (p.upright) s.upward[0] = 0, s.upward[1] = 1, s.upward[2] = 0;
         }
-        if (s.across[3] == 0 || s.across[3] == 3) { const gr::Vec3 to = live_ ? faced_ : middle; s.across[0] = to.x, s.across[1] = to.y, s.across[2] = to.z; }
+        if (s.across[3] == 0 || s.across[3] == 3) { const gr::Vec3 to = live_ && !(with && with->held) ? faced_ : middle; s.across[0] = to.x, s.across[1] = to.y, s.across[2] = to.z; }
         std::copy_n(grid_, 4, s.grid), std::copy_n(grid_size_, 4, s.cells);
         round_of(s.around, id | uint64_t(1) << 62, at, s.tint[3] > 0 && s.more[0] > 0);
         s.around[3] *= kRoundInSmoke, s.kind[2] = effects.smoke_shadows, s.kind[3] = stopped > 0 && !p.laid ? float(std::max(stopped - double(n[1]), 1e-3)) : 0;

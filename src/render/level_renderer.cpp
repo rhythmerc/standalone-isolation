@@ -855,26 +855,31 @@ bool LevelRenderer::has_suit(const Door& d) const {
 // What the game makes as it goes has no placement in the level's files: what she can take along (parts to make things of, first of all).
 // A few of each kind are added for it, unseen until it says where one is. A kind is the row of surfaces of one model, up to its farther shapes.
 void LevelRenderer::add_spares(Level& level) {
-    constexpr int kScrap = 24, kOther = 8; // (three kinds of scrap lie in one place, one of them shown; the second level had 17 of one at once)
+    constexpr int kScrap = 24, kOther = 8, kFlares = 16; // (three kinds of scrap lie in one place, one of them shown; the second level had 17 of one at once)
     spares_from_ = level.placements.size();
     const auto model = [&](size_t i) -> std::string_view { const int m = level.renderables[i].model; return m < 0 ? std::string_view{} : std::string_view(level.submeshes[size_t(m)].model); };
     std::map<int, int> placed; // the first one's model -> how many surfaces, of what the level does place
     for (const Placement& p : level.placements) if (p.count > 0) if (const int m = level.renderables[size_t(p.first)].model; m >= 0) placed.emplace(m, p.count);
+    const auto chain = [&](size_t at, size_t end) { // the surfaces of one thing, of what it does not place
+        size_t n = 1;
+        for (int m = level.renderables[at].model; at + n < end && level.submeshes[size_t(m)].next_model >= 0 && level.renderables[at + n].model == level.submeshes[size_t(m)].next_model; n++) m = level.renderables[at + n].model;
+        return n;
+    };
     std::set<int> had;
     std::vector<Placement> spares;
     for (size_t i = 0, end; i < level.renderables.size(); i = end) {
         const std::string_view of = model(i);
         for (end = i + 1; end < level.renderables.size() && model(end) == of;) end++;
-        if (of.find("_PROPS_\\INVENTORY\\") == of.npos && of.find("WEAPONS\\FLARE\\BASE_TP") == of.npos) continue;
+        if (of.find("_PROPS_\\INVENTORY\\") == of.npos && of.find("WEAPONS\\FLARE\\BASE") == of.npos && of.find("FLARE_VFX\\FLARE_DEBRIS") == of.npos) continue;
         for (size_t at = i; at < end;) {
             const Renderable& r = level.renderables[at];
             const auto as = placed.find(r.model);
-            const size_t count = r.lod_count && size_t(r.lod_first) > at && size_t(r.lod_first) < end ? size_t(r.lod_first) - at : as != placed.end() ? std::min(size_t(as->second), end - at) : end - at;
+            const size_t count = r.lod_count && size_t(r.lod_first) > at && size_t(r.lod_first) < end ? size_t(r.lod_first) - at : as != placed.end() ? std::min(size_t(as->second), end - at) : chain(at, end);
             if (!had.insert(r.model).second) break; // (the first of each are the ones it copies; later ones are placed)
             Placement p{};
             p.transform = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -1000, 0, 1};
             p.first = int(at), p.count = int(count);
-            spares.insert(spares.end(), size_t(of.find("SCRAP") != of.npos ? kScrap : kOther), p);
+            spares.insert(spares.end(), size_t(of.find("SCRAP") != of.npos || of.find("FLARE_DEBRIS") != of.npos ? kScrap : of.find("WEAPONS\\FLARE") != of.npos ? kFlares : kOther), p);
             if (r.lod_count && size_t(r.lod_first) > at) break;
             at += count;
         }
@@ -901,6 +906,77 @@ int LevelRenderer::pickup_at(const gr::Vec3& at) {
     }
     if (name.empty()) return -1;
     for (size_t i = 0; i < places_.size(); i++) if (const Place& p = places_[i]; p.shown && !p.parts.empty() && away(p) < 0.2f && named(p) == name) found.push_back(int(i)); // (a flare is of two, a hand's width apart)
+    return as_loose(found, name);
+}
+
+int LevelRenderer::held_flare() {
+    std::vector<int> found;
+    std::string name;
+    for (size_t i = spares_from_; live_ && i < places_.size(); i++) {
+        const Place& p = places_[i];
+        const int m = p.owner && p.owner != kOurs && p.shown && !p.parts.empty() && p.count > 0 ? level_.renderables[size_t(p.first)].model : -1;
+        if (m < 0) continue;
+        const std::string& whole = level_.submeshes[size_t(m)].model;
+        if (whole.find("WEAPONS\\FLARE\\BASE\\") != whole.npos) found.push_back(int(i)), name = whole.substr(0, whole.rfind('\\'));
+    }
+    return found.empty() ? -1 : as_loose(found, name);
+}
+
+std::vector<int> LevelRenderer::flares() const {
+    std::vector<int> found;
+    for (size_t i = spares_from_; live_ && i < places_.size(); i++) {
+        const Place& p = places_[i];
+        const int m = p.owner && p.owner != kOurs && p.shown && !p.parts.empty() && p.count > 0 ? level_.renderables[size_t(p.first)].model : -1;
+        if (m >= 0 && level_.submeshes[size_t(m)].model.find("WEAPONS\\FLARE\\BASE_TP\\") != std::string::npos) found.push_back(int(i));
+    }
+    return found;
+}
+
+int LevelRenderer::one_of(const std::vector<int>& places) {
+    if (places.empty()) return -1;
+    const std::string& whole = level_.submeshes[size_t(level_.renderables[size_t(places_[size_t(places[0])].first)].model)].model;
+    return as_loose(places, whole.substr(0, whole.rfind('\\')));
+}
+
+int LevelRenderer::copy_of(int loose) {
+    std::vector<int> to;
+    for (const int from : loose_[size_t(loose)].places) {
+        if (!places_[size_t(from)].shown) continue;
+        size_t i = spares_from_;
+        while (i < places_.size() && (places_[i].owner || places_[i].first != places_[size_t(from)].first || places_[i].count != places_[size_t(from)].count || places_[i].parts.size() != places_[size_t(from)].parts.size())) i++;
+        if (i == places_.size()) { for (const int k : to) places_[size_t(k)].owner = 0, places_[size_t(k)].shown = false; return -1; }
+        Place& p = places_[i];
+        const Place& q = places_[size_t(from)];
+        p.owner = kOurs, p.shown = p.known = true, std::copy_n(q.rows, 12, p.rows), p.emits = q.emits;
+        for (size_t k = 0; k < p.parts.size(); k++) {
+            Part& part = parts_[size_t(p.parts[k])];
+            part.instance = parts_[size_t(q.parts[k])].instance;
+            std::copy_n(p.rows, 12, part.instance.rows), put(part);
+        }
+        to.push_back(int(i));
+    }
+    return one_of(to);
+}
+
+void LevelRenderer::give_back(int loose) {
+    if (loose < 0 || size_t(loose) >= loose_.size()) return; // (of a level that is gone)
+    for (const int i : loose_[size_t(loose)].places) if (Place& p = places_[size_t(i)]; p.owner == kOurs) p.owner = 0, p.shown = false;
+}
+
+const LevelRenderer::Move* LevelRenderer::goes_along(float (&rows)[12]) const {
+    constexpr float kAbout = 0.4f; // (of the flare's middle: its sparks begin 11 cm from there)
+    const Move* is = nullptr;
+    float nearest = kAbout;
+    for (const Move& m : along) if (const float d = gr::length(gr::Vec3{rows[3], rows[7], rows[11]} - m.at); d < nearest) nearest = d, is = &m;
+    if (!is) return nullptr;
+    float to[12];
+    for (int r = 0; r < 3; r++) for (int c = 0; c < 4; c++) to[r * 4 + c] = is->by[r * 4] * rows[c] + is->by[r * 4 + 1] * rows[4 + c] + is->by[r * 4 + 2] * rows[8 + c] + (c == 3 ? is->by[r * 4 + 3] : 0);
+    std::copy_n(to, 12, rows);
+    return is;
+}
+
+// Those places as one thing for a hand.
+int LevelRenderer::as_loose(const std::vector<int>& found, const std::string& name) {
     for (size_t i = 0; i < loose_.size(); i++) if (loose_[i].places == found) return int(i);
     Loose l{found, name, {}, {}, false};
     gr::Vec3 low, high;
@@ -1570,7 +1646,14 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
     const gr::Vec3 eye = views.count > 1 ? (views.eye[0] + views.eye[1]) * 0.5f : views.eye[0];
     if (live_) {
         lit_.clear();
-        for (const auto& [id, light] : live_lights_) lit_.push_back(light);
+        for (const auto& [id, light] : live_lights_) {
+            lit_.push_back(light);
+            if (along.empty()) continue;
+            Light& l = lit_.back().light;
+            float rows[12];
+            for (size_t a = 0; a < 3; a++) for (size_t k = 0; k < 4; k++) rows[a * 4 + k] = k < 3 ? l.axis[k][a] : l.position[a];
+            if (goes_along(rows)) for (size_t a = 0; a < 3; a++) for (size_t k = 0; k < 4; k++) (k < 3 ? l.axis[k][a] : l.position[a]) = rows[a * 4 + k];
+        }
         if (try_torch && torch_first_ >= 0) { // (else as if held low, to the right)
             Light l = torch_light_;
             const gr::Mat4& m = views.view_proj[0];
@@ -1695,7 +1778,7 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
             Part p = parts_[size_t(k)];
             if (p.group >= 0 && p.from > 0) continue; // (its nearest shape)
             std::copy_n(e.rows, 12, p.instance.rows);
-            p.instance.room = room_of(p.instance.room) + (e.cued ? 4 * kGlows : e.glows ? 2 * kGlows : 0);
+            p.instance.room = room_of(p.instance.room) + (e.cued ? 4 * kGlows : e.glows ? (e.keeps ? 5 : 2) * kGlows : 0);
             put(p);
             if (!in_view(p.center, p.half, p.radius)) continue;
             int as = p.other >= 0 ? p.other : batch_surface_[size_t(k)];

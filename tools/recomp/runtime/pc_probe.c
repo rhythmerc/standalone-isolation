@@ -10,7 +10,7 @@
 #include <string.h>
 
 static struct { char name[16]; uint64_t is; } kept[64];
-static struct { char line[480]; int more; } lines[32];
+static struct { char line[480]; int more; } lines[64];
 static int count;
 static char texts[64][80];
 static int text;
@@ -86,7 +86,7 @@ void pc_probe_scene(const LiveFrame* f, const LiveLists* l) { // (watch:N, with 
     watched--;
     for (uint32_t i = 0; i < f->changed; i++) {
         const float* r = l->changed[i].rows, at[3] = {r[3], r[7], r[11]}, x = at[0] - f->body[0], y = at[1] - f->body[1], z = at[2] - f->body[2];
-        if (x * x + y * y + z * z < around * around) printf("probe: %u %lx at %.3f %.3f %.3f hidden %x\n", f->number, (unsigned long)l->changed[i].id, (double)at[0], (double)at[1], (double)at[2], l->changed[i].hidden);
+        if (x * x + y * y + z * z < around * around) printf("probe: %u %lx at %.3f %.3f %.3f hidden %x type %u\n", f->number, (unsigned long)l->changed[i].id, (double)at[0], (double)at[1], (double)at[2], l->changed[i].hidden, l->changed[i].type);
     }
 }
 void pc_probe(void) {
@@ -97,7 +97,7 @@ void pc_probe(void) {
     FILE* f = fopen(path, "r");
     if (f) {
         count = 0;
-        while (count < 32 && fgets(lines[count].line, sizeof lines[0].line, f)) {
+        while (count < 64 && fgets(lines[count].line, sizeof lines[0].line, f)) {
             char* const l = lines[count].line;
             l[strcspn(l, "\r\n")] = 0, lines[count].more = 1;
             if (!strncmp(l, "each:", 5)) { char* rest; lines[count].more = (int)strtol(l + 5, &rest, 10), memmove(l, rest, strlen(rest) + 1); }
