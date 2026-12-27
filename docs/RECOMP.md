@@ -179,6 +179,32 @@ The first two were timed for longer than the last, whose first 20 s in the level
 - On the PC three workers share this load, here one takes a little. Saying there are 12 processors changes nothing
   (`ISO_CPUS`); why is not known yet.
 
+### Sound
+
+The game's mixer, Wwise, knows where each sound is, how high up as well, and mixes them for the speakers its sound card says it has: Feral's
+stand-in for XAudio2 always says two. The debug panel's "Sound" has it as two speakers would, or (Spatial, how it starts) for two ears:
+
+- **Eight speakers** (`runtime/quest_run.c`): what `GetDeviceDetails` (`0x1D07F50`) and `CreateMasteringVoice` (`0x1D08080`) give is changed around
+  the call, in either mode, so that one can go over to the other as the game runs. All eight are at ear height: nothing would come from above.
+- **Each sound by itself** (`runtime/quest_room.c`): four functions of the mixer tell of their calls (`lift_all.py`, `WATCHED`): a sound into its bus
+  (`0x1C7F8F0`), a bus into the next (`0x1C7F690`, `0x1C7C3B0`), and the end (`0x1CAD120`). The loudest sixteen that are at one place are taken out of the
+  mix and kept beside it, with every loudness they go through, so what the game turns down stays turned down. (An effect on a bus itself would not reach them; whether the game has any
+  there has not been looked at.) What is wide, as the game
+  makes a thing that is near, stays in the speakers, unless it is more than 15 degrees above or below. Which piece of the mix they belong to is written
+  in the eighth channel, for a low loudspeaker, which the game as good as never uses.
+- **The walls** (`runtime/own_view.c`): six of the game's own rays from her eyes, six times a second, to what stands still. Each wall is a mirror to each
+  sound, and what the walls give back goes on between them, duller each time (`runtime/quest_ears.c`).
+- **Two ears** (`runtime/quest_ears.c`): each sound through the response of an ear from its direction, 19 heights by 36 around
+  (`quest_ears_table.h`, made by `ears_table.py`). What is heard was mixed 80 to 100 ms ago, so it is turned back by how far the head has turned and nodded
+  since. Its roll is not made up for, the game's ears have none.
+- **What suits one player and not another**, or saves time, is an option of the viewer's (`args.txt`, QUEST.md) and not in the panel: `--sound-ears 100` (their
+  size, in percent of the pitch of those measured: 80 large, 126 small; how well up and down are heard hangs on it), `--sound-walls 100` (percent of what they
+  give back; 0: none, and no rays), `--sound-singly 16` (sounds at a time by themselves; fewer cost less).
+
+Measured on a Quest 3 in the first level, for each 10.67 ms of sound, on the sound's thread: 0.28 ms for the ears, at most 0.34, with up to 13 sounds by
+themselves, 2.6% of one core; no gaps. Two speakers' worth takes next to nothing. Since then a fifth has gone from the ears on the PC (0.30 to 0.23 ms, 24 sounds);
+not measured again on the headset. `viewer.log` has both, and the time taken within the mixer, every ten seconds. The rays, on the main thread, are not measured by themselves.
+
 ## Next
 
 1. Why the workers do so little on the Quest.

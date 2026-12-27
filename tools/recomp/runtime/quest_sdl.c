@@ -23,6 +23,8 @@
 #include <sys/resource.h>
 #include <time.h>
 #include <unistd.h>
+#include "quest_ears.h"
+#include "quest_room.h"
 #include "quest_ui.h"
 #define SAY(...) dprintf(2, "player: " __VA_ARGS__)
 enum { WIDTH = 1920, HEIGHT = 1080 }; // the window: only the interface is drawn in it (quest_ui.c), on a layer as large (viewer.cpp)
@@ -261,6 +263,48 @@ int SDL_RemoveTimer(int id) { __atomic_store_n(&timers_gone[id % 1024], id, __AT
 void SDL_Delay(uint32_t ms) { wait_for(ms * 1e-3); }
 
 // ---- sound: the game mixes on a thread of ours, as fast as the headset plays ----
+// It mixes for eight speakers around her, and quest_ears.c makes two ears' worth of them, or what two speakers would have (the panel's "Sound").
+__attribute__((visibility("default"))) int player_speakers(void) { return EARS_IN; }
+// How it is heard, as the viewer's options say (viewer/debug_panel.h, Sound), at any time: spatial or not; how large her ears are and how much the walls
+// give back, in percent; and how many sounds at a time are had each from where it is (0: none, all as the game's mixer has it, and no walls).
+static int spatial = 1, ears_of = 100, walls_give = 100, singly = ROOM_MOST;
+#define IS(what) __atomic_load_n(&what, __ATOMIC_RELAXED)
+__attribute__((visibility("default"))) void player_sound(int around, int ears, int walls, int sounds) {
+    __atomic_store_n(&spatial, around, __ATOMIC_RELAXED), __atomic_store_n(&ears_of, ears < 75 ? 75 : ears > 135 ? 135 : ears, __ATOMIC_RELAXED);
+    __atomic_store_n(&walls_give, walls < 0 ? 0 : walls > 400 ? 400 : walls, __ATOMIC_RELAXED), __atomic_store_n(&singly, sounds < 0 ? 0 : sounds > ROOM_MOST ? ROOM_MOST : sounds, __ATOMIC_RELAXED);
+}
+__attribute__((visibility("default"))) int player_wants_walls(void) { return IS(spatial) && IS(walls_give) && IS(singly); }
+// What is heard now was mixed a while ago, for where she looked then: it waits in the mixer's own pieces, of 1024 frames. So it is known when she
+// looked where, and all of it is turned back by how far she has turned since, and looked up or down.
+enum { LOOKS = 64 };
+static struct { double at, right, up; } looks[LOOKS], newest;
+static unsigned looked;
+static pthread_mutex_t looks_lock = PTHREAD_MUTEX_INITIALIZER;
+__attribute__((visibility("default"))) void player_looks(double right, double up, int mixed) {
+    pthread_mutex_lock(&looks_lock);
+    if (!mixed) newest.right = right, newest.up = up;
+    else looks[looked % LOOKS].at = now(), looks[looked % LOOKS].right = right, looks[looked++ % LOOKS].up = up;
+    pthread_mutex_unlock(&looks_lock);
+}
+enum { MIXER = 0x47904f0, WAITING = 0xe0, AHEAD = 1024 }; // CAkSinkXAudio2, the one there is; how many of its pieces are handed over and not played
+static double waits(void) {
+    const uint64_t mixer = *(const volatile uint64_t*)(uintptr_t)MIXER;
+    const int pieces = mixer ? *(const volatile int*)(uintptr_t)(mixer + WAITING) : 0;
+    return (double)(pieces < 0 ? 0 : pieces > 8 ? 8 : pieces) * AHEAD / 48000 + .015; // (and from her look to the mix, half a frame of the game's or so)
+}
+static EarsTurn turned_since(double late) {
+    pthread_mutex_lock(&looks_lock);
+    const double then = now() - late;
+    EarsTurn by = {0};
+    for (unsigned i = 0; i < LOOKS && i < looked; i++) {
+        const unsigned k = (looked - 1 - i) % LOOKS;
+        if (looks[k].at > then) continue;
+        if (then - looks[k].at < .25) by.right = (float)remainder(newest.right - looks[k].right, 6.283185307179586), by.up = (float)(newest.up - looks[k].up); // (else the game looks by itself: a scene, a menu)
+        break;
+    }
+    pthread_mutex_unlock(&looks_lock);
+    return by;
+}
 typedef struct { int rate; uint16_t format; uint8_t channels, silence; uint16_t samples, pad; uint32_t size; void (*fill)(void*, uint8_t*, int); void* with; } Audio;
 static Audio audio;
 static int audio_quiet = 1;
@@ -270,7 +314,7 @@ static AAudioStream* speaker(void) {
     AAudioStream* s = NULL;
     if (audio.format != 0x8120 && audio.format != 0x8010) return SAY("sound: format %#x is not played\n", audio.format), NULL;
     if (AAudio_createStreamBuilder(&b) != AAUDIO_OK) return NULL;
-    AAudioStreamBuilder_setSampleRate(b, audio.rate), AAudioStreamBuilder_setChannelCount(b, audio.channels);
+    AAudioStreamBuilder_setSampleRate(b, audio.rate), AAudioStreamBuilder_setChannelCount(b, audio.channels == EARS_IN ? 2 : audio.channels);
     AAudioStreamBuilder_setFormat(b, audio.format == 0x8120 ? AAUDIO_FORMAT_PCM_FLOAT : AAUDIO_FORMAT_PCM_I16);
     AAudioStreamBuilder_setPerformanceMode(b, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY), AAudioStreamBuilder_setUsage(b, AAUDIO_USAGE_GAME);
     const aaudio_result_t r = AAudioStreamBuilder_openStream(b, &s);
@@ -284,10 +328,15 @@ static AAudioStream* speaker(void) {
 }
 static void* player(void* none) {
     uint8_t* const to = malloc(audio.size);
+    const int around = audio.channels == EARS_IN;
+    float* const heard = malloc((size_t)audio.samples * 2 * sizeof *heard);
+    int size = 0;
+    float each[EARS_IN] = {0}, far = 0, nods = 0;
+    double ears_took = 0, late = 0;
     setpriority(PRIO_PROCESS, (id_t)gettid(), -16);
     AAudioStream* out = speaker();
     double again = now() + 1, spent = 0, most = 0, said = now();
-    int pieces = 0, late = 0;
+    int pieces = 0, gaps = 0;
     float loudest = 0;
     for (double at = now();;) {
         const double began = now();
@@ -297,11 +346,23 @@ static void* player(void* none) {
         pthread_mutex_unlock(&audio_lock);
         const double took = now() - began;
         if (!quiet && audio.format == 0x8120) for (uint32_t i = 0; i < audio.size / 4; i++) loudest = fmaxf(loudest, fabsf(((const float*)(const void*)to)[i]));
+        if (around) for (uint32_t i = 0; i < audio.size / 4; i++) each[i % EARS_IN] = fmaxf(each[i % EARS_IN], fabsf(((const float*)(const void*)to)[i]));
         spent += took, most = took > most ? took : most, pieces++;
         // (the headset taken off: no frames, and no sound)
         if (quiet || (pad_said > 0 && began - pad_said > 2)) memset(to, 0, audio.size);
+        if (around) {
+            const int plain = !IS(spatial), most_singly = plain ? 0 : IS(singly);
+            if (IS(ears_of) != size) ears_begin((float)(size = IS(ears_of)) / 100);
+            room_goes(most_singly);
+            const double start = now();
+            late = waits();
+            const EarsTurn by = turned_since(late);
+            far = fmaxf(far, fabsf(by.right)), nods = fmaxf(nods, fabsf(by.up));
+            ears_hear((const float*)(const void*)to, heard, audio.samples, by, (EarsWish){plain, most_singly ? (float)IS(walls_give) / 100 : 0});
+            ears_took += now() - start;
+        }
         if (out) {
-            const aaudio_result_t r = AAudioStream_write(out, to, audio.samples, 1000000000);
+            const aaudio_result_t r = AAudioStream_write(out, around ? (const void*)heard : to, audio.samples, 1000000000);
             if (r < 0) SAY("sound: %s\n", AAudio_convertResultToText(r)), AAudioStream_close(out), out = NULL, again = now() + .5, at = now();
         } else {
             at += (double)audio.samples / audio.rate;
@@ -311,16 +372,26 @@ static void* player(void* none) {
         }
         if (now() - said > 10) {
             const int missed = out ? AAudioStream_getXRunCount(out) : 0;
-            SAY("sound: made in %.2f ms of %.2f, at most %.2f; loudest %.4f; %d gaps\n", spent * 1e3 / pieces, audio.samples * 1e3 / audio.rate, most * 1e3, (double)loudest, missed - late), loudest = 0;
-            late = missed, spent = most = 0, pieces = 0, said = now();
+            SAY("sound: made in %.2f ms of %.2f, at most %.2f; loudest %.4f; %d gaps\n", spent * 1e3 / pieces, audio.samples * 1e3 / audio.rate, most * 1e3, (double)loudest, missed - gaps), loudest = 0;
+            if (around) SAY("sound: %s; front %.3f %.3f, centre %.3f, low %.3f, back %.3f %.3f, sides %.3f %.3f; ears %.3f ms; mixed %.0f ms ago, turned by %.0f and nodded by %.0f degrees at most\n", !IS(spatial) ? "as for two speakers" : IS(singly) ? "all around" : "all around, flat",
+                            (double)each[0], (double)each[1], (double)each[2], (double)each[3], (double)each[4], (double)each[5], (double)each[6], (double)each[7], ears_took * 1e3 / pieces, late * 1e3, (double)far * 57.29578, (double)nods * 57.29578);
+            if (around) {
+                const RoomSaid r = room_said();
+                const EarsSaid e = ears_said();
+                SAY("sound: in the room: %u blocks, %.3f ms of the mixer's time each, found for %.0f %%; %u sounds with a place, %u by themselves, %d at a time at most; %u above and %u below her, from %.0f to %.0f degrees up, heard from %.0f to %.0f; %.0f %% on the side they are; walls %.1f %.1f, %.1f up, %.1f down, %.1f %.1f m\n", r.blocks, r.took * 1e3 / (r.blocks ? r.blocks : 1), (double)e.found * 100, r.sounds, r.single, e.most, r.raised, r.lowered,
+                    (double)r.down * 57.29578, (double)r.up * 57.29578, (double)e.down, (double)e.up, (double)r.sides * 100, (double)room_far(0), (double)room_far(1), (double)room_far(2), (double)room_far(3), (double)room_far(4), (double)room_far(5));
+            }
+            memset(each, 0, sizeof each), far = nods = 0, ears_took = 0;
+            gaps = missed, spent = most = 0, pieces = 0, said = now();
         }
     }
     return none;
 }
 int SDL_OpenAudioDevice(const char* name, int in, const Audio* wanted, Audio* given, int may) {
-    (void)name, (void)may;
+    (void)name;
     if (in) return 0;
     audio = *wanted;
+    if (player_speakers() == EARS_IN && audio.format == 0x8120 && may & 4) audio.channels = EARS_IN; // (4: it takes as many channels as there are)
     audio.size = (uint32_t)audio.samples * audio.channels * (audio.format & 0xff) / 8;
     if (given) *given = audio;
     pthread_mutexattr_t a;
@@ -350,6 +421,10 @@ int SDL_BuildAudioCVT(Convert* c, uint16_t from, uint8_t channels_in, int rate_i
 }
 // How much of each of a source's channels goes to the left and to the right. 5.1: front left and right, centre, low, rear left and right.
 static float share_of(int from, int channels, int to, int channels_out) {
+    if (channels_out == EARS_IN) { // (four: the last two are behind her; six: at her sides)
+        if (channels == 1) return to < 2 ? .7071f : 0;
+        return (from + ((channels == 4 && from > 1) || (channels == 6 && from > 3) ? 2 : 0)) == to;
+    }
     if (channels_out != 2 || channels <= 2) return channels == 1 || from % channels_out == to ? 1 : 0;
     static const float five_one[6][2] = {{.7f, 0}, {0, .7f}, {.5f, .5f}, {.35f, .35f}, {.5f, 0}, {0, .5f}};
     return from < 6 ? five_one[from][to] : from % 2 == to ? .5f : 0;

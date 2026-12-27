@@ -18,6 +18,15 @@ namespace iso {
 
 enum class Sharpening { Off, Rcas, Qsr };
 
+// How the game's sound is heard (tools/recomp/runtime/quest_ears.h). Only the first is in the panel: the rest suits one player and not another, or saves time.
+struct Sound {
+    bool spatial = true; // each of its sounds from where it is, for two ears; else for two speakers
+    int ears = 100;      // how large the ears are, in percent of the pitch of those measured: 80, large, to 126, small. How well up and down are heard hangs on it
+    int walls = 100;     // how much the walls give back, in percent; 0: nothing, and none of the game's rays are cast for it
+    int singly = 16;     // so many sounds at a time by themselves, at most; fewer cost less
+    bool operator==(const Sound&) const = default;
+};
+
 struct Display {
     int msaa = 1;
     bool taa = true;
@@ -45,6 +54,7 @@ struct Display {
     int depths = 1;                  // and where they find what is behind them (TemporalOptions::depths)
     ShadowOptions shadows;           // the lamps' and the torch's
     bool torch = false;              // the player's torch lit in the right hand, until the game's own is there
+    Sound sound;             // the game's
     Comfort comfort;         // turning and walking, in the running game
     std::vector<std::string> options() const; // the viewer's options that give this
     bool operator==(const Display&) const = default;

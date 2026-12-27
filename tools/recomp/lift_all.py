@@ -58,6 +58,17 @@ def add_unlisted(lifter):
         if len(starts) == len(order): break
     return len(order)
 
+# Functions of the game's that runtime/quest.c (on the headset alone) is told of, before and after, however they are called: its mixer (runtime/quest_room.c).
+WATCHED = {0x1c7f8f0: 0, 0x1c7f690: 1, 0x1c7c3b0: 2, 0x1cad120: 3}
+def watched(va, text):
+    if va not in WATCHED: return text
+    name, head = 'M_%X' % va, 'void M_%X(CPU *cpu)' % va
+    assert text.count(head) == 1
+    return ('void guest_passing(CPU*, int, int);\n' + text.replace(head, 'static ' + head.replace(name, 'W' + name[1:]))
+            + '\n%s { guest_passing(cpu, %d, 0); W%s(cpu); guest_passing(cpu, %d, 1); }\n' % (head, WATCHED[va], name[1:], WATCHED[va]))
+
+def for_headset(a): return 'aarch64' in (a.target or os.path.basename(a.cc))
+
 def begin(args, by_file, sizes):
     """In each process that writes: what it works from (they are started afresh, as Windows has no other way)."""
     global a, groups, lifter, imports, CLAMP
@@ -70,12 +81,13 @@ def begin(args, by_file, sizes):
 def write(k):
     out = [], collections.Counter(), []
     needed = set()
+    told = for_headset(a) and not lifter.image.base # (its libraries have none of these)
     for va in groups[k]:
         body = lifter.body(va)
         for t in lifter.traps: out[1][t.split()[0]] += 1
         text, called = lifter.for_whole(va, body, imports)
         needed |= called
-        out[0].append(text)
+        out[0].append(watched(va, text) if told else text)
     path = os.path.join(a.out, 'src', 'part%04d.c' % k)
     uses = any(w in t for t in out[0] for w in ('mm64[', 'sse_psadbw', 'sse_palignr', 'sse_mpsadbw'))
     text = '#include "guest.h"\n' + ('#include "mmx.h"\n' if uses else '') + CLAMP + ''.join('void M_%X(CPU*);\n' % v for v in sorted(needed)) + '\n'.join(out[0])
@@ -101,7 +113,7 @@ if __name__ == '__main__':
     ap.add_argument('--only-files', type=int, help='stop after so many files, to time them')
     a = ap.parse_args()
     TARGET = ['--target=' + a.target] if a.target else []
-    arm64 = 'aarch64' in (a.target or os.path.basename(a.cc)) # for the headset: its CPU has cheap ordered reads and writes, and atomics
+    arm64 = for_headset(a) # for the headset: its CPU has cheap ordered reads and writes, and atomics
     if arm64: FLAGS += ['-march=armv8.4-a']
     began = time.time()
     for d in ('src', 'obj'): os.makedirs(os.path.join(a.out, d), exist_ok=True)

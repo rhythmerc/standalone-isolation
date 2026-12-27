@@ -109,7 +109,7 @@ def main():
     fast = ['-march=armv8.4-a', '-Wl,-Bsymbolic']
     at = lambda *names: [os.path.join(runtime, n) for n in names]
     subprocess.run([*ours, *fast, '-DISO_LIBRARY', '-Wl,-soname,libgame.so', '-fvisibility=hidden', *at('quest_run.c', 'scene.c', 'own_view.c', 'terminal.c', 'carried.c', 'jump.c', 'sounds.c', 'steps.c', 'film_decoder.c'), '-ldl', '-lm', '-o', built + '/libgame.so'], check=True)
-    subprocess.run([*ours, *fast, '-Wl,-soname,libplayer.so', *at('quest_sdl.c', 'quest_ui.c'), '-lEGL', '-lGLESv3', '-landroid', '-laaudio', '-llog', '-lm', '-o', built + '/libplayer.so'], check=True)
+    subprocess.run([*ours, *fast, '-Wl,-soname,libplayer.so', *at('quest_sdl.c', 'quest_ui.c', 'quest_ears.c', 'quest_room.c'), '-lEGL', '-lGLESv3', '-landroid', '-laaudio', '-llog', '-lm', '-o', built + '/libplayer.so'], check=True)
     subprocess.run([*ours, '-Wl,-soname,libsteam_api.so', os.path.join(ROOT, 'tools/steam/standin.c'), '-lm', '-o', built + '/libsteam_api.so'], check=True)
     subprocess.run([os.path.join(os.path.dirname(cc), 'llvm-strip'), '-o', built + '/libopen.so', libopen], check=True)
     with zipfile.ZipFile(base) as old, zipfile.ZipFile(built + '/base.apk', 'w') as new: # (without the signature)

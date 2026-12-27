@@ -7,6 +7,7 @@
 #include "terminal.h"
 #include <math.h>
 #include <pthread.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -14,15 +15,21 @@
 enum { GAME = 0x4024F60, STATE = 0x4024F40, FOLLOW = 0x2412070, STANDING = 0x10, WALKING = 0x2E };
 #define AT(type, address) (*(type*)(uintptr_t)(address))
 
+static void (*ears)(double, double, int);
+void own_ears(void (*to)(double right, double up, int mixed)) { ears = to; }
+static void looks(const LiveHead* h, int mixed) { if (ears) ears((double)h->yaw, (double)fminf(fmaxf(h->pitch, -1.4137f), 1.4137f), mixed); } // (the game looks no further up or down: look())
+
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t came = PTHREAD_COND_INITIALIZER;
 static LiveHead given;
 static int news;
+static double spoke; // when the headset last said something
 void game_head(const LiveHead* head) {
     pthread_mutex_lock(&lock);
-    given = *head, news = 1;
+    given = *head, news = 1, spoke = own_clock();
     pthread_cond_signal(&came);
     pthread_mutex_unlock(&lock);
+    if (head->on) looks(head, 0);
 }
 // A save that is loaded, or a level: she is another, or was gone, and for seconds no world was drawn. She is another as well once she
 // has dressed at her locker, but there the world goes on. So it is asked with the world's first picture that has her in it again.
@@ -37,7 +44,9 @@ void own_drawn(double seconds) {
     was = player, last = seconds;
 }
 // The game begins a frame as the headset has something new to say, so that it is acted on at once and shown in the headset's
-// next frame. Without a headset that speaks (it is off, or a level loads) the game goes on by itself, slower.
+// next frame. While a level loads the headset is quiet for a while (2 s or so), and the game goes on by itself, slower. If it is taken off with her in the
+// world, that stands still until it is put on again: the sound card does as well, and all that the game would go on to start waits for it. Once, after
+// four minutes of that, its mixer took more than half a core and the game stood for good, with a black picture.
 void own_wait(void) {
     static int ready;
     if (!ready) {
@@ -50,6 +59,12 @@ void own_wait(void) {
     if ((until.tv_nsec += 42000000) >= 1000000000) until.tv_nsec -= 1000000000, until.tv_sec++;
     pthread_mutex_lock(&lock);
     while (!news && !pthread_cond_timedwait(&came, &lock, &until)) {}
+    const double from = own_clock();
+    if (!news && spoke > 0 && from - spoke > 3 && own_player()) {
+        dprintf(2, "game: the headset is off, it waits\n");
+        while (!news) pthread_cond_wait(&came, &lock);
+        dprintf(2, "game: the headset is back after %.0f s\n", own_clock() - from); // (after more than a quarter of a second the game takes a step like any other: 0xbb7dd0)
+    }
     news = 0;
     pthread_mutex_unlock(&lock);
 }
@@ -112,7 +127,8 @@ void own_view_look(void) {
     // (Once she stands, the camera at her eyes is held up by a spring of the game's, taken in steps of a frame: with eight frames' time in one it
     // overshoots by more each time, and was still coming back up as she got control: seen as a crouch.)
     clock_goes(own_doing() == STANDING ? fminf(h.clock, 3) : h.clock);
-    if (h.on && own_first_person() && !own_paused()) look(&h, own_player());
+    const int hers = h.on && own_first_person() && !own_paused();
+    if (hers) look(&h, own_player()), looks(&h, 1);
 }
 
 static double moved[2], before[2]; // of LiveHead::went: with this step and without it
@@ -247,10 +263,57 @@ void own_pickups(LivePickup to[LIVE_PICKUPS]) {
         far[k] = away, to[k].number = (uint32_t)i + 1, memcpy(to[k].at, (const void*)(uintptr_t)(one + 0x40), 12);
     }
 }
+// The room around her, for her ears (quest_room.c): six of the game's rays at a time, one each way. It takes a ray (0xc91d00), casts it with its own and has
+// the answer some frames later (0xc8c000: 1, not yet; 0xc8c140 fetches it, 0xc8bfc0 lets go of it). They are those it asks for what a floor is made of
+// with (layer 0x16, COL_MATERIAL_TEST: what stands still). Each time they go a little askew, another way: one alone meets a pipe, or a door's gap.
+// Six times a second: they are cast on the game's busiest thread.
+typedef struct { _Alignas(16) float from[4], to[4]; int kind; float wide; int queue, layer; uint64_t but; int how, pad; uint64_t file; int line; float when; } Ray;
+_Static_assert(sizeof(Ray) == 0x50, "a ray");
+typedef struct { _Alignas(16) float at[4], along[4], more[8]; uint64_t what; uint8_t is, pad[3]; int thing, other; float part; int kind, layer; } Met;
+_Static_assert(sizeof(Met) == 0x60 && __builtin_offsetof(Met, part) == 0x54, "what it met");
+static void (*walls)(const float far[6]);
+static int (*walls_wanted)(void);
+static uint64_t (*game_call)(uint64_t, uint64_t, uint64_t, uint64_t);
+void own_walls(void (*to)(const float far[6]), int (*wanted)(void), uint64_t (*call)(uint64_t, uint64_t, uint64_t, uint64_t)) { walls = to, walls_wanted = wanted, game_call = call; }
+static void look_around(const float* eye, double now) {
+    enum { SEND = 0xc91d00, HOW = 0xc8c000, FETCH = 0xc8c140, LET_GO = 0xc8bfc0, CLOCK = 0x40254a0 };
+    static const float kReach = 32;
+    static uint32_t rays[6] = {0xffffff, 0xffffff, 0xffffff, 0xffffff, 0xffffff, 0xffffff};
+    static int sent, waited;
+    static unsigned times;
+    static double next;
+    if (sent) {
+        for (int i = 0; i < 6; i++) if ((uint32_t)game_call(HOW, (uint64_t)(uintptr_t)&rays[i], 0, 0) == 1 && ++waited < 360) return;
+        float far[6];
+        int any = 0;
+        for (int i = 0; i < 6; i++) {
+            Met met = {.is = 1, .thing = -1, .other = -1, .part = 1};
+            const int got = game_call(FETCH, (uint64_t)(uintptr_t)&rays[i], (uint64_t)(uintptr_t)&met, 0) & 0xff;
+            far[i] = got && met.kind && met.part < 1 ? fmaxf(met.part * kReach, .05f) : 0, any |= got;
+            game_call(LET_GO, (uint64_t)(uintptr_t)&rays[i], 0, 0);
+        }
+        sent = 0;
+        if (any) walls(far);
+        return;
+    }
+    if (now < next || !walls_wanted()) return;
+    next = now + 1 / 6.;
+    const float askew = (float)((int)(times++ % 5) - 2) * .12f, c = cosf(askew), s = sinf(askew);
+    const float ways[6][3] = {{c, 0, s}, {-c, 0, -s}, {s * .7f, c, s * .7f}, {s * .7f, -c, -s * .7f}, {-s, 0, c}, {s, 0, -c}};
+    for (int i = 0; i < 6; i++) {
+        Ray r = {.queue = 2, .layer = 0x16, .how = 1, .when = (float)AT(double, CLOCK)};
+        for (int k = 0; k < 3; k++) r.from[k] = eye[k], r.to[k] = eye[k] + ways[i][k] * kReach;
+        static const char here[] = "own_view.c";
+        r.file = (uint64_t)(uintptr_t)here;
+        game_call(SEND, (uint64_t)(uintptr_t)&rays[i], (uint64_t)(uintptr_t)&r, 0);
+    }
+    sent = 1, waited = 0;
+}
 void own_uses(void) {
     const LiveHead h = now_given();
     const uint64_t uses = AT(uint64_t, USES), camera = eyes();
     const double t = clock_now();
+    if (walls && camera && own_player()) look_around((const float*)(uintptr_t)(camera + 0xC0), t);
     hiding = 0;
     static int reach = -1; // ISO_REACH=1, for tests: what a hand touches can be used from anywhere
     if (reach < 0) reach = getenv("ISO_REACH") != NULL;

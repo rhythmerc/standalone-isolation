@@ -14,6 +14,8 @@
   connection, sign-in, depots and downloads.
 - **Mbed TLS** (https://www.trustedfirmware.org/projects/mbed-tls/), Apache 2.0 (fetched at build time): Steam's TLS, AES
   and SHA-1.
+- **KEMAR's ears** (https://sound.media.mit.edu/resources/KEMAR.html): head-related responses measured by Bill Gardner and Keith Martin,
+  MIT Media Lab, 1994, free to use, naming them. `tools/recomp/runtime/quest_ears_table.h` is made from them, as OpenAL Soft had them.
 - **LZMA SDK** (https://www.7-zip.org/sdk.html) by Igor Pavlov, public domain (`third_party/lzma`): Steam's chunks.
 - **QR Code generator** (https://www.nayuki.io/page/qr-code-generator-library) by Project Nayuki, MIT
   (`third_party/qrcodegen`): the sign-in code.

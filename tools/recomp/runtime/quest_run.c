@@ -479,6 +479,17 @@ static int other_saves(void) {
     int (*const aside)(void) = library ? (int (*)(void))dlsym(library, "standin_saves_aside") : NULL;
     return aside && aside();
 }
+// The game's mixer (Wwise) asks its sound card how many speakers there are, and mixes for as many: Feral's stand-in for XAudio2 always says two.
+// For our ears (quest_ears.c) it is to be all eight. (0x1d07f50 GetDeviceDetails, 0x1d08080 CreateMasteringVoice: docs/RECOMP.md, "Sound")
+static uint64_t* (*third_given)(void);
+static _Thread_local uint64_t details;
+static void speakers_asked(void) { details = *third_given(); }
+static void speakers_told(void) {
+    if (!details) return;
+    *(uint16_t*)(uintptr_t)(details + 0x406) = 8, *(uint32_t*)(uintptr_t)(details + 0x418) = 0x63f; // WAVEFORMATEXTENSIBLE's channels, and which
+}
+static void speakers_made(void) { uint64_t* const channels = third_given(); if (!(uint32_t)*channels) *channels = 8; } // (0: as many as there are)
+
 __attribute__((visibility("default"))) int game_run(int count, char** given, void (*to)(const LiveFrame*, const LiveLists*)) {
     scene_to = to;
     if (count < 3) return dprintf(2, "quest_run <folder> <binary> [arguments]\n"), 2;
@@ -524,6 +535,17 @@ __attribute__((visibility("default"))) int game_run(int count, char** given, voi
     first_given = IN_LIFTED(guest_first);
     if (!film_decoder_begin(others[0])) SAY("films: by the game's own decoder\n");
     if (player_presses && !IN_LIFTED(guest_around)(0x1917e90, film_step, NULL)) return SAY("no film step\n"), 1;
+    int (*const speakers)(void) = others[1] ? (int (*)(void))dlsym(others[1], "player_speakers") : NULL;
+    if (speakers && speakers() == 8) {
+        third_given = IN_LIFTED(guest_third);
+        if (!third_given || !IN_LIFTED(guest_around)(0x1d07f50, speakers_asked, speakers_told) || !IN_LIFTED(guest_around)(0x1d08080, speakers_made, NULL)) return SAY("no speakers\n"), 1;
+        own_ears((void (*)(double, double, int))dlsym(others[1], "player_looks"));
+        // And each sound by itself, from where it is, and what the walls give back of it (quest_room.c, quest_ears.c).
+        void (*const mixes)(int, int, const uint64_t[5]) = (void (*)(int, int, const uint64_t[5]))dlsym(others[1], "player_mixes");
+        int (*const walls_wanted)(void) = (int (*)(void))dlsym(others[1], "player_wants_walls");
+        if (mixes) IN_LIFTED(guest_watch)(mixes);
+        if (walls_wanted) own_walls((void (*)(const float[6]))dlsym(others[1], "player_walls"), walls_wanted, IN_LIFTED(guest_call));
+    }
 
     if (getenv("ISO_SCENE") || scene_to) {
         if (!steps_begin(IN_LIFTED(guest_around), IN_LIFTED(guest_instead), IN_LIFTED(guest_call))) return 1;

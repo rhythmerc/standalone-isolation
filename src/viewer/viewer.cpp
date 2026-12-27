@@ -38,8 +38,9 @@ using namespace iso;
 
 namespace {
 constexpr const char* kKept = "display.txt"; // (the Quest app's, in its files)
+std::filesystem::path kept_at; // (whole: the game, in this process, goes to its own folder)
 
-struct Options { Effects effects; bool missing = false, late = false; float exposure = 0; /* 0: as the game finds it */ std::filesystem::path level; std::string shot, live, people, game, player; std::vector<std::string> game_settings; std::string press, go, orders, try_hands, try_moves, try_thing, try_screen, try_use, try_grips; double try_particles = 0, try_stop = 0; float try_button[2] = {}; Quality quality = kHere; int live_at = 0, live_run = 0, try_scroll = 0; std::string shot_motion; bool movers = true; gr::Vec3 at; float heading = 0, pitch = 0; int width = 1600, height = 900, msaa = 4, frames = 0, foveation = 0; float eye_scale = 1; int check = 0; bool xr = false, half_rate = true; bool taa = false, space_warp = false, check_shimmer = false, panel = false, check_display = false, dynamic = false, check_dynamic = false, made_head = false, still = false; float field = 0; bool check_sizes = false; float check_turn = 0; bool upscale = false; float dynamic_room = 0.1f, dynamic_least = 0.5f, part = 0; Sharpening sharpening = Sharpening::Off; float rcas = 0.5f; bool qsr_quality = true; std::string trace; Comfort comfort; TemporalOptions temporal; Culling culling; int bounce_parts = 8; Look look; ShadowOptions shadows; bool torch = false, lenses = true; float try_lenses = 0; int refresh = 72; };
+struct Options { Effects effects; bool missing = false, late = false; float exposure = 0; /* 0: as the game finds it */ std::filesystem::path level; std::string shot, live, people, game, player; std::vector<std::string> game_settings; std::string press, go, orders, try_hands, try_moves, try_thing, try_screen, try_use, try_grips; double try_particles = 0, try_stop = 0; float try_button[2] = {}; Quality quality = kHere; int live_at = 0, live_run = 0, try_scroll = 0; std::string shot_motion; bool movers = true; gr::Vec3 at; float heading = 0, pitch = 0; int width = 1600, height = 900, msaa = 4, frames = 0, foveation = 0; float eye_scale = 1; int check = 0; bool xr = false, half_rate = true; bool taa = false, space_warp = false, check_shimmer = false, panel = false, check_display = false, dynamic = false, check_dynamic = false, made_head = false, still = false; float field = 0; bool check_sizes = false; float check_turn = 0; bool upscale = false; float dynamic_room = 0.1f, dynamic_least = 0.5f, part = 0; Sharpening sharpening = Sharpening::Off; float rcas = 0.5f; bool qsr_quality = true; std::string trace; Sound sound; Comfort comfort; TemporalOptions temporal; Culling culling; int bounce_parts = 8; Look look; ShadowOptions shadows; bool torch = false, lenses = true; float try_lenses = 0; int refresh = 72; };
 
 // What a quality says, where it is used.
 void use(Options& o) {
@@ -129,6 +130,10 @@ Options read_options(int argc, char** argv) {
         else if (a == "--torch") o.torch = true;
         else if (a == "--no-torch") o.torch = false;
         else if (a == "--refresh") o.refresh = std::atoi(next());
+        else if (a == "--sound") o.sound.spatial = std::string(next()) != "stereo";
+        else if (a == "--sound-ears") o.sound.ears = std::atoi(next());
+        else if (a == "--sound-walls") o.sound.walls = std::atoi(next());
+        else if (a == "--sound-singly") o.sound.singly = std::atoi(next());
         else if (a == "--body") o.comfort.body = true;
         else if (a == "--no-body") o.comfort.body = false;
         else if (a == "--hands") o.comfort.hands = true;
@@ -215,7 +220,7 @@ Options read_options(int argc, char** argv) {
         else if (a[0] == '-') throw std::runtime_error("unknown option " + a);
         else o.level = a;
     }
-    if (o.level.empty() && o.game.empty()) throw std::runtime_error("viewer <level folder> [--at x,y,z] [--heading d] [--pitch d] [--exposure e] [--grade game|plain] [--ambient a] [--albedo] [--reflections off|game|room] [--bounce strength] [--bounce-ambient a] [--bounce-parts frames] [--shot out.ppm] [--no-occlusion] [--no-lods] [--no-face-culling] [--lod-scale s] [--check-culling spots] [--taa] [--taa-blend share] [--taa-fall f] [--sharpen off|rcas|qsr] [--rcas strength] [--check-shimmer spots] [--xr [--full-rate] [--eye-scale s] [--foveation 0..3] [--turn snap|smooth] [--turn-step degrees] [--turn-speed degrees] [--body] [--space-warp] [--upscale] [--dynamic] [--dynamic-least scale] [--part scale] [--check-dynamic] [--panel] [--check-display]]");
+    if (o.level.empty() && o.game.empty()) throw std::runtime_error("viewer <level folder> [--at x,y,z] [--heading d] [--pitch d] [--exposure e] [--grade game|plain] [--ambient a] [--albedo] [--reflections off|game|room] [--bounce strength] [--bounce-ambient a] [--bounce-parts frames] [--shot out.ppm] [--no-occlusion] [--no-lods] [--no-face-culling] [--lod-scale s] [--check-culling spots] [--taa] [--taa-blend share] [--taa-fall f] [--sharpen off|rcas|qsr] [--rcas strength] [--check-shimmer spots] [--xr [--full-rate] [--eye-scale s] [--foveation 0..3] [--turn snap|smooth] [--turn-step degrees] [--turn-speed degrees] [--body] [--sound spatial|stereo] [--sound-ears percent] [--sound-walls percent] [--sound-singly sounds] [--space-warp] [--upscale] [--dynamic] [--dynamic-least scale] [--part scale] [--check-dynamic] [--panel] [--check-display]]");
     use(o);
     if (o.sharpening == Sharpening::Rcas) o.temporal.sharpen = o.rcas;
     return o;
@@ -444,7 +449,7 @@ void write_picture(gr::GpuContext& gpu, const Target& t, const std::string& path
 Display display_of(const Options& o) {
     Display d;
     d.msaa = o.msaa, d.taa = o.taa, d.fall = o.temporal.fall, d.blend = o.temporal.blend, d.scale = o.eye_scale, d.upscale = o.upscale, d.dynamic = o.dynamic, d.room = o.dynamic_room, d.forms = o.culling.forms, d.sparks = o.temporal.sparks, d.least = o.dynamic_least;
-    d.sharpening = o.sharpening, d.rcas = o.rcas, d.qsr_quality = o.qsr_quality, d.space_warp = o.space_warp, d.foveation = o.foveation, d.reflections = int(o.look.reflections), d.quality = o.quality, d.effects = o.effects, d.mixed = o.temporal.mixed, d.lenses = o.lenses, d.depths = o.temporal.depths, d.graded = o.look.graded, d.bounce = o.look.bounce > 0, d.shadows = o.shadows, d.torch = o.torch, d.refresh = o.refresh, d.comfort = o.comfort;
+    d.sharpening = o.sharpening, d.rcas = o.rcas, d.qsr_quality = o.qsr_quality, d.space_warp = o.space_warp, d.foveation = o.foveation, d.reflections = int(o.look.reflections), d.quality = o.quality, d.effects = o.effects, d.mixed = o.temporal.mixed, d.lenses = o.lenses, d.depths = o.temporal.depths, d.graded = o.look.graded, d.bounce = o.look.bounce > 0, d.shadows = o.shadows, d.torch = o.torch, d.refresh = o.refresh, d.sound = o.sound, d.comfort = o.comfort;
     return d;
 }
 
@@ -709,6 +714,7 @@ int run_headset(Options& o) {
         settings.refresh_hz = display.refresh;
         // (The game held to a little more than is drawn, 40 for 36: so it is the headset that sets the pace.)
         if (game && std::getenv("ISO_FPS")) game->pace(display.refresh / (display.space_warp || o.half_rate ? 2.0 : 1.0) * 40 / 36);
+        if (game) game->heard(display.sound.spatial, display.sound.ears, display.sound.walls, display.sound.singly);
         settings.space_warp = display.space_warp, settings.foveation = display.foveation;
         o.look.reflections = Reflections(display.reflections), o.look.graded = display.graded;
         o.look.bounce = display.bounce ? o.look.bounce > 0 ? o.look.bounce : 1 : 0;
@@ -782,7 +788,7 @@ int run_headset(Options& o) {
     const Words stash_is[2] = {words(Hint::picture(nullptr, false, {"STASH", "AT CHEST"}, Hint::kViolet)), words(Hint::picture(nullptr, false, {"LET GO"}, Hint::kViolet))};
     const auto keep_display = [&] {
 #ifdef SDL_PLATFORM_ANDROID
-        std::ofstream kept(kKept);
+        std::ofstream kept(kept_at);
         for (const std::string& option : wanted.options()) kept << option << "\n";
 #endif
     };
@@ -1871,7 +1877,7 @@ int main(int argc, char** argv) try {
     if (!std::freopen((files / "viewer.log").c_str(), "w", stdout)) SDL_Log("viewer: no viewer.log");
     std::setvbuf(stdout, nullptr, _IOLBF, 0);
     dup2(fileno(stdout), fileno(stderr));
-    std::filesystem::current_path(files);
+    std::filesystem::current_path(files), kept_at = files / kKept;
     std::vector<std::string> lines{"viewer", "--xr"};
     for (const std::string& option : Display{}.options()) lines.push_back(option);
     std::ifstream bundled(std::filesystem::path(SDL_GetAndroidInternalStoragePath()) / "bundled.txt"); // (a game in the app itself: Bundle.java)

@@ -88,6 +88,8 @@ int main(int argc, char** argv) {
         expect("the wheel on the game's screen", [](Display& w) { w.comfort.wheel = false; }, [&] { click(279, 488); });
         expect("over a ladder's top by a shift", [](Display& w) { w.comfort.ladder_shift = true; }, [&] { click(709, 533); });
         expect("ladders by the button", [](Display& w) { w.comfort.ladders = false; }, [&] { click(279, 533); });
+        expect("sound as two speakers have it", [](Display& w) { w.sound.spatial = false; }, [&] { click(693, 308); });
+        expect("sound from where it is", [](Display& w) { w.sound.spatial = true; }, [&] { click(865, 308); });
         expect("effects' tab", [](Display&) {}, [&] { click(896, 76); });
         expect("no water", [](Display& w) { w.effects.particles = false; }, [&] { click(279, 128); });
         expect("no shadows in smoke", [](Display& w) { w.effects.smoke_shadows = false; }, [&] { click(279, 173); });

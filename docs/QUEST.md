@@ -26,7 +26,8 @@ settings must name each of them, or start after `adb shell rm` of that file.
 
 In the headset (without the game): the left stick walks, the right one turns and rises. **Y or Menu opens the debug panel** (with the game: Menu held and the right stick clicked): the right
 controller points, its trigger or A clicks. It sets MSAA, temporal antialiasing (its sharpness and the new frame's share),
-the resolution (taken up as the slider is let go), sharpening, space warp and foveation, all at once and kept.
+the resolution (taken up as the slider is let go), sharpening, space warp and foveation, all at once and kept. With the game, under Moving, its sound
+for two speakers or from where each thing is; what else there is to that is an option alone (`docs/RECOMP.md`, "Sound").
 
 - **RCAS** is our own pass, with a strength.
 - **QSR** is the headset's compositor's filter (Meta Quest Super Resolution), which has two kinds and no strength.

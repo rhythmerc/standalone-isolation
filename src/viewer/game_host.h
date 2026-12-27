@@ -36,6 +36,7 @@ public:
     void head(const LiveHead& head);
     void sound(const char* event); // one of its own (tools/recomp/runtime/sounds.h)
     void jump(const std::string& level, const std::string& start); // a level begun anew at one of its starts (levels.h), on a copy of the saves
+    void heard(bool spatial, int ears, int walls, int singly); // how its sound is (debug_panel.h, Sound)
     void pace(double frames); // so many of the game's frames a second, at most
 
 private:

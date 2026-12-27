@@ -242,12 +242,23 @@ void dispatch(CPU* c, uint64_t to) {
     out(c, to);
 }
 
+// Someone of ours is told of the calls to a few of the game's functions, however they are called (tools/recomp/lift_all.py, WATCHED), with the first four
+// they are given and the stack pointer. They change nothing but what those point at.
+static void (*watching)(int which, int after, const uint64_t with[5]);
+void guest_watch(void (*by)(int which, int after, const uint64_t with[5])) { __atomic_store_n(&watching, by, __ATOMIC_RELEASE); }
+void guest_passing(CPU* c, int which, int after) {
+    void (*const by)(int, int, const uint64_t[5]) = __atomic_load_n(&watching, __ATOMIC_ACQUIRE);
+    if (by) by(which, after, (const uint64_t[5]){c->rdi, c->rsi, c->rdx, c->rcx, c->rsp});
+}
+
 // Something of ours before and after some of the game's functions, where they are called through a pointer.
 enum { MOST_AROUND = 100 };
 static struct { void (*original)(CPU*); void (*before)(void); void (*after)(void); } around[MOST_AROUND + 10]; // (numbered from 10)
 static int arounds;
 static _Thread_local uint64_t first;
 uint64_t guest_first(void) { return first; }
+static _Thread_local uint64_t* third;
+uint64_t* guest_third(void) { return third; }
 // What of ours the game's code comes to may call the game again: that goes below what the code has on its stack.
 static void ours(CPU* c, void (*what)(void)) {
     if (!what) return;
@@ -258,7 +269,7 @@ static void ours(CPU* c, void (*what)(void)) {
     me->free = was;
 }
 static void go_around(CPU* c, int i) {
-    first = c->rdi;
+    first = c->rdi, third = &c->rdx;
     ours(c, around[i].before);
     around[i].original(c);
     ours(c, around[i].after);

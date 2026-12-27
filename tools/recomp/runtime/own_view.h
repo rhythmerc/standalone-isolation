@@ -20,4 +20,7 @@ int own_button(float at[3], float middle[3], int* off); // (off: only once she i
 int own_dark(float at[3]);   // where that is; and 1: the game has nothing of it glow
 uint32_t own_loads(void);    // LiveFrame::loads
 void own_drawn(double seconds); // a picture of the world is made, at that time
+// How far it is from her eyes to what stands still, along each axis of the world: +x, -x, up, down, +z, -z; 0: nothing within 32 m. Only while they are wanted. `call`: guest_call.
+void own_walls(void (*to)(const float far[6]), int (*wanted)(void), uint64_t (*call)(uint64_t, uint64_t, uint64_t, uint64_t));
+void own_ears(void (*to)(double right, double up, int mixed)); // is told where she looks as the headset says so, and (mixed) as the game's own ears are turned there
 double own_heard(void);      // LiveHead::at of what this frame was made with
