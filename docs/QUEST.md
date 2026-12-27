@@ -147,6 +147,9 @@ headset's OpenGL ES: the game's own shaders, textures, vertices and constants. S
   frame) and says what each draw had; a file `ui_ask` put there asks for one now. `ISO_GL_TRACE=<file>` with `ISO_GL_AT="70 150"` writes down every call of two frames.
 - The first film, a wheel turning over a green picture for 15 s, loads nothing and is not shown: a fifth of a second of black of our own takes
   its place (`tools/recomp/runtime/nothing_film.h`), as the loading comes after the companies' films behind a screen of its own.
+- The menu's level is made by us meanwhile, on a thread of its own (`src/viewer/level_ahead.h`), and only taken up as the menu comes. Made
+  then, it left the headset without a new picture for some five seconds, just as the planet faded in. That thread gives the GPU work only
+  between two of our frames (`src/render/gpu_turn.h`): the headset's runtime uses the same queue, and not by SDL's lock.
 - The companies' two films can be skipped, which the game has no way to do: a button (A, B, X, Y, back or start) makes the picture a
   film is at its last, and the game goes on as it does at its end (`film_step`, `tools/recomp/runtime/quest_run.c`). Ending the file
   itself early does not work: its player goes back to the beginning after the end, and stops the game if it can't. The title is then

@@ -1,6 +1,7 @@
 // The game's particles (CA_PARTICLE): those its GPU moves by itself, and those its processor moves, which come laid out (LivePuff). They add light,
 // or hide what is behind them as smoke does, and lie one of six ways. docs/RENDERER.md, "Particles".
 #include "render/level_renderer.h"
+#include "render/gpu_turn.h"
 
 #include "render/shaders/spirv/particles_frag.h"
 #include "render/shaders/spirv/particles_frag_over.h"
@@ -511,6 +512,7 @@ void LevelRenderer::make_wisps() {
     std::vector<int> order(made.size());
     for (size_t i = 0; i < order.size(); i++) order[i] = int(i);
     std::sort(order.begin(), order.end(), [&](int a, int b) { return made[size_t(a)] < made[size_t(b)]; });
+    const GpuTurn turn;
     SDL_GPUDevice* const device = gpu_.device();
     const SDL_GPUTransferBufferCreateInfo by{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, Uint32(made.size()), 0};
     SDL_GPUTransferBuffer* const from = SDL_CreateGPUTransferBuffer(device, &by);

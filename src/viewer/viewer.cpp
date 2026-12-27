@@ -6,6 +6,7 @@
 #include "render/grade.h"
 #include "render/meter.h"
 #include "render/temporal.h"
+#include "viewer/level_ahead.h"
 #include "viewer/levels.h"
 #include "viewer/debug_panel.h"
 #include "viewer/game_host.h"
@@ -611,12 +612,16 @@ int run_headset(Options& o) {
     std::unique_ptr<LevelRenderer> level; // (large: not for a thread's stack)
     Exposure eyes; // what they are used to
     Meter meter(*gpu);
+    auto make = [&](const std::filesystem::path& folder) { return std::make_unique<LevelRenderer>(*gpu, folder, Temporal::kColor, gpu->depth_format(), gpu->sample_count(), 2, session->foveated(), !o.game.empty() || !o.live.empty() || !o.people.empty(), o.shadows); };
+    LevelAhead* ahead = nullptr; // the menu's, below
     auto load = [&](const std::filesystem::path& folder) {
         eyes = {}, meter.restart();
         const Uint64 began = SDL_GetTicksNS();
         level.reset();
-        level = std::make_unique<LevelRenderer>(*gpu, folder, Temporal::kColor, gpu->depth_format(), gpu->sample_count(), 2, session->foveated(), !o.game.empty() || !o.live.empty() || !o.people.empty(), o.shadows);
+        const bool was_ahead = ahead && (level = ahead->take(folder.string()));
+        if (!level) level = make(folder);
         level->culling = o.culling, level->shadows = o.shadows, level->thin = {o.quality.smoke, o.quality.puffs}, level->glow_reach = o.quality.glow, level->try_torch = display.torch, level->cards = display.comfort.cards, level->effects = o.effects;  level->bounce_parts = o.look.bounce > 0 ? o.bounce_parts : 0;
+        if (was_ahead) std::printf("made ahead, ");
         std::printf("%s in %.1f s: %s\n", folder.filename().c_str(), double(SDL_GetTicksNS() - began) / 1e9, level->summary().c_str());
     };
     std::printf("%s; eyes %d x %d\n", session->runtime_name().c_str(), facts.width, facts.height);
@@ -677,6 +682,10 @@ int run_headset(Options& o) {
     auto apply = [&] {
         const bool first = !temporal;
         if (!first && wanted == display) return;
+        if (ahead) { // (what makes it goes by how things are set)
+            ahead->finish();
+            if (!first && wanted.msaa != display.msaa) ahead->drop();
+        }
         if (!first && wanted.msaa != display.msaa) gpu->set_msaa(wanted.msaa), wanted.msaa = gpu->msaa(), level ? level->set_samples(gpu->sample_count()) : void();
         // (All that has to do with how the picture is made is made anew, and nothing of the last frames taken over: also what could go on with the same pictures.)
         const bool anew = first || wanted.msaa != display.msaa || wanted.scale != display.scale || wanted.quality.movement != display.quality.movement || wanted.taa != display.taa || wanted.upscale != display.upscale ||
@@ -724,6 +733,19 @@ int run_headset(Options& o) {
         std::printf("\n");
     };
     apply();
+    // The menu's level, which the game always begins with: made while it shows the companies' films and loads. As it was made when the menu came,
+    // the headset had no new picture for some five seconds, just as the planet faded in.
+    LevelAhead menu;
+    if (const std::filesystem::path folder = std::filesystem::path(o.player) / "share/data/data/env" / "production/frontend"; game && std::filesystem::is_directory(folder)) {
+        ahead = &menu;
+        menu.begin(folder.string(), [&, folder, options = o.temporal] {
+            const Uint64 began = SDL_GetTicksNS();
+            auto made = make(folder);
+            temporal->make_ready(*made, options);
+            std::printf("the menu's level was made ahead in %.1f s\n", double(SDL_GetTicksNS() - began) / 1e9);
+            return made;
+        });
+    }
     DebugPanel panel(gpu->renderer2d());
     bool panel_open = o.panel;
     Lenses lenses;
@@ -973,6 +995,7 @@ int run_headset(Options& o) {
                 std::erase_if(pads, [&](SDL_Gamepad* p) { return SDL_GetGamepadID(p) == e.gdevice.which && (SDL_CloseGamepad(p), true); });
             if (!game && e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && (e.gbutton.button == SDL_GAMEPAD_BUTTON_NORTH || e.gbutton.button == SDL_GAMEPAD_BUTTON_START)) panel_open = !panel_open;
         }
+        menu.frame();
         if (!session->begin_frame()) { SDL_Delay(5); continue; }
         const float dt = float(session->frame_interval()) * float(session->refreshes_per_frame());
         session->set_a_clicks(panel_open);

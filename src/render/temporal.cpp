@@ -1,4 +1,5 @@
 #include "render/temporal.h"
+#include "render/gpu_turn.h"
 
 #include "render/shaders/spirv/lenses_vert.h"
 #include "render/shaders/spirv/lenses_vert_multiview.h"
@@ -271,6 +272,7 @@ void Temporal::make_small(float share) {
     SDL_GPUDevice* const device = gpu_.device();
     const int w = std::max(int(std::ceil(float(w_) * share)), 16), h = std::max(int(std::ceil(float(h_) * share)), 16);
     if (!small_ || w != small_w_ || h != small_h_) {
+        const GpuTurn turn;
         for (SDL_GPUTexture* t : {small_, small_depth_, small_depths_}) if (t) SDL_ReleaseGPUTexture(device, t);
         small_w_ = w, small_h_ = h;
         SDL_GPUTextureCreateInfo ti{SDL_GPU_TEXTURETYPE_2D_ARRAY, LevelRenderer::kSmall, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER, Uint32(w), Uint32(h), Uint32(views_), 1, SDL_GPU_SAMPLECOUNT_1, 0};

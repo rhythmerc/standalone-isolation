@@ -1,4 +1,5 @@
 #include "render/bounce_light.h"
+#include "render/gpu_turn.h"
 
 #include "render/shaders/spirv/bounce_clusters_comp.h"
 #include "render/shaders/spirv/bounce_patches_comp.h"
@@ -9,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numeric>
+#include <optional>
 #include <stdexcept>
 
 namespace iso {
@@ -184,7 +186,7 @@ BounceLight::BounceLight(gr::GpuContext& gpu, const Bounce& bounce) : gpu_(gpu) 
     gr::Uploader up(gpu.device());
     auto buffer = [&](const auto& of) { return up.buffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, of.data(), Uint32(of.size() * sizeof of[0])); };
     patches_ = buffer(patches), clusters_ = buffer(clusters), members_ = buffer(members), texels_ = buffer(texels), seen_ = buffer(seen), bases_ = buffer(bases), glows_ = buffer(given_off_);
-    if (!up.submit()) fail("upload");
+    { const GpuTurn turn; if (!up.submit()) fail("upload"); }
     const SDL_GPUBufferCreateInfo ai{SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, kThings * sizeof(Around), 0};
     const SDL_GPUTransferBufferCreateInfo as{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, ai.size, 0};
     around_ = SDL_CreateGPUBuffer(gpu.device(), &ai), around_staging_ = SDL_CreateGPUTransferBuffer(gpu.device(), &as);
@@ -199,6 +201,7 @@ BounceLight::BounceLight(gr::GpuContext& gpu, const Bounce& bounce) : gpu_(gpu) 
     if (!glows_ || !glow_staging_ || !patches_ || !clusters_ || !members_ || !texels_ || !seen_ || !bases_ || !given_ || !sources_) fail("buffers");
 
     auto picture = [&](SDL_GPUTextureFormat format) {
+        const GpuTurn turn;
         SDL_GPUTextureCreateInfo info{};
         info.type = SDL_GPU_TEXTURETYPE_2D;
         info.format = format;
@@ -212,6 +215,7 @@ BounceLight::BounceLight(gr::GpuContext& gpu, const Bounce& bounce) : gpu_(gpu) 
     const SDL_GPUTransferBufferCreateInfo ti{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, kSide * kHigh * 8, 0};
     SDL_GPUTransferBuffer* const staging = SDL_CreateGPUTransferBuffer(gpu.device(), &ti);
     void* const to = staging ? SDL_MapGPUTransferBuffer(gpu.device(), staging, false) : nullptr;
+    std::optional<GpuTurn> turn(std::in_place);
     SDL_GPUCommandBuffer* const cmd = to && light_ && way_ ? SDL_AcquireGPUCommandBuffer(gpu.device()) : nullptr;
     if (!cmd) fail("pictures");
     std::memset(to, 0, ti.size);
@@ -224,6 +228,7 @@ BounceLight::BounceLight(gr::GpuContext& gpu, const Bounce& bounce) : gpu_(gpu) 
     }
     SDL_EndGPUCopyPass(copy);
     if (!SDL_SubmitGPUCommandBuffer(cmd)) fail("pictures");
+    turn.reset();
     SDL_ReleaseGPUTransferBuffer(gpu.device(), staging);
 
     auto step = [&](const unsigned char* code, size_t size, Uint32 samplers, Uint32 read, Uint32 images, Uint32 written) {

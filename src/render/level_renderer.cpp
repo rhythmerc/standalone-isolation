@@ -1,6 +1,7 @@
 #include "render/level_renderer.h"
 #include "render/chain.h"
 
+#include "render/gpu_turn.h"
 #include "render/grade.h"
 
 #include "render/shaders/spirv/level_frag.h"
@@ -133,10 +134,12 @@ SDL_GPUTexture* LevelRenderer::texture(gr::Uploader& up, const TexturePack& pack
             file.read(reinterpret_cast<char*>(data.data() + top.length), std::streamsize(t.small.length));
         }
         if (!file) throw std::runtime_error("cannot read " + pack.pak.string());
+        const GpuTurn turn;
         made = up.texture_blocks(format, top.width, top.height, Uint32(top.mips + (both ? t.small.mips : 0)), data.data(), data.size());
     } else if (const Pixels px = decode_top(pack, t); !px.rgba.empty()) {
         std::vector<Uint32> texels(px.rgba.size() / 4);
         std::memcpy(texels.data(), px.rgba.data(), px.rgba.size());
+        const GpuTurn turn;
         made = up.texture_rgba(px.width, px.height, texels.data(), true);
     }
     // (else: a device without these blocks, or a format that is none, unpacked)
@@ -173,6 +176,7 @@ void LevelRenderer::load_gobos(gr::Uploader& up) {
         }
         gobo_at_.emplace(at, float(n + 1) + std::min(float(let / most), 0.99f));
     }
+    const GpuTurn turn;
     gobos_ = up.texture_rgba(kSide * kAcross, kSide * kAcross, all.data(), false);
     if (!gobos_) fail("the lights' pictures");
     textures_.push_back(gobos_);
@@ -223,13 +227,15 @@ void LevelRenderer::load_cubes(gr::Uploader& up, const Rooms& rooms) {
     info.width = info.height = kSide;
     info.layer_count_or_depth = Uint32(records.size() * 6);
     info.num_levels = kMips;
-    if (!(cubes_ = SDL_CreateGPUTexture(gpu_.device(), &info))) fail("the rooms' cubes");
+    { const GpuTurn turn; cubes_ = SDL_CreateGPUTexture(gpu_.device(), &info); }
+    if (!cubes_) fail("the rooms' cubes");
     textures_.push_back(cubes_);
     constexpr size_t kAtOnce = 32; // cubes
     const SDL_GPUTransferBufferCreateInfo ti{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, Uint32(std::min(records.size(), kAtOnce) * cube_bytes), 0};
     SDL_GPUTransferBuffer* const staging = SDL_CreateGPUTransferBuffer(gpu_.device(), &ti);
     for (size_t first = 0; first < records.size(); first += kAtOnce) {
         const size_t count = std::min(records.size() - first, kAtOnce);
+        const GpuTurn turn;
         void* const to = staging ? SDL_MapGPUTransferBuffer(gpu_.device(), staging, true) : nullptr;
         SDL_GPUCommandBuffer* const cmd = to ? SDL_AcquireGPUCommandBuffer(gpu_.device()) : nullptr;
         if (!cmd) fail("the rooms' cubes");
@@ -266,7 +272,7 @@ int LevelRenderer::surface(gr::Uploader& up, int material) {
         if (first) {
             const TexturePack& pack = r->source ? shared_ : own_;
             it->second = texture(up, pack, pack.textures[size_t(r->index)]);
-            if (up.staged() > (size_t(64) << 20)) up.submit();
+            if (up.staged() > (size_t(64) << 20)) { const GpuTurn turn; up.submit(); }
         }
         return it->second;
     };
@@ -380,6 +386,7 @@ void LevelRenderer::load_grades() {
         break;
     }
     if (grade.cube.empty()) std::printf("the level has no cube of colours: its curve alone\n");
+    const GpuTurn turn;
     SDL_GPUDevice* const device = gpu_.device();
     const Uint32 side = Grade::kSide, bytes = side * side * side * 4;
     const SDL_GPUTransferBufferCreateInfo ti{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, bytes * 2, 0};
@@ -557,7 +564,7 @@ LevelRenderer::LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& f
     indices_ = up.buffer(SDL_GPU_BUFFERUSAGE_INDEX, indices.data(), Uint32(indices.size() * 4));
     if (live && !skins.empty()) skin_ = up.buffer(SDL_GPU_BUFFERUSAGE_VERTEX, skins.data(), Uint32(skins.size() * sizeof(Skin)));
     const Uint32 flat = 0xFFFF8080u;
-    flat_ = up.texture_rgba(1, 1, &flat, false);
+    { const GpuTurn turn; flat_ = up.texture_rgba(1, 1, &flat, false); }
     load_grades();
     load_gobos(up);
     Rooms rooms = load_rooms(folder, level.placements.size(), own_);
@@ -645,7 +652,7 @@ LevelRenderer::LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& f
         const std::array<float, 4> at = bounce_->thing(middle * (1.0f / float(loose)));
         for (const int k : p.parts) if (parts_[size_t(k)].instance.lightmap[2] < 0) parts_[size_t(k)].instance.lightmap = at;
     }
-    if (!up.submit()) fail("upload");
+    { const GpuTurn turn; if (!up.submit()) fail("upload"); }
 
     // The grid covers where the level is, a few far things left out.
     float low[3], high[3];
@@ -1486,6 +1493,7 @@ void LevelRenderer::make_grid(gr::Vec3 low, gr::Vec3 high) {
     lights_ = up.buffer(kLightsRead, grid.records.data(), Uint32(grid.records.size() * sizeof(LightRecord)));
     cells_ = up.buffer(kLightsRead, grid.table.data(), Uint32(grid.table.size() * 4));
     lists_ = up.buffer(kLightsRead, grid.lists.data(), Uint32(grid.lists.size() * 16));
+    const GpuTurn turn;
     if (!up.submit() || !lights_ || !cells_ || !lists_) fail("the lights' grid");
 }
 

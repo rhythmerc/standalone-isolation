@@ -1,4 +1,5 @@
 #include "render/shadow_maps.h"
+#include "render/gpu_turn.h"
 
 #include <algorithm>
 #include <cmath>
@@ -49,6 +50,7 @@ ShadowMaps::ShadowMaps(gr::GpuContext& gpu) : gpu_(gpu) {
 
 // Every layer lit until it is drawn (what a texture holds at first is anything).
 void ShadowMaps::clear(int first, int end) {
+    const GpuTurn turn;
     SDL_GPUCommandBuffer* const cmd = SDL_AcquireGPUCommandBuffer(gpu_.device());
     for (int k = first; k < end; k++) SDL_EndGPURenderPass(begin(cmd, {{}, k}));
     SDL_SubmitGPUCommandBuffer(cmd);
@@ -67,6 +69,7 @@ SDL_GPUTexture* ShadowMaps::make(Uint32 side, Uint32 layers) {
     info.width = info.height = side;
     info.layer_count_or_depth = layers;
     info.num_levels = 1;
+    const GpuTurn turn;
     SDL_GPUTexture* const made = SDL_CreateGPUTexture(gpu_.device(), &info);
     if (!made) throw std::runtime_error(std::string("shadows: ") + SDL_GetError());
     return made;
