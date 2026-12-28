@@ -6,7 +6,7 @@ app and installs it. Nothing of the game comes with this program, and nothing is
 import argparse, os, re, shutil, subprocess, sys, time, zipfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import apk, fetch, game
+import apk, fetch, game, mother
 
 NAME, PACKAGE = 'Isolation: first level', 'org.standaloneisolation.level1'
 RECOMP = os.path.join(HERE, 'recomp')
@@ -99,6 +99,19 @@ def pack(at, files, links, libraries, work, jobs):
     return to
 
 
+def for_mother(at, work):
+    """MU-TH-UR's files (docs/MOTHER.md): what is in "mother" beside this program (her cards; her language model, if someone put it there), and what is heard at her console, out of the player's copy. As `files`; `at` gets them too."""
+    import hashlib
+    heard = os.path.join(work, 'keys.bin')
+    mother.make(lambda path: next(q for p, q in at.items() if p.lower() == path.lower()), heard)
+    out = []
+    for p in [os.path.join(HERE, 'mother', n) for n in sorted(os.listdir(os.path.join(HERE, 'mother')))] + [heard]:
+        name = 'mother/' + os.path.basename(p)
+        with open(p, 'rb') as f: out.append((name, os.path.getsize(p), hashlib.file_digest(f, 'sha256').hexdigest()))
+        at[name] = p
+    return out
+
+
 def install(app, work, device):
     adb = fetch.adb(work, say)
     def call(*args, **more): return subprocess.run([adb, *args], capture_output=True, text=True, encoding='utf-8', errors='replace', **more)
@@ -184,7 +197,7 @@ def main():
     lifted = recompile(at, work, clang, jobs)
 
     say('4/5  Packing the app')
-    app = pack(at, files, links, lifted + [gnu] + [os.path.join(HERE, 'prebuilt', n) for n in PREBUILT], work, jobs)
+    app = pack(at, files + for_mother(at, work), links, lifted + [gnu] + [os.path.join(HERE, 'prebuilt', n) for n in PREBUILT], work, jobs)
     say('  %s (%.1f GB), %.0f minutes in all' % (app, os.path.getsize(app) / 1e9, (time.time() - began) / 60))
     say("  It has your copy of the game in it: it is for your own headset. Please don't pass it on.")
     if a.no_install: return

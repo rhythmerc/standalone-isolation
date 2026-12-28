@@ -59,7 +59,7 @@ public:
     DebugPanel& operator=(const DebugPanel&) = delete;
 
     struct Pointer { bool on = false, pressed = false; float u = 0, v = 0; }; // (from the panel's top left, 0..1)
-    struct Facts { std::string times; int width = 0, height = 0; std::vector<int> msaa, rates; bool qsr = false, half_rate = true; float now = 1; std::vector<int> starts; }; // now: the scale drawn at; width, height: an eye's at scale 1; starts: those of kLevelStarts there are
+    struct Facts { std::string times; int width = 0, height = 0; std::vector<int> msaa, rates; bool qsr = false, half_rate = true; float now = 1; std::vector<int> starts; bool muthr = false; }; // muthr: her console is in this level; now: the scale drawn at; width, height: an eye's at scale 1; starts: those of kLevelStarts there are
     // Draws into the renderer's target, w x h. True: `display` changed.
     bool draw(Display& display, const Facts& facts, const Pointer& pointer, int w, int h, float dt);
 
@@ -67,10 +67,11 @@ public:
     int jump() { return std::exchange(jump_, -1); }
     bool flare() { return std::exchange(flare_, false); } // one more is wanted, and in her hand
     bool with_intro() const { return intro_; }
+    bool to_muthr() { return std::exchange(to_muthr_, false); } // the player wants to be at her console
 
 private:
     int jump_ = -1;
-    bool flare_ = false;
+    bool flare_ = false, to_muthr_ = false;
     bool intro_ = true;
     SDL_Renderer* renderer_;
     int tab_ = 0;     // the picture, the light, moving

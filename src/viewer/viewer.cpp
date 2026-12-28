@@ -12,6 +12,8 @@
 #include "viewer/screen_place.h"
 #include "viewer/first_person.h"
 #include "viewer/moments.h"
+#include "viewer/mother.h"
+#include "viewer/prompt_picture.h"
 #include "viewer/touch_pad.h"
 #include "viewer/ladder.h"
 #include "viewer/wheel.h"
@@ -456,16 +458,22 @@ Display display_of(const Options& o) {
 // The game's interface has a strip over it and the same one under it (tools/recomp/runtime/quest_ui.c): in it is what is shown over her main hand, the prompt
 // with its button, turned to her eyes.
 constexpr int kStrip = 64; // rows
+gt3r::xr::Pose turned_to(const gr::Vec3& head, const gr::Vec3& middle) {
+    const gr::Vec3 to = head - middle;
+    const float yaw = std::atan2(to.x, to.z) / 2, pitch = -std::atan2(to.y, std::hypot(to.x, to.z)) / 2;
+    gt3r::xr::Pose pose;
+    pose.qw = std::cos(yaw) * std::cos(pitch), pose.qx = std::cos(yaw) * std::sin(pitch), pose.qy = std::sin(yaw) * std::cos(pitch), pose.qz = -std::sin(yaw) * std::sin(pitch), pose.pos = middle;
+    return pose;
+}
 void at_hand(gt3r::xr::Session& session, int screen, float alpha) {
     constexpr gt3r::xr::Session::PicturePart kPart = {0, 0, 736, kStrip};
     constexpr float kWidth = 0.32f, kMiddle = 0.39f, kUp = 0.09f; // kMiddle: of what is in it, over its width; kUp: metres from the hand
     gt3r::xr::Pose at;
     if (!session.hand(1, at)) return;
-    const gr::Vec3 middle = at.pos + gr::Vec3{0, kUp, 0}, to = session.head().pos - middle;
-    const float yaw = std::atan2(to.x, to.z) / 2, pitch = -std::atan2(to.y, std::hypot(to.x, to.z)) / 2;
-    gt3r::xr::Pose pose;
-    pose.qw = std::cos(yaw) * std::cos(pitch), pose.qx = std::cos(yaw) * std::sin(pitch), pose.qy = std::sin(yaw) * std::cos(pitch), pose.qz = -std::sin(yaw) * std::sin(pitch);
-    pose.pos = middle + gr::Vec3{std::cos(2 * yaw), 0, -std::sin(2 * yaw)} * ((0.5f - kMiddle) * kWidth);
+    const gr::Vec3 head = session.head().pos;
+    gt3r::xr::Pose pose = turned_to(head, at.pos + gr::Vec3{0, kUp, 0});
+    const gr::Vec3 to = head - pose.pos;
+    pose.pos = pose.pos + gr::normalize(gr::Vec3{to.z, 0, -to.x}) * ((0.5f - kMiddle) * kWidth);
     session.show_picture(screen, pose, kWidth, alpha, kPart);
 }
 
@@ -782,6 +790,13 @@ int run_headset(Options& o) {
     const auto words = [&](const Hint::Picture& p) { return Words{session->add_picture(p.rgba.data(), p.wide, p.high), p.metres()}; };
     const Words hint_is[2] = {words(Hint::picture("LT", false, {"IGNITE"})), words(Hint::picture("RT", true, {"IGNITE"}))};
     const Words stash_is[2] = {words(Hint::picture(nullptr, false, {"STASH", "AT CHEST"}, Hint::kViolet)), words(Hint::picture(nullptr, false, {"LET GO"}, Hint::kViolet))};
+    Mother mother(std::filesystem::path(o.player) / "mother");
+    const PromptPicture sit_down(std::filesystem::path(o.player) / "share/data/data/ui.pak", 'A', "SIT DOWN");
+    std::vector<uint8_t> mother_film;
+    float to_mother = 0; // the debug panel's button: seconds that it still counts
+    float mother_left = 0; // seconds that she was not herself while seated there
+    uint32_t mother_loads = 0;
+    const int mother_keys[2] = {session->add_picture(Mother::picture(false).data(), Mother::kWide, Mother::kHigh), session->add_picture(Mother::picture(true).data(), Mother::kWide, Mother::kHigh)}, mother_hint = session->add_picture(sit_down.rgba.data(), sit_down.wide, PromptPicture::kHigh);
     const auto keep_display = [&] {
 #ifdef SDL_PLATFORM_ANDROID
         std::ofstream kept(kKept);
@@ -998,6 +1013,7 @@ int run_headset(Options& o) {
             const float share = last_frame ? dynamic.frame(double(now - last_frame) / 1e6, budget, last_cpu_ms) : dynamic.share();
             last_frame = now;
             if (display.dynamic && dynamic.size() != before_size) std::printf("eyes %.3f to %.3f: %s\n", double(before_size), double(dynamic.size()), dynamic.why());
+            facts.muthr = mother.is();
             facts.now = o.check_dynamic ? full * (1 - 0.05f * float(drawn / 8 % 8)) : o.part > 0 ? std::min(o.part, full) : display.dynamic ? full * share : full;
             const int pw = std::min(int(float(facts.width) * facts.now / 8 + 0.01f) * 8, w), ph = std::min(int(float(facts.height) * facts.now / 8 + 0.01f) * 8, h);
             const bool upscale = display.upscale && display.taa;
@@ -1036,6 +1052,7 @@ int run_headset(Options& o) {
             ordered.add(held, seconds, ordered_since);
             if (Pad p; moments.skips_film() && std::fmod(seconds, 4) < 3.6) p.buttons = 1, add(p); // (A, held: the game's own way past a film of its story)
             if (touch.frame(held, seconds)) panel_open = !panel_open;
+            mother.buttons(held.buttons, person.on() && !panel_open && !(live.flags & LIVE_PAUSED));
             { // what she carries, chosen at the hand
                 Wheel::Hand by[2];
                 for (int h = 0; h < 2; h++) if (gt3r::xr::Pose at; by[h].free = !moments.holds_other(h), session->aim(h, at)) by[h] = {true, by[h].free, at.pos, gr::normalize(at.matrix().transform_point({0, 0, -1}) - at.pos), session->grip(h)};
@@ -1066,6 +1083,7 @@ int run_headset(Options& o) {
             if (moments.has_flare()) all.axes[4] = all.axes[5] = 0; // (lit and thrown by the hand that has it)
             if (moments.games_flare()) all.buttons &= ~4u; // (X lights it, or has it aimed and put down, by the game's own arms, behind the hand's back)
             if (moments.presses()) all.buttons |= 1;
+            if (mother.on() && !(live.flags & LIVE_PAUSED)) all.buttons &= 1u << 4 | 1u << 6, std::fill(std::begin(all.axes), std::end(all.axes), decltype(all.axes[0] + 0)(0)); // (at MU-TH-UR's keyboard the game hears of its menu alone)
             wheel_there = game->wheel(wheel.shown()); // (before it is asked for it)
             game->pad(panel_open ? Pad{} : all);
         }
@@ -1100,7 +1118,7 @@ int run_headset(Options& o) {
             if (s.frame.heard > 0) { const double age = double(SDL_GetTicksNS()) / 1e9 - s.frame.heard; heard_age += age, heard_most = std::max(heard_most, age), heard_scenes++; }
             live = s.frame, scenes++, last_scene = SDL_GetTicksNS();
             if (live_level != live.level) { // (another level: what it holds is all told again, each object with its new parts)
-                no_ladder(), live_level = live.level;
+                no_ladder(), mother.monitor(false), live_level = live.level;
                 std::string folder = live_level;
                 for (char& c : folder) c = char(std::tolower(static_cast<unsigned char>(c)));
                 while (folder.ends_with('/')) folder.pop_back();
@@ -1129,9 +1147,12 @@ int run_headset(Options& o) {
             const std::pair at{int(f.is.source), int(f.is.index)};
             const bool marks = !f.rgba.empty() && at == marked_film && marked.any(); // (that one with the cursor, below)
             if (level && !marks) level->film(at.first, at.second, f.width, f.height, f.rgba.empty() ? nullptr : f.rgba.data());
+            if (at == std::pair(2, 173) && live_level.find("BSP_Torrens") != live_level.npos) mother.monitor(!f.rgba.empty() && f.width == MUTHR_WIDTH && f.height == MUTHR_HEIGHT); // (muthr.c lights it, and from then on what it shows is ours)
             if (f.rgba.empty()) films.erase(at); else films.insert_or_assign(at, std::move(f));
             if (marks) mark_film(at);
         }
+        if (level && mother.shows(dt, mother_film)) level->film(2, 173, MUTHR_WIDTH, MUTHR_HEIGHT, mother_film.data());
+        if (mother_left = person.on() || (live.flags & LIVE_PAUSED) ? 0 : mother_left + dt; mother_left > 0.5f || mother_loads != live.loads) mother.leave_at_once(), to_mother = mother_loads == live.loads ? to_mother : 0, mother_loads = live.loads; // (a scene has her, or a save was loaded)
         if (person.on()) {
             // (only the feet follow a hand: what the game hears of where she looks is the head's)
             if (gt3r::xr::Pose hand; display.comfort.walk_by && session->aim(display.comfort.walk_by - 1, hand)) {
@@ -1141,23 +1162,42 @@ int run_headset(Options& o) {
             const FirstPerson::Head by{at_head.x, at_head.y, at_head.z, hand_left};
             const float ahead = person.heading(by), s = std::sin(ahead), c = std::cos(ahead);
             if (moments.stays()) walk[0] = walk[1] = 0;
+            { // the chair at MU-TH-UR's console
+                float eye[3];
+                person.middle(at_head, eye);
+                const bool stands = (live.flags & LIVE_FIRST_PERSON) && !(live.flags & LIVE_PAUSED) && !moments.stays() && !moments.falls() && !ladder.on() && !panel_open && (live.doing == 0x10 || live.doing == 0x2E);
+                const gr::Vec3 eyes{eye[0], eye[1], eye[2]}, body{live.body[0], live.body[1], live.body[2]};
+                const bool may = stands && !(live.flags >> LIVE_USES); // (A is the chair's only while her hand points at nothing else to use; the way to her does not ask for that)
+                if (to_mother > 0 && !(live.flags & LIVE_PAUSED)) { // (the panel may be opened over the game's own menu: then once that is closed)
+                    to_mother -= dt;
+                    if (stands) std::printf("mother: fetched from %.2f %.2f %.2f\n", double(eye[0]), double(eye[1]), double(eye[2])), mother.fetch(eyes, body), to_mother = 0;
+                    else if (to_mother <= 0) std::printf("mother: not fetched: flags %x, doing %x, stays %d, falls %d, ladder %d\n", unsigned(live.flags), unsigned(live.doing), int(moments.stays()), int(moments.falls()), int(ladder.on()));
+                }
+                mother.frame(dt, may, eyes, body);
+                if (mother.turns()) person.begin(mother.heading() + at_head.left, at_head), temporal->restart();
+                if (mother.on()) walk[0] = walk[1] = 0;
+            }
             if (moments.falls()) {
                 if (!person.is_led()) person.middle(at_head, fell_from);
                 float to[3];
                 Fall::eyes(moments.falling(), fell_from, to), person.led(to, at_head);
+            } else if (mother.on()) {
+                const gr::Vec3 to = mother.leads();
+                person.led(&to.x, at_head);
             } else if (!climb_on_ladder(at_head, dt)) person.gets_up();
             if (ladder.on()) walk[0] = walk[1] = turning = 0;
             const float wish[2] = {(c * walk[0] + s * walk[1]) * live.pace, (-s * walk[0] + c * walk[1]) * live.pace};
             person.wish(wish[0], wish[1]);
-            const bool carries = (live.flags & LIVE_FIRST_PERSON) && !(live.flags & LIVE_PAUSED) && !moments.stays() && !ladder.on() && (live.doing == 0x10 || live.doing == 0x2E); // (else the game drops a step: own_view.c)
+            const bool carries = (live.flags & LIVE_FIRST_PERSON) && !(live.flags & LIVE_PAUSED) && !moments.stays() && !ladder.on() && !mother.on() && (live.doing == 0x10 || live.doing == 0x2E); // (else the game drops a step: own_view.c)
             float middle[3], faces[2], from[3];
             person.eyes(at_head, from);
-            const bool before = level && (live.flags & LIVE_FIRST_PERSON) && !moments.stays() && Moments::faces_screen(*level, {from[0], from[1], from[2]}, middle, faces);
+            const bool before = level && (live.flags & LIVE_FIRST_PERSON) && !moments.stays() && !mother.on() && Moments::faces_screen(*level, {from[0], from[1], from[2]}, middle, faces);
             person.screen(before ? middle : nullptr, faces, at_head);
             if (person.frame(turning, display.comfort, at_head, dt, carries)) temporal->restart();
             uint32_t climbs = 0;
             float climb[3] = {};
             if (ladder.on()) climbs = ladder.low() ? 2 : 1, climb[0] = ladder.feet().x, climb[1] = ladder.feet().y, climb[2] = ladder.feet().z;
+            if (const gr::Vec3 to = mother.stands(); mother.on()) climbs = 1, climb[0] = to.x, climb[1] = to.y, climb[2] = to.z;
             if (puts > 0) {
                 climbs = 1, puts -= dt, std::copy_n(put, 3, climb);
                 if (std::hypot(put[0] - live.body[0], put[1] - live.body[1], put[2] - live.body[2]) < 0.03f || puts <= 0) std::printf("put: at %.2f %.2f %.2f\n", live.body[0], live.body[1], live.body[2]), puts = 0;
@@ -1295,7 +1335,7 @@ int run_headset(Options& o) {
                 for (int h = 0; h < 2; h++) if (gt3r::xr::Pose at; session->hand(h, at)) {
                     const gr::Mat4 m = to_game * at.matrix();
                     const auto axis = [&](int c) { return gr::normalize(gr::Vec3{m.at(0, c), m.at(1, c), m.at(2, c)}); };
-                    held[h] = {true, {{m.at(0, 3), m.at(1, 3), m.at(2, 3)}, axis(0), axis(1), axis(2)}, session->trigger(h), session->grip(h), {}, {}, screen_press[h]};
+                    held[h] = {true, {{m.at(0, 3), m.at(1, 3), m.at(2, 3)}, axis(0), axis(1), axis(2)}, mother.on() ? 0.0f : session->trigger(h), session->grip(h), {}, {}, screen_press[h]};
                     held[h].from = held[h].at.at, held[h].along = axis(1) * -1.0f;
                     if (gt3r::xr::Pose aim; session->aim(h, aim)) {
                         const gr::Mat4 a = to_game * aim.matrix();
@@ -1374,6 +1414,28 @@ int run_headset(Options& o) {
                 for (int h = 0; h < 2 && !panel_open; h++) if (session->aim(h, aim)) { // and to the terminal's screen, as green as that is
                     if (moments.screen().hand() == h) session->show_pointer(aim.pos, seated.transform_point(moments.screen().end()), false, kBeam, {0.45f, 1.0f, 0.6f}, moments.screen().ray() * moments.light());
                 }
+                if (mother.is() && !panel_open && person.on() && !(live.flags & LIVE_PAUSED)) {
+                    const float much = mother.light() * moments.light();
+                    const auto way = [&](const gr::Vec3& from, const gr::Vec3& to) { return gr::normalize(seated.transform_point(from + to) - seated.transform_point(from)); };
+                    if (mother.sits()) {
+                        const Mother::Board is = Mother::board(), at{seated.transform_point(is.middle), way(is.middle, is.right), way(is.middle, is.up)};
+                        const gr::Vec3 face = gr::cross(at.right, at.up);
+                        if (mother_keys[0] >= 0) session->show_picture(mother_keys[0], facing_pose(at.middle, at.right, at.up, face), Mother::kWidth, much);
+                        for (int h = 0; h < 2; h++) {
+                            const bool there = session->aim(h, aim);
+                            const Mother::Ray r = mother.hand(h, there, aim.pos, there ? gr::normalize(aim.matrix().transform_point({0, 0, -1}) - aim.pos) : gr::Vec3{}, session->trigger(h), at);
+                            if (r.pressed) session->vibrate(h, 0.45f, 0, 0.015f);
+                            if (r.key >= 0 && mother_keys[1] >= 0) {
+                                const Mother::Key& k = Mother::keys()[size_t(r.key)];
+                                constexpr float kOne = Mother::kWidth / Mother::kColumns;
+                                const gr::Vec3 middle = at.middle + at.right * ((float(k.column) + float(k.wide) / 2 - Mother::kColumns / 2.0f) * kOne) + at.up * ((Mother::kRows / 2.0f - float(k.row) - 0.5f) * kOne) + face * 0.002f;
+                                session->show_picture(mother_keys[1], facing_pose(middle, at.right, at.up, face), kOne * float(k.wide), much, {k.column * Mother::kKey, k.row * Mother::kKey, k.wide * Mother::kKey, Mother::kKey});
+                            }
+                            if (r.is) session->show_pointer(aim.pos, r.end, false, kBeam, {0.45f, 1.0f, 0.6f}, 0.6f * much);
+                        }
+                    } else if (gt3r::xr::Pose hand; mother.offers() && mother_hint >= 0 && session->hand(1, hand)) // at the hand, where the game's own prompts are (at_hand)
+                        session->show_picture(mother_hint, turned_to(session->head().pos, hand.pos + gr::Vec3{0, 0.09f, 0}), float(sit_down.wide) * PromptPicture::kMetres, much);
+                }
                 if (const float much = panel_open ? 0 : moments.bare_cursor() * moments.light(); much > 0.02f && cross >= 0) { // (as large as it is in the film once that is on)
                     const gr::Vec3 end = moments.screen().end(), middle = seated.transform_point(end), x = seated.transform_point(end + moments.screen().across()) - middle, y = middle - seated.transform_point(end + moments.screen().down());
                     const gr::Vec3 a = gr::normalize(x), n = gr::normalize(gr::cross(a, y)), b = gr::cross(n, a);
@@ -1384,7 +1446,7 @@ int run_headset(Options& o) {
             // Not asked as she sees little or nothing: her eyes do not follow a blink.
             if (float mean; meter.read(mean)) eyes.look(mean);
             eyes.frame(dt);
-            const float light = game ? moments.light() : 1, shown = Exposure::faded(light); // (a level without the game has nobody whose eyes are shut)
+            const float light = game ? moments.light() * mother.light() : 1, shown = Exposure::faded(light); // (a level without the game has nobody whose eyes are shut)
             seen.exposure = (o.exposure > 0 ? o.exposure : seen.graded ? eyes.now() : Exposure::kPlain) * (seen.graded ? shown : light);
             const bool measured = level && !dark && seen.graded && shown > 0.3f;
             if (level) level->stash = game && !panel_open ? moments.lesson().drawn(light) : LevelRenderer::Stash{};
@@ -1516,6 +1578,7 @@ int run_headset(Options& o) {
             p.on = tracked && session->pointer(p.u, p.v, p.pressed);
             if (const int to = panel.jump(); to >= 0) jump_to(to, panel.with_intro());
             if (panel.flare()) moments.give_flare();
+            if (panel.to_muthr()) to_mother = 5, panel_open = false;
             if (panel.draw(wanted, facts, p, session->canvas_width(), session->canvas_height(), dt)) keep_display();
             if (tracked) { // the beam, to the panel or 2 m out
                 gr::Vec3 to = aim.matrix().transform_point({0, 0, -2});

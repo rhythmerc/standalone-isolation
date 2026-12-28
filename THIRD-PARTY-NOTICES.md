@@ -14,6 +14,8 @@
   connection, sign-in, depots and downloads.
 - **Mbed TLS** (https://www.trustedfirmware.org/projects/mbed-tls/), Apache 2.0 (fetched at build time): Steam's TLS, AES
   and SHA-1.
+- **ms-marco-TinyBERT-L2-v2** (https://huggingface.co/cross-encoder/ms-marco-TinyBERT-L2-v2) by the Sentence Transformers' authors, Apache 2.0:
+  MU-TH-UR's language model, for those who add it: trained further by `tools/mother/train_model.py`. Not here.
 - **LZMA SDK** (https://www.7-zip.org/sdk.html) by Igor Pavlov, public domain (`third_party/lzma`): Steam's chunks.
 - **QR Code generator** (https://www.nayuki.io/page/qr-code-generator-library) by Project Nayuki, MIT
   (`third_party/qrcodegen`): the sign-in code.

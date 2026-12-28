@@ -95,7 +95,8 @@ def main():
         for n in names: shutil.copyfile(os.path.join(ROOT, at, n), os.path.join(top, to, n))
 
     # This tool, the lifter and what the lifted code is compiled with.
-    copy('tools/setup', 'app', 'setup.py', 'game.py', 'fetch.py', 'apk.py')
+    copy('tools/setup', 'app', 'setup.py', 'game.py', 'fetch.py', 'apk.py', 'mother.py')
+    copy('src/mother', 'app/mother', 'cards.txt', 'questions.txt')
     copy('tools/setup/readme', '', 'README.txt', 'README-WINDOWS.txt', 'README-LINUX.txt', 'isolation.bat', 'isolation.sh')
     copy('tools/recomp', 'app/recomp', 'lift_all.py', 'lift.py', 'image.py')
     copy('tools/recomp/runtime', 'app/recomp/runtime', *(n for n in os.listdir(os.path.join(ROOT, 'tools/recomp/runtime')) if n.endswith('.h') or n == 'quest.c'))
@@ -108,7 +109,7 @@ def main():
     ours = [cc, '-O2', '-fPIC', '-shared', '-s', '-Wl,--no-undefined', f'-ffile-prefix-map={ROOT}/=']
     fast = ['-march=armv8.4-a', '-Wl,-Bsymbolic']
     at = lambda *names: [os.path.join(runtime, n) for n in names]
-    subprocess.run([*ours, *fast, '-DISO_LIBRARY', '-Wl,-soname,libgame.so', '-fvisibility=hidden', *at('quest_run.c', 'scene.c', 'own_view.c', 'terminal.c', 'carried.c', 'jump.c', 'sounds.c', 'steps.c', 'film_decoder.c'), '-ldl', '-lm', '-o', built + '/libgame.so'], check=True)
+    subprocess.run([*ours, *fast, '-DISO_LIBRARY', '-Wl,-soname,libgame.so', '-fvisibility=hidden', *at('quest_run.c', 'scene.c', 'own_view.c', 'terminal.c', 'muthr.c', 'ladder.c', 'carried.c', 'jump.c', 'sounds.c', 'steps.c', 'film_decoder.c'), '-ldl', '-lm', '-o', built + '/libgame.so'], check=True)
     subprocess.run([*ours, *fast, '-Wl,-soname,libplayer.so', *at('quest_sdl.c', 'quest_ui.c'), '-lEGL', '-lGLESv3', '-landroid', '-laaudio', '-llog', '-lm', '-o', built + '/libplayer.so'], check=True)
     subprocess.run([*ours, '-Wl,-soname,libsteam_api.so', os.path.join(ROOT, 'tools/steam/standin.c'), '-lm', '-o', built + '/libsteam_api.so'], check=True)
     subprocess.run([os.path.join(os.path.dirname(cc), 'llvm-strip'), '-o', built + '/libopen.so', libopen], check=True)

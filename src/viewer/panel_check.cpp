@@ -19,6 +19,7 @@ int main(int argc, char** argv) {
         DebugPanel::Facts facts;
         facts.width = 1680, facts.height = 1760, facts.msaa = {1, 2, 4}, facts.qsr = true, facts.rates = {72, 80, 90, 120};
         for (int i = 0; i < int(std::size(kLevelStarts)); i++) facts.starts.push_back(i);
+        facts.muthr = true;
         int changes = 0;
         auto frame = [&](float x, float y, bool pressed) { changes += panel.draw(d, facts, {true, pressed, x / 1280, y / 720}, 1280, 720, 1 / 36.0f); };
         auto click = [&](float x, float y) { for (int i = 0; i < 9; i++) frame(x, y, i >= 3 && i < 6); };

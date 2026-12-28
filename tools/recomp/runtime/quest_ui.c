@@ -420,6 +420,8 @@ __attribute__((visibility("default"))) void player_films_in(const LiveFilm* in, 
 }
 // `to`: called with each new picture, four bytes a pixel from the top (none: the film is over), on the thread that draws.
 __attribute__((visibility("default"))) void player_films(void (*to)(const LiveFilm*, int, int, const uint8_t*)) { film_shown = to; }
+// A monitor's picture that the game does not draw (muthr.c), to the same place.
+__attribute__((visibility("default"))) void player_film(const LiveFilm* is, int width, int height, const uint8_t* rgba) { if (film_shown) film_shown(is, width, height, rgba); }
 
 static Texture* whole_texture(uint32_t name) { Texture* const t = texture_of(name); return t->of ? texture_of(t->of) : t; }
 static Film* film_on(const Texture* t) { for (int i = 0; i < FILMS; i++) if (films[i].on == t) return &films[i]; return NULL; }

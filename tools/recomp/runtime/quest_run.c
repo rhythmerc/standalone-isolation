@@ -22,6 +22,7 @@
 #include "carried.h"
 #include "jump.h"
 #include "sounds.h"
+#include "muthr.h"
 #include "terminal.h"
 #include "ladder.h"
 #include "patient.h"
@@ -153,6 +154,8 @@ static size_t my_fread(void* to, size_t one, size_t many, FILE* f) {
     if (n * one > 100000 && script_file(f, f)) { // (its commands, then its data, each in one piece; the links are in the data)
         const int links = terminal_script(to, n * one);
         if (links) SAY("the terminals' script: %d links changed\n", links);
+        const int room = muthr_script(to, n * one);
+        if (room) SAY("MU-TH-UR's room: %d values changed\n", room);
     }
     return n;
 }
@@ -500,6 +503,7 @@ __attribute__((visibility("default"))) int game_run(int count, char** given, voi
     if (others[1]) player_opened = (void (*)(const char*))dlsym(others[1], "player_opened");
     if (others[1]) player_presses = (unsigned (*)(void))dlsym(others[1], "player_presses");
     if (others[1]) scene_films = (void (*)(const LiveFilm*, int))dlsym(others[1], "player_films_in");
+    if (others[1]) muthr_film = (void (*)(const LiveFilm*, int, int, const uint8_t*))dlsym(others[1], "player_film");
     files_named = getenv("ISO_FILES") != NULL;
     #define IN_LIFTED(name) ((__typeof__(name)*)dlsym(lifted, #name))
     // (All of them under 0x12c00000, where Java's heap starts in an app.)

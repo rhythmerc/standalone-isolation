@@ -1,6 +1,7 @@
 // Reads the game's scene where its renderer would: after the frame's list for the main view is made. docs/SCENE.md has the
 // layouts. Only what changed since the last frame goes over (src/scene/live.h).
 #include "scene.h"
+#include "muthr.h"
 #include "carried.h"
 #include "own_view.h"
 #include "terminal.h"
@@ -81,6 +82,7 @@ static uint32_t read_parts(uint64_t parts) {
         if (!told || !swapped) abort();
         memset(told, 0, count * sizeof *told);
         of[0] = parts, of[1] = constants, many = count, from = 0;
+        muthr_level();
     }
     uint32_t n = 0;
     const uint32_t to = from + (count + 3) / 4 < count ? from + (count + 3) / 4 : count;
@@ -92,6 +94,7 @@ static uint32_t read_parts(uint64_t parts) {
         LivePart* const p = &swapped[n++];
         p->part = i, p->shader = AT(uint16_t, m + 0xB6);
         for (uint32_t k = 0; k < 3; k++) p->at[k] = (uint32_t)(AT(uint64_t, m + 0x88 + 8 * (uint64_t)k) - constants);
+        muthr_part(p);
     }
     from = to < count ? to : 0;
     return n;
@@ -223,6 +226,7 @@ int scene_read(LiveFrame* f, LiveLists* lists) {
             // (types that keep less than all of the constants have others' values after theirs: only what the type has)
             memcpy(o.constants, (const void*)(uintptr_t)(at + 0x50), type == 0 ? 112 : 80);
             if (type == 7) emits(o.constants + LIVE_EMITS, AT(uint16_t, at + 0xAA));
+            muthr_object(&o);
             Known* const k = find(at);
             f->objects++;
             if (!k->last.id) used++;
@@ -236,6 +240,7 @@ int scene_read(LiveFrame* f, LiveLists* lists) {
     f->bones = read_bones();
     f->parts = read_parts(parts);
     if (scene_films) read_films();
+    muthr_frame();
     read_clouds(f);
     *lists = (LiveLists){changed, removed, bones[0], swapped, clouds, puffs};
     return 1;

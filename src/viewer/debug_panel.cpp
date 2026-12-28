@@ -279,6 +279,7 @@ bool DebugPanel::draw(Display& d, const Facts& facts, const Pointer& pointer, in
             if (i % 4) ImGui::SameLine();
             if (ImGui::Button(kLevelStarts[facts.starts[i]].shown, {296, 0})) jump_ = facts.starts[i];
         }
+        if (facts.muthr && ImGui::Button("To MU-TH-UR's console", {608, 0})) to_muthr_ = true;
     }
     ImGui::SetCursorPosY(io.DisplaySize.y - 64); // (in one place, whatever is above)
     if (ImGui::Button("Defaults")) d = {}, scale_ = 0;
