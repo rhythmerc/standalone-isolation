@@ -540,12 +540,14 @@ the visor and the particles, over everything solid and out of the smoothing over
 `src/render/watch_face.h`. The lower of the two dials shows her health: a heart, and over a line a bar of 18 steps, in an LCD of 31 x 10 dots, dark on cream, with a light behind.
 
 - **Its picture** is made by the processor from the game's own (`watch[d]`, the same for both dials): 256 x 512, one dial over the other, with the screens drawn anew, and smaller ones down to a
-  texel, so that the dots become plain shapes with distance and do not shimmer. It is made again only as the bar goes a step (seldom, and some 700 KB to send). The dials are one mesh of 48 vertices;
+  texel, so that the dots become plain shapes with distance and do not shimmer. It is made again only as the bar goes a step (seldom, and some 700 KB to send, twice). The dials are one mesh of 48 vertices;
   as the level loads, its texture coordinates are moved to the one half or the other.
 - **The light behind** is the picture's alpha and what the material gives by itself: no shader knows of it, and nothing more is drawn than before. Green from 85 %, yellow at half, red from 25 %
-  down, where it flashes once a second and never goes out all the way. As a real one it is on all the time: the exposure makes it fill the screen in the dark and only tint it in a lit room.
+  down. As a real one it is on all the time: the exposure makes it fill the screen in the dark and only tint it in a lit room.
+- **The heart blinks**: once in 2 s at full health, in 1.2 s at half, in 0.6 s from 25 % down, and in between by how much there is. There are two pictures, with it and without, and the one or the
+  other is drawn. (At first the red light flashed instead: in a lit room that was hardly to be seen. The ink is.)
 - **The upper dial** is a blank cream one for now.
-- `--no-watch`, and "Her watch" on the panel's page Hands: the dials as the game has them. For a look at it: `--hands --try-hands 0,0,0,40,2 --health 0.2,0.3` (how much, at which moment of its flashing),
+- `--no-watch`, and "Her watch" on the panel's page Hands: the dials as the game has them. For a look at it: `--hands --try-hands 0,0,0,40,2 --health 0.2,0.3` (how much, at which moment of the heart's beat, 0..1; it is gone from 0.65 on),
   and the order `watch SECONDS` in a running game.
 - **Differs on purpose**: in the game her watch shows nothing, and her health is a bar on the screen (hidden here: docs/SCENE.md, "Her health").
 

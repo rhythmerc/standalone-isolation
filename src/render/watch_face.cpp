@@ -22,14 +22,14 @@ float share(float a, float b, int cell) {
 
 struct Ink { float on, all; }; // of a square about a place, how much is under dots that show, and under any
 
-Ink ink(float x, float y, float half, int steps) {
+Ink ink(float x, float y, float half, int steps, bool heart) {
     x -= (kWide - kPitch * WatchFace::kAcross) / 2, y -= (kHigh - kPitch * WatchFace::kDown) / 2;
     Ink out{};
     const int i0 = int(std::floor((x - half) / kPitch)), i1 = int(std::floor((x + half) / kPitch)), j0 = int(std::floor((y - half) / kPitch)), j1 = int(std::floor((y + half) / kPitch));
     for (int j = std::max(j0, 0); j <= std::min(j1, WatchFace::kDown - 1); j++) for (int i = std::max(i0, 0); i <= std::min(i1, WatchFace::kAcross - 1); i++) {
         const float much = share(x - half, x + half, i) * share(y - half, y + half, j);
         out.all += much;
-        if (WatchFace::dot(i, j, steps)) out.on += much;
+        if (WatchFace::dot(i, j, steps, heart)) out.on += much;
     }
     return out;
 }
@@ -56,15 +56,20 @@ WatchFace::WatchFace(const uint8_t* rgba, uint32_t width, uint32_t height) : pla
 
 int WatchFace::steps(float health) { return std::clamp(int(std::ceil(health * kSteps - 1e-3f)), 0, kSteps); }
 
-bool WatchFace::dot(int x, int y, int steps) {
+float WatchFace::beat(float health) {
+    constexpr float kFull = 2, kHalf = 1.2f, kFast = 0.6f;
+    return health > 0.5f ? kHalf + (kFull - kHalf) * (std::min(health, 1.0f) - 0.5f) / 0.5f : kFast + (kHalf - kFast) * std::clamp((health - kLow) / (0.5f - kLow), 0.0f, 1.0f);
+}
+
+bool WatchFace::dot(int x, int y, int steps, bool shown) {
     static constexpr const char* kHeart[] = {".XX.XX.", "XXXXXXX", "XXXXXXX", ".XXXXX.", "..XXX..", "...X..."};
     const int row = y - 2, heart = x - 2, bar = x - 11;
     if (row < 0 || row > 5) return false;
-    if (heart >= 0 && heart < 7) return kHeart[row][heart] == 'X';
+    if (heart >= 0 && heart < 7) return shown && kHeart[row][heart] == 'X';
     return bar >= 0 && bar < kSteps && (row == 5 || (row < 4 && bar < steps));
 }
 
-std::vector<uint32_t> WatchFace::picture(int steps) const {
+std::vector<uint32_t> WatchFace::picture(int steps, bool heart) const {
     std::vector<uint32_t> out(plain_);
     out.insert(out.end(), plain_.begin(), plain_.end());
     if (steps < 0) return out;
@@ -80,7 +85,7 @@ std::vector<uint32_t> WatchFace::picture(int steps) const {
         }
         // (The frame's shade on it, and what its dots cast on the cream behind them.)
         const float shade = (smooth(0, 0.75f, my) * 0.35f + 0.65f) * (smooth(0, 0.45f, mx) * 0.2f + 0.8f);
-        const Ink here = dial ? ink(mx, my, kTexel / 2, steps) : Ink{}, cast = dial ? ink(mx - 0.17f, my - 0.22f, kTexel / 2 + 0.11f, steps) : Ink{};
+        const Ink here = dial ? ink(mx, my, kTexel / 2, steps, heart) : Ink{}, cast = dial ? ink(mx - 0.17f, my - 0.22f, kTexel / 2 + 0.11f, steps, heart) : Ink{};
         const float cover = 0.055f * here.all + (1 - 0.055f * here.all) * 0.94f * here.on;
         float color[3];
         for (int k = 0; k < 3; k++) color[k] = kCream[k] * shade * (1 - 0.42f * cast.on) * (1 - cover) + kInk[k] * cover;
@@ -90,18 +95,13 @@ std::vector<uint32_t> WatchFace::picture(int steps) const {
     return out;
 }
 
-std::array<float, 3> WatchFace::light(float health, double seconds) {
+std::array<float, 3> WatchFace::light(float health) {
     // (Of what the cream makes of it: seen, it is the green, yellow and red of the design.)
     constexpr float kGreen[3] = {0.117f, 1, 0.188f}, kYellow[3] = {1, 0.658f, 0.021f}, kRed[3] = {1, 0.025f, 0.0091f};
     const bool upper = health > 0.5f;
     const float t = upper ? smooth(0.5f, 0.85f, health) : smooth(kLow, 0.42f, health);
-    float much = 1;
-    if (health <= kLow) {
-        const float at = float(seconds - std::floor(seconds));
-        much = at < 0.5f ? 0.1f + 0.9f * smooth(0, 0.06f, at) : 1 - 0.9f * smooth(0.5f, 0.62f, at);
-    }
     std::array<float, 3> out;
-    for (size_t k = 0; k < 3; k++) out[k] = (upper ? kYellow[k] + (kGreen[k] - kYellow[k]) * t : kRed[k] + (kYellow[k] - kRed[k]) * t) / kCream[k] * much;
+    for (size_t k = 0; k < 3; k++) out[k] = (upper ? kYellow[k] + (kGreen[k] - kYellow[k]) * t : kRed[k] + (kYellow[k] - kRed[k]) * t) / kCream[k];
     return out;
 }
 

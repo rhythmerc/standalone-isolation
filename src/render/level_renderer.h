@@ -131,7 +131,7 @@ public:
     const HandRig& hand_rig() const { return rig_; }
     bool own_hands = true; // else the hands the game itself shows of her are drawn with own_body
     float health = 1; // hers, 0..1: on her watch
-    float watch_time = -1; // seconds, for a picture of its flashing at that moment
+    float watch_beat = -1; // for a picture of its heart at that moment of a beat, 0..1
     bool scene_hands = false; // a scene has her: her hands are on her arms, as the game moves them, not the player's
     // A thing of the level's drawn elsewhere than the game has it, and how opaque (0: not at all); by its placement. The game's is not shown.
     struct Elsewhere { int place = -1; float rows[12]; float opacity = 1; bool glows = false, carried = false, worn = false, cued = false, keeps = false, calls = false, tells = false; }; // (cued: blue and from afar, by Look::cue and cue_at; glows: blue, as something to be taken; keeps: in the other colour, what goes into her pockets; calls: in that one, by Look::calls, as it lies there; tells: faintly so, in the hand; carried: by the hand that has the torch; worn: on her head, and no lamp has its shadow)
@@ -479,7 +479,9 @@ private:
     void find_watch(const Level& level, std::vector<Mesh>& meshes);
     void draw_watch(SDL_GPUCommandBuffer* cmd);
     std::unique_ptr<WatchFace> watch_;
-    SDL_GPUTexture* watch_picture_ = nullptr;
+    SDL_GPUTexture* watch_pictures_[2] = {}; // without the heart, and with it: it blinks by the one or the other being drawn
+    double watch_at_ = 0; // beats
+    Uint64 watch_last_ = 0;
     SDL_GPUTransferBuffer* watch_staging_ = nullptr;
     int watch_shows_ = -2; // steps of the bar, as WatchFace::picture has it; -2: nothing yet
     std::set<int> watch_materials_, watch_surfaces_;

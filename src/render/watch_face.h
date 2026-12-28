@@ -15,17 +15,20 @@ public:
     static constexpr int kSide = 256;               // a dial's picture; the upper one's is above the lower one's
     static constexpr int kAcross = 31, kDown = 10;  // dots
     static constexpr int kSteps = 18;               // of the bar
-    static constexpr float kLow = 0.25f;            // from there on it flashes
+    static constexpr float kLow = 0.25f;            // from there on it is all red
+    static constexpr float kThere = 0.65f;          // of a beat the heart is there, then gone
 
     // From the game's picture (width x height, four bytes each).
     WatchFace(const uint8_t* rgba, uint32_t width, uint32_t height);
     // How many of the bar's steps are there: none only if she has nothing left.
     static int steps(float health);
-    static bool dot(int x, int y, int steps);
+    static bool dot(int x, int y, int steps, bool heart = true);
+    // How long the heart takes to blink once, seconds: slow at full health, faster half way, the fastest when it is low.
+    static float beat(float health);
     // Its texels, kSide x 2 kSide (red in the lowest byte): colors as their roots, in alpha the share of the light behind. steps below 0: the game's own picture.
-    std::vector<uint32_t> picture(int steps) const;
-    // The light behind (linear), at a time in seconds: green, yellow half way, and red, which flashes.
-    static std::array<float, 3> light(float health, double seconds);
+    std::vector<uint32_t> picture(int steps, bool heart = true) const;
+    // The light behind (linear): green, yellow half way, and red.
+    static std::array<float, 3> light(float health);
     // How strong it is. A lamp's strength is always the same: so it fills the screen in the dark, and in a lit room, where the exposure is a quarter of that, only tints it. (Up to
     // 1.7 times that there: her health is still to be told from it.)
     static float strength(float exposure);

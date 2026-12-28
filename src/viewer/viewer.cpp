@@ -41,7 +41,7 @@ using namespace iso;
 namespace {
 constexpr const char* kKept = "display.txt"; // (the Quest app's, in its files)
 
-struct Options { Effects effects; float health = -1, health_time = -1; bool own_fire = false, missing = false, late = false; float exposure = 0; /* 0: as the game finds it */ std::filesystem::path level; std::string shot, live, people, game, player; std::vector<std::string> game_settings; std::string press, go, orders, try_hands, try_moves, try_thing, try_screen, try_use, try_grips; double try_particles = 0, try_stop = 0; float try_button[2] = {}; Quality quality = kHere; int live_at = 0, live_run = 0, try_scroll = 0; std::string shot_motion; bool movers = true; gr::Vec3 at; float heading = 0, pitch = 0; int width = 1600, height = 900, msaa = 4, frames = 0, foveation = 0; float eye_scale = 1; int check = 0; bool xr = false, half_rate = true; bool taa = false, space_warp = false, check_shimmer = false, panel = false, check_display = false, dynamic = false, check_dynamic = false, made_head = false, still = false; float field = 0; bool check_sizes = false; float check_turn = 0; bool upscale = false; float dynamic_room = 0.1f, dynamic_least = 0.5f, part = 0, shown = 1; Sharpening sharpening = Sharpening::Off; float rcas = 0.5f; bool qsr_quality = true; std::string trace; Comfort comfort; TemporalOptions temporal; Culling culling; int bounce_parts = 8; Look look; ShadowOptions shadows; bool torch = false, lenses = true; float try_lenses = 0; int refresh = 72; };
+struct Options { Effects effects; float health = -1, health_beat = -1; bool own_fire = false, missing = false, late = false; float exposure = 0; /* 0: as the game finds it */ std::filesystem::path level; std::string shot, live, people, game, player; std::vector<std::string> game_settings; std::string press, go, orders, try_hands, try_moves, try_thing, try_screen, try_use, try_grips; double try_particles = 0, try_stop = 0; float try_button[2] = {}; Quality quality = kHere; int live_at = 0, live_run = 0, try_scroll = 0; std::string shot_motion; bool movers = true; gr::Vec3 at; float heading = 0, pitch = 0; int width = 1600, height = 900, msaa = 4, frames = 0, foveation = 0; float eye_scale = 1; int check = 0; bool xr = false, half_rate = true; bool taa = false, space_warp = false, check_shimmer = false, panel = false, check_display = false, dynamic = false, check_dynamic = false, made_head = false, still = false; float field = 0; bool check_sizes = false; float check_turn = 0; bool upscale = false; float dynamic_room = 0.1f, dynamic_least = 0.5f, part = 0, shown = 1; Sharpening sharpening = Sharpening::Off; float rcas = 0.5f; bool qsr_quality = true; std::string trace; Comfort comfort; TemporalOptions temporal; Culling culling; int bounce_parts = 8; Look look; ShadowOptions shadows; bool torch = false, lenses = true; float try_lenses = 0; int refresh = 72; };
 
 // What a quality says, where it is used.
 void use(Options& o) {
@@ -220,7 +220,7 @@ Options read_options(int argc, char** argv) {
         else if (a == "--no-face-shade") o.effects.face_shade = false;
         else if (a == "--no-planets") o.effects.planets = false;
         else if (a == "--no-watch") o.effects.watch = false;
-        else if (a == "--health") std::sscanf(next(), "%f,%f", &o.health, &o.health_time); // (for a look at her watch: in place of the game's; and at which moment, in seconds, of its flashing)
+        else if (a == "--health") std::sscanf(next(), "%f,%f", &o.health, &o.health_beat); // (for a look at her watch: in place of the game's; and at which moment of its heart's beat, 0..1)
         else if (a == "--no-probes") o.effects.probes = false;
         else if (a == "--no-mixed") o.temporal.mixed = false;
         else if (a == "--smoke-first") o.temporal.smoke_first = std::atoi(next()) != 0;
@@ -2184,7 +2184,7 @@ int main(int argc, char** argv) try {
         LevelRenderer& level = *level_held;
         std::printf("read in %.1f s: %s\n", double(SDL_GetTicksNS() - began) / 1e9, level.summary().c_str());
         if (!o.people.empty()) put_people(level, o.level, o.people, o.live_at);
-        level.health = o.health >= 0 ? o.health : 1, level.watch_time = o.health_time;
+        level.health = o.health >= 0 ? o.health : 1, level.watch_beat = o.health_beat;
         level.culling = o.culling, level.shadows = o.shadows, level.thin = {o.quality.smoke, o.quality.puffs}, level.glow_reach = o.quality.glow, level.try_torch = o.torch, level.cards = o.comfort.cards, level.effects = o.effects;  level.bounce_parts = o.look.bounce > 0 ? o.bounce_parts : 0;
         if (o.missing) return tell_missing(level, o);
         Target target;

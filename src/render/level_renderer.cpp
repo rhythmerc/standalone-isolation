@@ -191,46 +191,53 @@ void LevelRenderer::find_watch(const Level& level, std::vector<Mesh>& meshes) {
     SDL_GPUTextureCreateInfo info{};
     info.type = SDL_GPU_TEXTURETYPE_2D, info.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
     info.width = WatchFace::kSide, info.height = 2 * WatchFace::kSide, info.layer_count_or_depth = 1, info.num_levels = levels;
-    const SDL_GPUTransferBufferCreateInfo from{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, bytes, 0};
-    watch_picture_ = SDL_CreateGPUTexture(gpu_.device(), &info), watch_staging_ = SDL_CreateGPUTransferBuffer(gpu_.device(), &from);
-    if (!watch_picture_ || !watch_staging_) fail("the watch's picture");
-    textures_.push_back(watch_picture_);
+    const SDL_GPUTransferBufferCreateInfo from{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, bytes * 2, 0};
+    watch_staging_ = SDL_CreateGPUTransferBuffer(gpu_.device(), &from);
+    for (SDL_GPUTexture*& t : watch_pictures_) if ((t = SDL_CreateGPUTexture(gpu_.device(), &info))) textures_.push_back(t);
+    if (!watch_pictures_[0] || !watch_pictures_[1] || !watch_staging_) fail("the watch's pictures");
 }
 
-// Anew only as the bar goes a step up or down.
+// The pictures are made anew only as the bar goes a step up or down.
 void LevelRenderer::draw_watch(SDL_GPUCommandBuffer* cmd) {
     const int steps = effects.watch ? WatchFace::steps(health) : -1;
-    if (!watch_picture_ || steps == watch_shows_) return;
+    if (!watch_pictures_[1]) return;
+    const Uint64 now = SDL_GetTicksNS();
+    watch_at_ += watch_last_ ? std::min(double(now - watch_last_) * 1e-9, 0.25) / double(WatchFace::beat(health)) : 0, watch_last_ = now;
+    const double at_beat = watch_beat >= 0 ? double(watch_beat) : watch_at_ - std::floor(watch_at_);
+    for (const int s : watch_surfaces_) surfaces_[size_t(s)].textures[0] = watch_pictures_[at_beat < double(WatchFace::kThere)];
+    if (steps == watch_shows_) return;
     auto* const to = static_cast<Uint8*>(SDL_MapGPUTransferBuffer(gpu_.device(), watch_staging_, true));
     if (!to) return;
-    std::vector<Uint32> level = watch_->picture(steps);
     SDL_GPUCopyPass* const copy = SDL_BeginGPUCopyPass(cmd);
     std::vector<SDL_GPUTextureTransferInfo> from;
     std::vector<SDL_GPUTextureRegion> regions;
     Uint32 at = 0;
-    for (Uint32 w = WatchFace::kSide, h = 2 * WatchFace::kSide, k = 0; ; k++) {
-        std::memcpy(to + at, level.data(), size_t(w) * h * 4);
-        SDL_GPUTextureTransferInfo part{};
-        part.transfer_buffer = watch_staging_, part.offset = at;
-        SDL_GPUTextureRegion region{};
-        region.texture = watch_picture_, region.mip_level = k, region.w = w, region.h = h, region.d = 1;
-        from.push_back(part), regions.push_back(region);
-        at += w * h * 4;
-        if (h == 1) break;
-        const Uint32 nw = std::max(w / 2, 1u), nh = h / 2, across = w > 1 ? 2 : 1;
-        for (Uint32 y = 0; y < nh; y++) for (Uint32 x = 0; x < nw; x++) { // (in place: what is written lies before what is still to be read)
-            Uint32 out = 0;
-            for (int c = 0; c < 32; c += 8) {
-                Uint32 sum = across;
-                for (Uint32 j = 0; j < 2; j++) for (Uint32 i = 0; i < across; i++) sum += level[size_t(y * 2 + j) * w + x * across + i] >> c & 255;
-                out |= sum / (2 * across) << c;
+    for (const bool heart : {false, true}) {
+        std::vector<Uint32> level = watch_->picture(steps, heart);
+        for (Uint32 w = WatchFace::kSide, h = 2 * WatchFace::kSide, k = 0; ; k++) {
+            std::memcpy(to + at, level.data(), size_t(w) * h * 4);
+            SDL_GPUTextureTransferInfo part{};
+            part.transfer_buffer = watch_staging_, part.offset = at;
+            SDL_GPUTextureRegion region{};
+            region.texture = watch_pictures_[heart], region.mip_level = k, region.w = w, region.h = h, region.d = 1;
+            from.push_back(part), regions.push_back(region);
+            at += w * h * 4;
+            if (h == 1) break;
+            const Uint32 nw = std::max(w / 2, 1u), nh = h / 2, across = w > 1 ? 2 : 1;
+            for (Uint32 y = 0; y < nh; y++) for (Uint32 x = 0; x < nw; x++) { // (in place: what is written lies before what is still to be read)
+                Uint32 out = 0;
+                for (int c = 0; c < 32; c += 8) {
+                    Uint32 sum = across;
+                    for (Uint32 j = 0; j < 2; j++) for (Uint32 i = 0; i < across; i++) sum += level[size_t(y * 2 + j) * w + x * across + i] >> c & 255;
+                    out |= sum / (2 * across) << c;
+                }
+                level[size_t(y) * nw + x] = out;
             }
-            level[size_t(y) * nw + x] = out;
+            w = nw, h = nh;
         }
-        w = nw, h = nh;
     }
     SDL_UnmapGPUTransferBuffer(gpu_.device(), watch_staging_);
-    for (size_t k = 0; k < from.size(); k++) SDL_UploadToGPUTexture(copy, &from[k], &regions[k], k == 0);
+    for (size_t k = 0; k < from.size(); k++) SDL_UploadToGPUTexture(copy, &from[k], &regions[k], regions[k].mip_level == 0);
     SDL_EndGPUCopyPass(copy);
     watch_shows_ = steps;
 }
@@ -455,7 +462,7 @@ int LevelRenderer::surface(gr::Uploader& up, int material) {
         s.flags[1] = Uint32(cube_at_.at({t->source, t->index}));
         s.flags[2] = std::bit_cast<Uint32>(number(24, 0)), s.flags[3] = std::bit_cast<Uint32>(number(25, 1)); // how much of it is light, how strong it is
     }
-    if (watch_picture_ && watch_materials_.contains(material)) diffuse = watch_picture_, flags |= Emissive, std::fill_n(s.emission, 4, 0.0f), watch_surfaces_.insert(found->second);
+    if (watch_pictures_[1] && watch_materials_.contains(material)) diffuse = watch_pictures_[1], flags |= Emissive, std::fill_n(s.emission, 4, 0.0f), watch_surfaces_.insert(found->second);
     s.flags[0] = flags;
     s.textures[0] = diffuse ? diffuse : gpu_.white_texture();
     s.textures[1] = normal ? normal : flat_;
@@ -2298,7 +2305,7 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
             const int surface = figure_surfaces_[size_t(p.renderable)];
             if (effects.watch && watch_surfaces_.contains(surface)) {
                 Emits e;
-                e.tint = WatchFace::light(health, watch_time >= 0 ? watch_time : double(began % 3600'000'000'000) * 1e-9), e.strength = WatchFace::strength(look_.exposure), e.flags = Emits::Known | Emits::Absolute;
+                e.tint = WatchFace::light(health), e.strength = WatchFace::strength(look_.exposure), e.flags = Emits::Known | Emits::Absolute;
                 i.emits = packed(e);
             }
             const auto cut = hand ? cut_of_.find(p.geometry) : cut_of_.end();

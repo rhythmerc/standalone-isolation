@@ -32,12 +32,22 @@ TEST(watch_face_shows_the_bar_on_the_lower_dial) {
     CHECK((plain[1000] & 0xFFFFFF) == 0x141414 && plain[1000] >> 24 == 0);
 }
 
-TEST(watch_face_light_goes_from_green_to_a_red_that_flashes) {
-    const auto full = WatchFace::light(1, 0.3), half = WatchFace::light(0.5f, 0.3), on = WatchFace::light(0.2f, 5.3), off = WatchFace::light(0.2f, 5.8);
+TEST(watch_face_light_goes_from_green_to_red) {
+    const auto full = WatchFace::light(1), half = WatchFace::light(0.5f), low = WatchFace::light(0.2f);
     CHECK(full[1] > 4 * full[0] && full[1] > 2 * full[2]);
     CHECK(half[0] > 0.9f * half[1] && half[1] > 5 * half[2]);
-    CHECK(on[0] > 20 * on[1] && off[0] < 0.2f * on[0] && off[0] > 0);
-    CHECK(WatchFace::light(0.3f, 0.2) == WatchFace::light(0.3f, 0.8)); // (not low yet)
+    CHECK(low[0] > 20 * low[1] && low == WatchFace::light(0.01f));
+}
+
+TEST(watch_face_heart_beats_faster_the_less_health_there_is) {
+    float last = 1e9f;
+    for (float h = 1; h >= WatchFace::kLow; h -= 0.05f) { CHECK(WatchFace::beat(h) < last); last = WatchFace::beat(h); }
+    CHECK(WatchFace::beat(1) > 1.5f * WatchFace::beat(0.5f) && WatchFace::beat(0.5f) > 1.9f * WatchFace::beat(0.2f));
+    CHECK(WatchFace::beat(0) == WatchFace::beat(WatchFace::kLow) && WatchFace::beat(0) > 0.34f); // (under three a second: no flicker)
+}
+
+TEST(watch_face_without_its_heart_keeps_its_bar) {
+    for (int y = 0; y < WatchFace::kDown; y++) for (int x = 0; x < WatchFace::kAcross; x++) CHECK(WatchFace::dot(x, y, 9, false) == (x >= 9 && WatchFace::dot(x, y, 9)));
 }
 
 TEST(watch_face_light_is_a_tint_in_a_lit_room) {
