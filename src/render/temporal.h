@@ -67,6 +67,8 @@ public:
     int shown_height() const { return shown_h_; }
     // The pictures' mip level for what is shown: finer than the frame's own when it is enlarged.
     float bias(const TemporalOptions& options) const;
+    // Which of the frames that are added up the next one is, from 1; 0 if none are (Look::turn).
+    float turn(const TemporalOptions& options) const { return options.spread == 0 ? 0.0f : float(step_ % 64 + 1); }
     SDL_Rect part() const { return {(w_ - part_w_) / 4 * 2, (h_ - part_h_) / 4 * 2, part_w_, part_h_}; }
     Views jittered(const Views& views, const TemporalOptions& options);
     // color() blended into the history (or, after restart(), taken as it is) and written to `target`. `views`: the frame's, without the jitter.

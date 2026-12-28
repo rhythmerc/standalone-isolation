@@ -65,11 +65,15 @@ and parameters: `kFamilies` in `level_renderer.cpp`. Beside that:
 
 - **Eyes**: the iris lies on the white where the UVs are near their middle; parameter 1 is its size, 3 its edge. Its picture's red,
   green and blue are the shares of three tints (7, 8, 9).
-- **Hair** is cut out at half its alpha, both sides drawn.
+- **Hair** has a form of the surfaces' shader of its own (`HAIR` in level.frag), both sides drawn. Slot 0 is not its color but which way the strands lie; parameters 3, 5 and 9 are its picture's
+  contrast, how much it gleams and how deep its relief is; the vertices' color darkens it (Taylor's alone has any). Light goes through it, darker and more its own color the further, and gleams off
+  the strands twice: white and narrow, and from inside them, wide and of their color. The numbers are `data/hair_shading_settings.txt`'s, written into the shader. The light that goes round falls on it
+  from twelve ways in the game; here their sum is met by a formula. The game draws all above 0.027 of its alpha and blurs that along the strands in a pass of its own. Here how many of the frames that
+  are added up have a pixel goes by its alpha (`Look::turn`), which costs no pass; without temporal antialiasing its edge is hard, at 0.18.
 - **Skin**: the specular picture says where it shines. How much (4% reflected) is our choice, as are the eyes' 4% and gloss.
 
 Fingernails have a ribbed pipe's normal map, at 0.15 of its strength (skin's parameter 10, 1 or so elsewhere): left out, as all that weak are.
-Not there: light through skin, hair's own highlight, second layers, the eye's depth, wrinkles.
+Not there: light through skin, second layers, the eye's depth, wrinkles.
 A part is culled by a sphere about where its character stands.
 
 ### Hands

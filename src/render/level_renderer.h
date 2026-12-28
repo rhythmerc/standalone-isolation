@@ -38,7 +38,7 @@ struct Views {
 };
 
 enum class Reflections { Off, AsGame, InRoom }; // the rooms' cubes: none, as if far away (the game's way), as if on the room's walls
-struct Look { float exposure = 5.6f, ambient = 0.02f; bool graded = true; bool srgb_target = false, albedo = false, depth_in_alpha = false; float bias = 0; Reflections reflections = Reflections::InRoom; float bounce = 1, bounce_ambient = 0, cue = 0, calls = 0, glow = 0.2f; }; // (exposure: render/grade.h's Exposure; graded: the game's curve and colours, else a plain curve; glow: how much what is to be used or taken glows now; depth_in_alpha, bias: temporal.h's; bounce: how strong the light that goes round is, 0 none; the ambient beside it)
+struct Look { float exposure = 5.6f, ambient = 0.02f; bool graded = true; bool srgb_target = false, albedo = false, depth_in_alpha = false; float bias = 0; Reflections reflections = Reflections::InRoom; float bounce = 1, bounce_ambient = 0, cue = 0, calls = 0, glow = 0.2f, turn = 0; }; // (turn: temporal.h's; exposure: render/grade.h's Exposure; graded: the game's curve and colours, else a plain curve; glow: how much what is to be used or taken glows now; depth_in_alpha, bias: temporal.h's; bounce: how strong the light that goes round is, 0 none; the ambient beside it)
 
 // forms: so many of the leaner forms of the surfaces' shader are used where they do (LevelRenderer::kLean), for the same picture (not timed on the Quest yet).
 struct Culling { bool occlusion = true, lods = true, faces = true; float lod_scale = 1; float smallest = 0.002f; int lamps = 48; int forms = 0; }; // smallest: a thing's radius, of how far off it is, that is still drawn (that: about a pixel or two); lamps: that light a cell of the grid
@@ -227,7 +227,7 @@ private:
     struct Instance { float rows[12], vertex_scale[4], diffuse_scale[4], atlas[4]; Sint32 room = -1; Uint32 emits = 0; std::array<float, 4> lightmap{0, 0, -1, -1}; }; // emits: packed(); room: whose cube it reflects (-1: its material's own); lightmap: BounceLight::place
     struct Part { Instance instance; gr::Vec3 center, half[3]; float radius, from, to; int group, cell, geometry, place, renderable, other = -1, button = -1; Uint32 under = 0; }; // drawn from .. to metres from its LOD group (-1: always); other: the surface a script gave it
     struct Geometry { Uint32 first_index = 0, index_count = 0; Sint32 vertex = 0; gr::Vec3 center, half; float radius = 0; bool ready = false, skinned = false; };
-    struct Surface { float tint[4], shine[4], numbers[4], emission[4], glass[4], dirt[4], shade[4]; Uint32 flags[4]; SDL_GPUTexture* textures[6]; Kind kind; bool two_sided; bool clothes = false, face_shade = false; }; // (the shader's Material first)
+    struct Surface { float tint[4], shine[4], numbers[4], emission[4], glass[4], dirt[4], shade[4]; Uint32 flags[4]; SDL_GPUTexture* textures[6]; Kind kind; bool two_sided; bool clothes = false, hair = false, face_shade = false; }; // (the shader's Material first)
     struct Batch { int geometry, surface; size_t first, count; };              // of parts_
     struct Drawn { int geometry, surface; Uint32 first, count; float nearest; bool skinned = false, strips = true, inside = false; }; // of the instances uploaded
 
@@ -383,6 +383,7 @@ private:
     static const Form kLean[kForms]; // each fits less than the one before
     SDL_GPUGraphicsPipeline* inside_[2] = {}; // a helmet's that is worn; both faces, the front alone
     SDL_GPUGraphicsPipeline* lean_[kForms][2] = {}; // both faces, the front alone
+    SDL_GPUGraphicsPipeline* hair_[2] = {}; // placed, skinned
     int form_of(const Surface& s, bool strips) const; // the leanest that has all it needs; -1: none
     std::vector<std::array<float, 4>> strips_;        // the balls that hold all that the strips here light, this frame's
     SDL_GPUGraphicsPipeline* pipelines_[2][2][Kinds][2] = {}; // everyday surfaces, panes and eyes (WHOLE); placed, skinned; both faces, the front alone

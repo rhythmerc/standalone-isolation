@@ -6,6 +6,8 @@
 #include "render/shaders/spirv/level_frag.h"
 #include "render/shaders/spirv/level_frag_cutout.h"
 #include "render/shaders/spirv/level_frag_cutout_multiview.h"
+#include "render/shaders/spirv/level_frag_hair.h"
+#include "render/shaders/spirv/level_frag_hair_multiview.h"
 #include "render/shaders/spirv/level_frag_multiview.h"
 #include "render/shaders/spirv/level_frag_whole.h"
 #include "render/shaders/spirv/level_frag_whole_cutout.h"
@@ -297,6 +299,7 @@ int LevelRenderer::surface(gr::Uploader& up, int material) {
     s.numbers[0] = number(f.normal_uv, 1); s.numbers[1] = number(f.alpha_uv, 1); s.numbers[2] = number(f.opacity, 1);
     if (const float* t = f.tint < 0 ? nullptr : materials_.parameter(m, size_t(f.tint), 4)) s.numbers[2] *= t[3]; s.numbers[3] = number(f.lightness, 1);
     s.two_sided = feature(f.two_sided) || f.family == 22; // (hair is flat cards)
+    s.hair = f.family == 22;
     rgb(f.glass_tint, s.glass, 1); s.glass[3] = number(f.density, 1);
     s.kind = feature(f.blended[0]) || feature(f.blended[1]) || feature(f.blended[2]) ? Blended : feature(f.cutout) || f.family == 22 ? Cutout : Solid;
     if (f.family == 24) s.face_shade = true, s.kind = Blended, std::fill_n(s.shine, 4, 0.0f);
@@ -372,6 +375,7 @@ int LevelRenderer::surface(gr::Uploader& up, int material) {
         s.flags[1] = Uint32(cube_at_.at({t->source, t->index}));
         s.flags[2] = std::bit_cast<Uint32>(number(24, 0)), s.flags[3] = std::bit_cast<Uint32>(number(25, 1)); // how much of it is light, how strong it is
     }
+    if (s.hair) alpha = picture(0), s.dirt[0] = number(3, 1), s.dirt[1] = number(9, 1), s.shine[0] = number(5, 0.3f); // which way its strands lie; and the picture's contrast, the relief's depth, the gleam
     s.flags[0] = flags;
     s.textures[0] = diffuse ? diffuse : gpu_.white_texture();
     s.textures[1] = normal ? normal : flat_;
@@ -1798,6 +1802,9 @@ void LevelRenderer::make_pipelines(SDL_GPUTextureFormat color, SDL_GPUTextureFor
     for (int whole = 0; whole < 2; whole++) for (int skinned = 0; skinned < (skin_ ? 2 : 1); skinned++) for (int k = 0; k < Kinds; k++) for (int front = 0; front < 2; front++) make(pipelines_[whole][skinned][k][front], fs[whole][k == Cutout], skinned, k, front);
     for (int f = 0; f < kForms; f++) for (int front = 0; front < 2; front++) make(lean_[f][front], lean[f], 0, Solid, front);
     for (SDL_GPUShader* s : lean) SDL_ReleaseGPUShader(gpu_.device(), s);
+    SDL_GPUShader* const hair = views > 1 ? shader(shaders::level_frag_hair_multiview_spv, sizeof shaders::level_frag_hair_multiview_spv, false, 4) : shader(shaders::level_frag_hair_spv, sizeof shaders::level_frag_hair_spv, false, 4);
+    for (int skinned = 0; skinned < (skin_ ? 2 : 1); skinned++) make(hair_[skinned], hair, skinned, Cutout, 0);
+    SDL_ReleaseGPUShader(gpu_.device(), hair);
     if (!suit_helmets_.empty()) {
         const std::initializer_list<Uint32> as = {kInsideMay, 1, 1};
         const auto made = views > 1 ? with_constants(shaders::level_frag_multiview_spv, sizeof shaders::level_frag_multiview_spv, as) : with_constants(shaders::level_frag_spv, sizeof shaders::level_frag_spv, as);
@@ -1899,6 +1906,7 @@ void LevelRenderer::draw_movers(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pa
 void LevelRenderer::set_samples(SDL_GPUSampleCount samples) {
     SDL_WaitForGPUIdle(gpu_.device());
     for (auto& form : lean_) for (auto*& p : form) SDL_ReleaseGPUGraphicsPipeline(gpu_.device(), p), p = nullptr;
+    for (auto*& p : hair_) if (p) SDL_ReleaseGPUGraphicsPipeline(gpu_.device(), p), p = nullptr;
     for (auto*& p : inside_) if (p) SDL_ReleaseGPUGraphicsPipeline(gpu_.device(), p), p = nullptr;
     for (auto& form : pipelines_) for (auto& skinned : form) for (auto& kind : skinned) for (auto*& p : kind) SDL_ReleaseGPUGraphicsPipeline(gpu_.device(), p), p = nullptr;
     for (auto*& p : particle_pipelines_[0]) if (p) SDL_ReleaseGPUGraphicsPipeline(gpu_.device(), p), p = nullptr;
@@ -2297,7 +2305,7 @@ DrawStats LevelRenderer::draw(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass
     frame.look[0] = look.exposure; frame.look[1] = look.ambient; frame.look[2] = look.srgb_target; frame.look[3] = look.albedo;
     frame.round[0] = bounce_ ? look.bounce * BounceLight::kOnSurfaces : 0; frame.round[1] = look.bounce_ambient; frame.round[2] = shadows.filter ? 1.0f : 0.0f; frame.round[3] = look.glow;
     for (const Button& b : buttons_) frame.button[0] = std::max(frame.button[0], b.glow);
-    std::copy_n(cue_at, 4, frame.cue), frame.button[1] = look.cue, frame.button[2] = look.calls;
+    std::copy_n(cue_at, 4, frame.cue), frame.button[1] = look.cue, frame.button[2] = look.calls, frame.button[3] = look.turn;
     for (const Elsewhere& e : elsewhere) if (e.worn && suit_helmets_.contains(e.place)) { // (level.frag, let_in; its pieces are all made in one place, so any one's will do)
         // What the opening lets through is much as if it were flat, an ellipse that leans: found from rays through the helmet itself, on 5500 of which it is right for all but a quarter of the light.
         constexpr float kHeight = 0.251f, kAhead = -0.136f, kLeans = -0.176f, kWide = 0.128f, kHigh = 0.114f;
@@ -2321,11 +2329,11 @@ DrawStats LevelRenderer::draw(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass
         if (s.kind == Blended && !std::exchange(outside, true) && draw_planets(cmd, pass, look, stats)) bound = surface = -1;
         if (s.face_shade && !effects.face_shade) continue;
         const int front = culling.faces && !s.two_sided;
-        const int whole = (s.flags[0] & (Glass | Eye | Adds)) != 0, inside = d.inside && !whole && !d.skinned && s.kind == Solid && inside_[front] && !(s.flags[0] & ~kInsideMay), form = d.skinned || whole || inside ? -1 : form_of(s, d.strips), wanted = inside ? 90 + front : form >= 0 ? 100 + form * 2 + front : ((whole * 2 + d.skinned) * Kinds + s.kind) * 2 + front;
+        const int whole = (s.flags[0] & (Glass | Eye | Adds)) != 0, inside = d.inside && !whole && !d.skinned && s.kind == Solid && inside_[front] && !(s.flags[0] & ~kInsideMay), form = d.skinned || whole || inside || s.hair ? -1 : form_of(s, d.strips), wanted = s.hair ? 80 + d.skinned : inside ? 90 + front : form >= 0 ? 100 + form * 2 + front : ((whole * 2 + d.skinned) * Kinds + s.kind) * 2 + front;
         if (wanted != bound) {
             bound = wanted;
             stats.changes++;
-            SDL_BindGPUGraphicsPipeline(pass, inside ? inside_[front] : form >= 0 ? lean_[form][front] : pipelines_[whole][d.skinned][s.kind][front]);
+            SDL_BindGPUGraphicsPipeline(pass, s.hair ? hair_[d.skinned] : inside ? inside_[front] : form >= 0 ? lean_[form][front] : pipelines_[whole][d.skinned][s.kind][front]);
             const SDL_GPUBufferBinding vb[3] = {{vertices_, 0}, {instances_, 0}, {skin_, 0}}, ib{indices_, 0};
             SDL_BindGPUVertexBuffers(pass, 0, vb, d.skinned ? 3 : 2);
             if (d.skinned) SDL_BindGPUVertexStorageBuffers(pass, 0, &bones_, 1);

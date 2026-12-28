@@ -1638,6 +1638,7 @@ int run_headset(Options& o) {
             };
             SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device);
             timer.time(cmd, facts.now);
+            seen.turn = temporal->turn(o.temporal);
             const Views drawn_views = temporal->jittered(views, o.temporal);
             Uint64 at_step[5] = {began};
             if (level) temporal->make_ready(*level, o.temporal);
@@ -1831,7 +1832,7 @@ void check_sizes(gr::GpuContext& gpu, LevelRenderer& level, const Target& target
         options.spread = how.taa ? -1.0f : 0.0f;
         const SDL_Rect at = temporal.part();
         Look look = o.look;
-        look.exposure = o.exposure > 0 ? o.exposure : 3, look.bias = temporal.bias(options);
+        look.exposure = o.exposure > 0 ? o.exposure : 3, look.bias = temporal.bias(options), look.turn = temporal.turn(options);
         SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(gpu.device());
         draw(cmd, level, target, temporal.jittered(views, options), look, temporal.color(), &at);
         temporal.movers(cmd, level, views);
@@ -1931,7 +1932,7 @@ void check_shimmer(gr::GpuContext& gpu, LevelRenderer& level, const Target& targ
         const int pw = m.part ? int(float(w) * o.part / 8 + 0.01f) * 8 : w, ph = m.part ? int(float(h) * o.part / 8 + 0.01f) * 8 : h;
         temporal.set_part(pw, ph, m.upscale ? int(std::lround(float(w) * o.shown)) : 0, m.upscale ? int(std::lround(float(h) * o.shown)) : 0);
         const SDL_Rect at = temporal.part();
-        look.bias = temporal.bias(m.options);
+        look.bias = temporal.bias(m.options), look.turn = m.on ? temporal.turn(m.options) : 0;
         SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(gpu.device());
         draw(cmd, level, target, m.on ? temporal.jittered(views, m.options) : views, look, temporal.color(), &at);
         temporal.resolve(cmd, views, target.color, m.options);
@@ -2204,7 +2205,7 @@ int main(int argc, char** argv) try {
             if (float mean; meter.read(mean)) eyes.look(mean), eyes.settle();
             o.look.exposure = o.exposure > 0 ? o.exposure : o.look.graded ? eyes.now() : Exposure::kPlain;
             const SDL_Rect at = temporal ? temporal->part() : SDL_Rect{};
-            if (temporal) o.look.bias = temporal->bias(o.temporal);
+            if (temporal) o.look.bias = temporal->bias(o.temporal), o.look.turn = temporal->turn(o.temporal);
             const DrawStats stats = draw(cmd, level, target, temporal ? temporal->jittered(views, o.temporal) : views, o.look, temporal ? temporal->color() : nullptr, temporal ? &at : nullptr);
             if (temporal && o.look.graded) meter.look(cmd, temporal->color(), target.w, target.h, temporal->part(), views.view_proj[0], o.look.exposure);
             if (temporal && o.movers) temporal->movers(cmd, level, views);
