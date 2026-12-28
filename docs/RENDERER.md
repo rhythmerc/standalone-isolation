@@ -535,6 +535,20 @@ How it sits about the head: VR_MOMENTS.md, "The helmet".
 `render/landing.cpp`: where letting go at a ladder's top leads. A ring of 36 cm on the floor, faintly filled, and 24 lines up from it that have faded out by 1.3 m, three quarters of a person (or by the ceiling, if that is lower), in the green of the terminals, seen through. It is drawn with
 the visor and the particles, over everything solid and out of the smoothing over time. A line is 9 mm wide but never thinner than a pixel: it gets fainter instead, so it does not flicker.
 
+## Her watch
+
+`src/render/watch_face.h`. The lower of the two dials shows her health: a heart, and over a line a bar of 18 steps, in an LCD of 31 x 10 dots, dark on cream, with a light behind.
+
+- **Its picture** is made by the processor from the game's own (`watch[d]`, the same for both dials): 256 x 512, one dial over the other, with the screens drawn anew, and smaller ones down to a
+  texel, so that the dots become plain shapes with distance and do not shimmer. It is made again only as the bar goes a step (seldom, and some 700 KB to send). The dials are one mesh of 48 vertices;
+  as the level loads, its texture coordinates are moved to the one half or the other.
+- **The light behind** is the picture's alpha and what the material gives by itself: no shader knows of it, and nothing more is drawn than before. Green from 85 %, yellow at half, red from 25 %
+  down, where it flashes once a second and never goes out all the way. As a real one it is on all the time: the exposure makes it fill the screen in the dark and only tint it in a lit room.
+- **The upper dial** is a blank cream one for now.
+- `--no-watch`, and "Her watch" on the panel's page Hands: the dials as the game has them. For a look at it: `--hands --try-hands 0,0,0,40,2 --health 0.2,0.3` (how much, at which moment of its flashing),
+  and the order `watch SECONDS` in a running game.
+- **Differs on purpose**: in the game her watch shows nothing, and her health is a bar on the screen (hidden here: docs/SCENE.md, "Her health").
+
 ## A hand's silhouette
 
 `render/landing.cpp`, `shaders/ghost.vert`: where a hand is to go, at a vent's front and on its floor. Her own hands' mesh drawn once more, bent by bones of its own and seen through, in the blue of what is gripped, brighter at its rim; the wrist, and the watch on it, fade

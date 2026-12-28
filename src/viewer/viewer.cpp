@@ -41,7 +41,7 @@ using namespace iso;
 namespace {
 constexpr const char* kKept = "display.txt"; // (the Quest app's, in its files)
 
-struct Options { Effects effects; bool own_fire = false, missing = false, late = false; float exposure = 0; /* 0: as the game finds it */ std::filesystem::path level; std::string shot, live, people, game, player; std::vector<std::string> game_settings; std::string press, go, orders, try_hands, try_moves, try_thing, try_screen, try_use, try_grips; double try_particles = 0, try_stop = 0; float try_button[2] = {}; Quality quality = kHere; int live_at = 0, live_run = 0, try_scroll = 0; std::string shot_motion; bool movers = true; gr::Vec3 at; float heading = 0, pitch = 0; int width = 1600, height = 900, msaa = 4, frames = 0, foveation = 0; float eye_scale = 1; int check = 0; bool xr = false, half_rate = true; bool taa = false, space_warp = false, check_shimmer = false, panel = false, check_display = false, dynamic = false, check_dynamic = false, made_head = false, still = false; float field = 0; bool check_sizes = false; float check_turn = 0; bool upscale = false; float dynamic_room = 0.1f, dynamic_least = 0.5f, part = 0, shown = 1; Sharpening sharpening = Sharpening::Off; float rcas = 0.5f; bool qsr_quality = true; std::string trace; Comfort comfort; TemporalOptions temporal; Culling culling; int bounce_parts = 8; Look look; ShadowOptions shadows; bool torch = false, lenses = true; float try_lenses = 0; int refresh = 72; };
+struct Options { Effects effects; float health = -1, health_time = -1; bool own_fire = false, missing = false, late = false; float exposure = 0; /* 0: as the game finds it */ std::filesystem::path level; std::string shot, live, people, game, player; std::vector<std::string> game_settings; std::string press, go, orders, try_hands, try_moves, try_thing, try_screen, try_use, try_grips; double try_particles = 0, try_stop = 0; float try_button[2] = {}; Quality quality = kHere; int live_at = 0, live_run = 0, try_scroll = 0; std::string shot_motion; bool movers = true; gr::Vec3 at; float heading = 0, pitch = 0; int width = 1600, height = 900, msaa = 4, frames = 0, foveation = 0; float eye_scale = 1; int check = 0; bool xr = false, half_rate = true; bool taa = false, space_warp = false, check_shimmer = false, panel = false, check_display = false, dynamic = false, check_dynamic = false, made_head = false, still = false; float field = 0; bool check_sizes = false; float check_turn = 0; bool upscale = false; float dynamic_room = 0.1f, dynamic_least = 0.5f, part = 0, shown = 1; Sharpening sharpening = Sharpening::Off; float rcas = 0.5f; bool qsr_quality = true; std::string trace; Comfort comfort; TemporalOptions temporal; Culling culling; int bounce_parts = 8; Look look; ShadowOptions shadows; bool torch = false, lenses = true; float try_lenses = 0; int refresh = 72; };
 
 // What a quality says, where it is used.
 void use(Options& o) {
@@ -219,6 +219,8 @@ Options read_options(int argc, char** argv) {
         else if (a == "--no-housings") o.effects.housings = false;
         else if (a == "--no-face-shade") o.effects.face_shade = false;
         else if (a == "--no-planets") o.effects.planets = false;
+        else if (a == "--no-watch") o.effects.watch = false;
+        else if (a == "--health") std::sscanf(next(), "%f,%f", &o.health, &o.health_time); // (for a look at her watch: in place of the game's; and at which moment, in seconds, of its flashing)
         else if (a == "--no-probes") o.effects.probes = false;
         else if (a == "--no-mixed") o.temporal.mixed = false;
         else if (a == "--smoke-first") o.temporal.smoke_first = std::atoi(next()) != 0;
@@ -299,10 +301,12 @@ struct Recording {
         constexpr size_t before = offsetof(LiveFrame, use);
         frame = {};
         if (!file.read(reinterpret_cast<char*>(&frame), before)) return false;
-        const size_t all = frame.magic == LIVE_BEFORE ? before : frame.magic == LIVE_BUTTONLESS ? (offsetof(LiveFrame, button) + 7) / 8 * 8 : frame.magic == LIVE_CLOUDLESS ? offsetof(LiveFrame, clouds) : frame.magic == LIVE_PICKLESS ? offsetof(LiveFrame, pickups) : frame.magic == LIVE_HANDLESS ? offsetof(LiveFrame, held) : frame.magic == LIVE_WHEELLESS ? offsetof(LiveFrame, wheel) : frame.magic == LIVE_LADDERLESS ? offsetof(LiveFrame, ladder) : frame.magic == LIVE_VENTLESS ? (offsetof(LiveFrame, vent) + 7) / 8 * 8 : sizeof frame; // (its end filled up to eight)
-        if (frame.magic == LIVE_BEFORE || frame.magic == LIVE_BUTTONLESS || frame.magic == LIVE_CLOUDLESS || frame.magic == LIVE_PICKLESS || frame.magic == LIVE_HANDLESS || frame.magic == LIVE_WHEELLESS || frame.magic == LIVE_LADDERLESS || frame.magic == LIVE_VENTLESS) frame.magic = LIVE_MAGIC;
+        const size_t all = frame.magic == LIVE_BEFORE ? before : frame.magic == LIVE_BUTTONLESS ? (offsetof(LiveFrame, button) + 7) / 8 * 8 : frame.magic == LIVE_CLOUDLESS ? offsetof(LiveFrame, clouds) : frame.magic == LIVE_PICKLESS ? offsetof(LiveFrame, pickups) : frame.magic == LIVE_HANDLESS ? offsetof(LiveFrame, held) : frame.magic == LIVE_WHEELLESS ? offsetof(LiveFrame, wheel) : frame.magic == LIVE_LADDERLESS ? offsetof(LiveFrame, ladder) : frame.magic == LIVE_VENTLESS ? (offsetof(LiveFrame, vent) + 7) / 8 * 8 : frame.magic == LIVE_HEALTHLESS ? (offsetof(LiveFrame, health) + 7) / 8 * 8 : sizeof frame; // (its end filled up to eight)
+        const bool healthless = frame.magic != LIVE_MAGIC;
+        if (frame.magic == LIVE_HEALTHLESS || frame.magic == LIVE_BEFORE || frame.magic == LIVE_BUTTONLESS || frame.magic == LIVE_CLOUDLESS || frame.magic == LIVE_PICKLESS || frame.magic == LIVE_HANDLESS || frame.magic == LIVE_WHEELLESS || frame.magic == LIVE_LADDERLESS || frame.magic == LIVE_VENTLESS) frame.magic = LIVE_MAGIC;
         file.read(reinterpret_cast<char*>(&frame) + before, std::streamsize(all - before));
         if (all <= offsetof(LiveFrame, button_middle)) frame.button = 0;
+        if (healthless) frame.health = -1;
         if (frame.magic != LIVE_MAGIC || frame.changed > 1000000 || frame.removed > 1000000 || frame.bones > 1000000 || frame.parts > 1000000 || frame.clouds > 1000 || frame.puffs > 100000) throw std::runtime_error("not a recording of the game's scene");
         changed.resize(frame.changed);
         removed.resize(frame.removed);
@@ -869,7 +873,7 @@ int run_headset(Options& o) {
     TryWheel try_wheel;
     TryClimb try_climb;
     TryCrawl try_crawl;
-    float raised[3] = {}, raised_for = 0; // --orders "raise"
+    float raised[3] = {}, raised_for = 0, wrist_for = 0; // --orders "raise", "watch"
     struct { gr::Vec3 at; float lasts = 0; bool on = false; } points_to[2]; // --orders "point"
     std::array<uint32_t, 5> told_screen{};
     std::array<float, 2> try_touch{}; // and "touch": where
@@ -1081,6 +1085,7 @@ int run_headset(Options& o) {
                 auto& to = points_to[line.find("left") == line.npos];
                 to.lasts = 5, to.on = line.find(" on ") != line.npos, std::sscanf(line.c_str() + line.find_first_of("-0123456789"), "%f %f %f %f", &to.at.x, &to.at.y, &to.at.z, &to.lasts);
             }
+            else if (line.starts_with("watch ")) wrist_for = std::stof(line.substr(6)); // "watch SECONDS": the left wrist held before the eyes, for its watch
             else if (line.starts_with("raise ")) { // "raise ACROSS UP AHEAD [SECONDS]": both hands held so far from the head, palms to the eyes
                 raised_for = 10;
                 if (std::sscanf(line.c_str() + 6, "%f %f %f %f", &raised[0], &raised[1], &raised[2], &raised_for) < 3) raised_for = 0;
@@ -1346,6 +1351,8 @@ int run_headset(Options& o) {
             person.scene(at->body, 1.57f, person.went());
         }
         if (moments.came_back() && person.on()) person.stay();
+        if (level) level->health = o.health >= 0 ? o.health : live.health >= 0 ? live.health : 1;
+        if (static int told = -1; live.health >= 0 && WatchFace::steps(live.health) != told) told = WatchFace::steps(live.health), std::printf("her health: %.1f%%, %d of %d on her watch\n", double(live.health) * 100, told, WatchFace::kSteps);
         if (level) level->own_body = display.comfort.body && !moments.falls(), level->scene_hands = game && !moments.in_pod() && !moments.at_card() && !moments.keeps_hands() && !(moments.lies() && display.comfort.hands) && (!(live.flags & LIVE_FIRST_PERSON) || moments.stays());
         // A film or a wait: the game draws no world, and neither do we.
         const bool interface = game && game->interface_shown(), film = game && interface && !moments.skips() && SDL_GetTicksNS() - last_scene > 500'000'000, dark = film || moments.dark();
@@ -1481,6 +1488,15 @@ int run_headset(Options& o) {
                     const auto axis = [&](int c) { return gr::normalize(gr::Vec3{m.at(0, c), m.at(1, c), m.at(2, c)}); };
                     held[h] = {true, {{m.at(0, 3), m.at(1, 3), m.at(2, 3)}, axis(0), axis(1), axis(2)}, 0, try_wheel.at > try_wheel.lasts - (try_wheel.grip ? 0.3f : 0.0f) ? 1.0f : 0.0f, {}, {}, false};
                     held[h].from = held[h].at.at, held[h].along = axis(2) * -1.0f;
+                }
+                if (wrist_for > 0) { // (so is a wrist whose watch is looked at)
+                    wrist_for -= dt;
+                    gt3r::xr::Pose at = session->head();
+                    const gr::Mat4 m = to_game * at.matrix() * gr::translate({0.1f, -0.04f, -0.3f});
+                    const auto axis = [&](int c, float way) { return gr::normalize(gr::Vec3{m.at(0, c), m.at(1, c), m.at(2, c)}) * way; };
+                    const gr::Vec3 thumb = gr::normalize(axis(1, -1) + axis(2, 0.35f));
+                    held[0] = {true, {{m.at(0, 3), m.at(1, 3), m.at(2, 3)}, gr::cross(axis(0, 1), thumb), axis(0, -1), thumb * -1.0f}, 0, 0, {}, {}, false};
+                    held[0].from = held[0].at.at, held[0].along = axis(0, 1);
                 }
                 if (raised_for > 0) for (int h = 0; h < 2; h++) { // (so are both that are raised before the head)
                     raised_for -= h ? dt : 0;
@@ -2168,6 +2184,7 @@ int main(int argc, char** argv) try {
         LevelRenderer& level = *level_held;
         std::printf("read in %.1f s: %s\n", double(SDL_GetTicksNS() - began) / 1e9, level.summary().c_str());
         if (!o.people.empty()) put_people(level, o.level, o.people, o.live_at);
+        level.health = o.health >= 0 ? o.health : 1, level.watch_time = o.health_time;
         level.culling = o.culling, level.shadows = o.shadows, level.thin = {o.quality.smoke, o.quality.puffs}, level.glow_reach = o.quality.glow, level.try_torch = o.torch, level.cards = o.comfort.cards, level.effects = o.effects;  level.bounce_parts = o.look.bounce > 0 ? o.bounce_parts : 0;
         if (o.missing) return tell_missing(level, o);
         Target target;
@@ -2229,7 +2246,7 @@ int main(int argc, char** argv) try {
             // opening; "wave", the card in the right hand taken past the left. Else as --try-hands has them.
             auto pose_hands = [&](float when) {
                 float bent[2] = {}, card = 0, thumb_out = 0, backs = 0;
-                std::sscanf(o.try_hands.c_str(), "%f,%f,%f,%f,%f", &bent[0], &bent[1], &card, &thumb_out, &backs); // (turned about, degrees; 1: raised, their backs to the eyes)
+                std::sscanf(o.try_hands.c_str(), "%f,%f,%f,%f,%f", &bent[0], &bent[1], &card, &thumb_out, &backs); // (turned about, degrees; 1: raised, their backs to the eyes; 2: the left one's watch is looked at)
                 const float h = o.heading * 0.0174533f, t = thumb_out * 0.0174533f;
                 const gr::Vec3 ahead{std::sin(h), 0, std::cos(h)}, right{ahead.z, 0, -ahead.x}, up{0, 1, 0};
                 const bool grip = o.try_moves.starts_with("grip"), over = o.try_moves.starts_with("over"), wave = over || o.try_moves.starts_with("wave");
@@ -2239,6 +2256,8 @@ int main(int argc, char** argv) try {
                     to = {true, o.at + ahead * 0.42f + right * (k ? 0.13f : -0.13f) - up * 0.1f, ahead, up * std::cos(t) + right * std::sin(t) * (k ? 1.0f : -1.0f), {}};
                     to.size = o.comfort.hand_size;
                     if (backs > 0) to.at = o.at + ahead * 0.3f + right * (k ? 0.08f : -0.08f) - up * 0.06f, to.ahead = up, to.thumb = right * (k ? -1.0f : 1.0f);
+                    if (backs > 1 && k == 0) to.at = o.at + ahead * 0.33f + right * 0.1f - up * 0.02f, to.ahead = right, to.thumb = up * -std::cos(t + 0.34f) - ahead * std::sin(t + 0.34f); // (as one looks at a watch, turned up by those degrees)
+                    else if (backs > 1) to.is = false;
                     const gr::Vec3 drifts = right * (0.0012f * std::sin(when * 0.7f)) + up * (0.0008f * std::sin(when * 1.1f)); // (no hand is ever still)
                     if (grip || (wave && k == 0)) to.ahead = up, to.thumb = right * (k ? 1.0f : -1.0f), to.at = o.at + ahead * 0.42f + right * (k ? 0.1f : -0.1f) - up * 0.05f + drifts;
                     if (wave && k == 1) to.at = o.at + ahead * 0.3f + right * ((over ? -0.1f : 0.1f) + 0.03f * when) - up * 0.12f, to.ahead = gr::normalize(ahead * 0.5f + up), to.thumb = gr::normalize(up * 0.5f - ahead);

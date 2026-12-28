@@ -17,6 +17,7 @@ uint32_t own_used(void);     // which that is, and 1; 0: nothing
 uint32_t own_used_is(void);  // LIVE_SCREEN: that is one; or 0
 void own_pickups(LivePickup to[LIVE_PICKUPS]); // what she can take along that is near, for a hand
 int own_button(float at[3], float middle[3], int* off); // (off: only once she is nearer) the nearest button for a finger (terminal.h's by_touch) that can be pressed, by its number and 1, its icon's place and its thing's; 0: none is near
+float own_health(uint64_t player); // 0..1 of what she can have (docs/SCENE.md, "Her health")
 int own_dark(float at[3]);   // where that is; and 1: the game has nothing of it glow
 uint32_t own_loads(void);    // LiveFrame::loads
 void own_drawn(double seconds); // a picture of the world is made, at that time

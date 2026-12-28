@@ -2,7 +2,7 @@
 #pragma once
 #include <stdint.h>
 
-enum { LIVE_BEFORE = 0x354F5349, LIVE_BUTTONLESS = 0x374F5349, LIVE_CLOUDLESS = 0x394F5349, LIVE_PICKLESS = 0x3A4F5349, LIVE_HANDLESS = 0x3B4F5349, LIVE_WHEELLESS = 0x3C4F5349, LIVE_LADDERLESS = 0x3D4F5349, LIVE_VENTLESS = 0x3E4F5349, LIVE_MAGIC = 0x3F4F5349, LIVE_CONSTANTS = 180, LIVE_EMITS = 80 }; // LIVE_EMITS: from there on how it glows, as Emits (formats/level.h), of what is no light and no particles
+enum { LIVE_BEFORE = 0x354F5349, LIVE_BUTTONLESS = 0x374F5349, LIVE_CLOUDLESS = 0x394F5349, LIVE_PICKLESS = 0x3A4F5349, LIVE_HANDLESS = 0x3B4F5349, LIVE_WHEELLESS = 0x3C4F5349, LIVE_LADDERLESS = 0x3D4F5349, LIVE_VENTLESS = 0x3E4F5349, LIVE_HEALTHLESS = 0x3F4F5349, LIVE_MAGIC = 0x404F5349, LIVE_CONSTANTS = 180, LIVE_EMITS = 80 }; // LIVE_EMITS: from there on how it glows, as Emits (formats/level.h), of what is no light and no particles
 enum { LIVE_GLOWS = 0x40 };       // in LiveObject::hidden too: the game has it glow, as something she can use
 enum { LIVE_OWN = 0x80 };         // in LiveObject::hidden: a part of the player's own body (the rest: the game does not show it)
 enum { LIVE_USES = 8 };            // LiveFrame::flags from this bit on: what her hand points at to use, by the game's number and 1 (0: nothing)
@@ -78,6 +78,9 @@ typedef struct LiveFrame {
     LiveLadder ladder; // the nearest
     // (Those of LIVE_VENTLESS here.)
     uint32_t vent;     // 1: she is in one; 2: the nearest opening in a wall, within 2.5 m, is open
+    // (Those of LIVE_HEALTHLESS here.)
+    float health;      // hers, 0..1 of what she can have; below 0: not known
+    uint32_t unused;
 } LiveFrame;
 
 // A part of the level whose material is told: all of them at first, then those a script gave another (a screen that comes on).

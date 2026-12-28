@@ -159,7 +159,7 @@ int scene_read(LiveFrame* f, LiveLists* lists) {
     if (!size) resize(1 << 15);
     if (used > size / 2) resize(AT(uint32_t, BUCKET_COUNT) ? size * 2 : size);
     memset(f, 0, sizeof *f);
-    f->magic = LIVE_MAGIC, f->number = ++number;
+    f->magic = LIVE_MAGIC, f->number = ++number, f->health = -1;
     memcpy(f->view, (const void*)(uintptr_t)view, 64);
     memcpy(f->projection, (const void*)(uintptr_t)(view + 0x40), 64);
     memcpy(f->eye, (const void*)(uintptr_t)(view + 0xC0), 12);
@@ -189,7 +189,7 @@ int scene_read(LiveFrame* f, LiveLists* lists) {
         f->dark = (uint32_t)own_dark(f->use);
         own_pickups(f->pickups);
         f->held = carried_now(), f->wheel = wheel_now();
-        f->ladder = ladder_near(f->body), f->vent = vent_now(player);
+        f->ladder = ladder_near(f->body), f->vent = vent_now(player), f->health = own_health(player);
         int off;
         f->button = (uint32_t)own_button(f->button_at, f->button_middle, &off);
         f->flags = (own_first_person() ? LIVE_FIRST_PERSON : 0) | (own_paused() ? LIVE_PAUSED : 0) | (off ? LIVE_FAR : 0) | own_used_is() | own_used() << LIVE_USES;

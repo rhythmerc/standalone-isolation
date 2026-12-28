@@ -152,6 +152,89 @@ SDL_GPUTexture* LevelRenderer::texture(gr::Uploader& up, const TexturePack& pack
     return made;
 }
 
+// Her watch's dials are one mesh (WATCH, of each dress), and both show the same picture. In ours there are two, one above the other: which dial is which is told by where it is,
+// the lower one being where a dial's own picture goes on downwards.
+void LevelRenderer::find_watch(const Level& level, std::vector<Mesh>& meshes) {
+    const Texture* picture = nullptr;
+    std::set<int> done;
+    for (const Renderable& r : level.renderables) {
+        if (r.model_source || r.material_source || r.model < 0 || r.material < 0) continue;
+        const Submesh& s = level.submeshes[size_t(r.model)];
+        if (!s.name.starts_with("WATCH") || s.model.find("_FP\\") == std::string::npos) continue;
+        const TextureRef* const t = materials_.texture(size_t(r.material), 3);
+        if (!t || t->source || t->index < 0 || !own_.textures[size_t(t->index)].name.ends_with("\\player\\watch[d].tga")) continue;
+        Mesh& m = meshes[size_t(r.model)];
+        if (m.uvs.size() != m.positions.size() || m.indices.size() < 3) continue;
+        picture = &own_.textures[size_t(t->index)];
+        watch_materials_.insert(r.material);
+        if (!done.insert(r.model).second) continue;
+        gr::Vec3 down{};
+        const auto at = [&](size_t v) { return gr::Vec3{m.positions[v][0], m.positions[v][1], m.positions[v][2]}; };
+        for (size_t i = 0; i + 2 < m.indices.size(); i += 3) {
+            const size_t a = m.indices[i], b = m.indices[i + 1], c = m.indices[i + 2];
+            const float u1 = m.uvs[b][0] - m.uvs[a][0], v1 = m.uvs[b][1] - m.uvs[a][1], u2 = m.uvs[c][0] - m.uvs[a][0], v2 = m.uvs[c][1] - m.uvs[a][1], turn = u1 * v2 - u2 * v1;
+            down = down + ((at(c) - at(a)) * u1 - (at(b) - at(a)) * u2) * (turn < 0 ? -1.0f : 1.0f); // (by its size in the picture)
+        }
+        float low = 1e9f, high = -1e9f;
+        for (size_t v = 0; v < m.uvs.size(); v++) low = std::min(low, gr::dot(at(v), down)), high = std::max(high, gr::dot(at(v), down));
+        for (size_t v = 0; v < m.uvs.size(); v++) m.uvs[v][1] = (std::clamp(m.uvs[v][1], 0.004f, 0.996f) + (gr::dot(at(v), down) > (low + high) / 2 ? 1 : 0)) / 2;
+    }
+    if (!picture) return;
+    const Pixels px = decode_top(own_, *picture);
+    if (px.rgba.empty()) { watch_materials_.clear(); return; }
+    watch_ = std::make_unique<WatchFace>(px.rgba.data(), px.width, px.height);
+    Uint32 bytes = 0, levels = 0;
+    for (Uint32 w = WatchFace::kSide, h = 2 * WatchFace::kSide; ; w = std::max(w / 2, 1u), h /= 2) {
+        bytes += w * h * 4, levels++;
+        if (h == 1) break;
+    }
+    SDL_GPUTextureCreateInfo info{};
+    info.type = SDL_GPU_TEXTURETYPE_2D, info.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    info.width = WatchFace::kSide, info.height = 2 * WatchFace::kSide, info.layer_count_or_depth = 1, info.num_levels = levels;
+    const SDL_GPUTransferBufferCreateInfo from{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, bytes, 0};
+    watch_picture_ = SDL_CreateGPUTexture(gpu_.device(), &info), watch_staging_ = SDL_CreateGPUTransferBuffer(gpu_.device(), &from);
+    if (!watch_picture_ || !watch_staging_) fail("the watch's picture");
+    textures_.push_back(watch_picture_);
+}
+
+// Anew only as the bar goes a step up or down.
+void LevelRenderer::draw_watch(SDL_GPUCommandBuffer* cmd) {
+    const int steps = effects.watch ? WatchFace::steps(health) : -1;
+    if (!watch_picture_ || steps == watch_shows_) return;
+    auto* const to = static_cast<Uint8*>(SDL_MapGPUTransferBuffer(gpu_.device(), watch_staging_, true));
+    if (!to) return;
+    std::vector<Uint32> level = watch_->picture(steps);
+    SDL_GPUCopyPass* const copy = SDL_BeginGPUCopyPass(cmd);
+    std::vector<SDL_GPUTextureTransferInfo> from;
+    std::vector<SDL_GPUTextureRegion> regions;
+    Uint32 at = 0;
+    for (Uint32 w = WatchFace::kSide, h = 2 * WatchFace::kSide, k = 0; ; k++) {
+        std::memcpy(to + at, level.data(), size_t(w) * h * 4);
+        SDL_GPUTextureTransferInfo part{};
+        part.transfer_buffer = watch_staging_, part.offset = at;
+        SDL_GPUTextureRegion region{};
+        region.texture = watch_picture_, region.mip_level = k, region.w = w, region.h = h, region.d = 1;
+        from.push_back(part), regions.push_back(region);
+        at += w * h * 4;
+        if (h == 1) break;
+        const Uint32 nw = std::max(w / 2, 1u), nh = h / 2, across = w > 1 ? 2 : 1;
+        for (Uint32 y = 0; y < nh; y++) for (Uint32 x = 0; x < nw; x++) { // (in place: what is written lies before what is still to be read)
+            Uint32 out = 0;
+            for (int c = 0; c < 32; c += 8) {
+                Uint32 sum = across;
+                for (Uint32 j = 0; j < 2; j++) for (Uint32 i = 0; i < across; i++) sum += level[size_t(y * 2 + j) * w + x * across + i] >> c & 255;
+                out |= sum / (2 * across) << c;
+            }
+            level[size_t(y) * nw + x] = out;
+        }
+        w = nw, h = nh;
+    }
+    SDL_UnmapGPUTransferBuffer(gpu_.device(), watch_staging_);
+    for (size_t k = 0; k < from.size(); k++) SDL_UploadToGPUTexture(copy, &from[k], &regions[k], k == 0);
+    SDL_EndGPUCopyPass(copy);
+    watch_shows_ = steps;
+}
+
 void LevelRenderer::load_gobos(gr::Uploader& up) {
     constexpr uint32_t kSide = 128, kAcross = 8; // level.frag's
     std::vector<Uint32> all(size_t(kSide * kAcross) * (kSide * kAcross));
@@ -372,6 +455,7 @@ int LevelRenderer::surface(gr::Uploader& up, int material) {
         s.flags[1] = Uint32(cube_at_.at({t->source, t->index}));
         s.flags[2] = std::bit_cast<Uint32>(number(24, 0)), s.flags[3] = std::bit_cast<Uint32>(number(25, 1)); // how much of it is light, how strong it is
     }
+    if (watch_picture_ && watch_materials_.contains(material)) diffuse = watch_picture_, flags |= Emissive, std::fill_n(s.emission, 4, 0.0f), watch_surfaces_.insert(found->second);
     s.flags[0] = flags;
     s.textures[0] = diffuse ? diffuse : gpu_.white_texture();
     s.textures[1] = normal ? normal : flat_;
@@ -507,6 +591,7 @@ LevelRenderer::LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& f
             meshes.push_back(std::move(closing));
         }
     }
+    if (live) find_watch(level, meshes);
     // The buttons for a finger: what moves of each is cut out of its model, to be a part of its own.
     std::map<int, std::pair<int, const ButtonShape*>> cut_buttons; // a mesh -> what was cut out of it
     for (size_t i = 0, count = std::min(meshes.size(), level.submeshes.size()); i < count; i++) for (const ButtonShape& b : kButtons) {
@@ -1920,6 +2005,7 @@ LevelRenderer::~LevelRenderer() {
     for (const Visor& v : visors_) SDL_ReleaseGPUBuffer(d, v.corners), SDL_ReleaseGPUBuffer(d, v.indices);
     if (puff_buffer_) SDL_ReleaseGPUBuffer(d, puff_buffer_);
     if (puff_staging_) SDL_ReleaseGPUTransferBuffer(d, puff_staging_);
+    if (watch_staging_) SDL_ReleaseGPUTransferBuffer(d, watch_staging_);
     if (seeds_) SDL_ReleaseGPUBuffer(d, seeds_);
     if (wisps_) SDL_ReleaseGPUTexture(d, wisps_);
     release_haze();
@@ -2210,6 +2296,11 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
             i.lightmap = around;
             set_constants(i, o.constants);
             const int surface = figure_surfaces_[size_t(p.renderable)];
+            if (effects.watch && watch_surfaces_.contains(surface)) {
+                Emits e;
+                e.tint = WatchFace::light(health, watch_time >= 0 ? watch_time : double(began % 3600'000'000'000) * 1e-9), e.strength = WatchFace::strength(look_.exposure), e.flags = Emits::Known | Emits::Absolute;
+                i.emits = packed(e);
+            }
             const auto cut = hand ? cut_of_.find(p.geometry) : cut_of_.end();
             const int geometry = cut == cut_of_.end() ? p.geometry : cut->second[0];
             if (cut != cut_of_.end()) drawn_.push_back({cut->second[1], black_, at, 1, distance, true});
@@ -2232,6 +2323,7 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
         return ka != kb ? ka < kb : ka == Blended ? a.nearest > b.nearest : a.nearest < b.nearest;
     });
     gather_casters();
+    draw_watch(cmd);
     const bool bent = at > figures_from || std::any_of(casts_.begin(), casts_.end(), [](const Cast& c) { return c.skinned; });
     const size_t old_bones = std::any_of(moved_.begin(), moved_.end(), [](const Moved& m) { return m.skinned; }) ? posed_before_.size() * 4 : 0;
     if (bent) {

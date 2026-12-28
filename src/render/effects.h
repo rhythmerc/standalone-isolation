@@ -19,6 +19,7 @@ struct Effects {
     bool helmet = true;    // lamps get into a helmet that is worn by its window, and dimmed; off: through its shell, too
     bool housings = true;  // small lamps' light on their own housings (warning lights)
     bool planets = true;   // the planet outside, its glow and its sun
+    bool watch = true;     // her health on her watch (watch_face.h); off: its dials as the game has them
     bool probes = true;    // the light that goes round, on what is in no lightmap
     bool operator==(const Effects&) const = default;
 };

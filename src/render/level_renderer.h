@@ -14,6 +14,7 @@
 #include "render/flare_fire.h"
 #include "render/gpu_context.h"
 #include "render/hand_rig.h"
+#include "render/watch_face.h"
 #include "render/math3d.h"
 #include "render/occlusion.h"
 #include "render/shadow_maps.h"
@@ -129,6 +130,8 @@ public:
     HandPose hands[2];
     const HandRig& hand_rig() const { return rig_; }
     bool own_hands = true; // else the hands the game itself shows of her are drawn with own_body
+    float health = 1; // hers, 0..1: on her watch
+    float watch_time = -1; // seconds, for a picture of its flashing at that moment
     bool scene_hands = false; // a scene has her: her hands are on her arms, as the game moves them, not the player's
     // A thing of the level's drawn elsewhere than the game has it, and how opaque (0: not at all); by its placement. The game's is not shown.
     struct Elsewhere { int place = -1; float rows[12]; float opacity = 1; bool glows = false, carried = false, worn = false, cued = false, keeps = false, calls = false, tells = false; }; // (cued: blue and from afar, by Look::cue and cue_at; glows: blue, as something to be taken; keeps: in the other colour, what goes into her pockets; calls: in that one, by Look::calls, as it lies there; tells: faintly so, in the hand; carried: by the hand that has the torch; worn: on her head, and no lamp has its shadow)
@@ -472,6 +475,14 @@ private:
     std::vector<int> lit_up_;           // of places_: light_up()'s
     gr::Vec3 lit_at_{1e9f, 0, 0};
     std::vector<int> taken_;            // of places_: elsewhere's
+    // Her watch's dials: the mesh of both, whose picture is ours.
+    void find_watch(const Level& level, std::vector<Mesh>& meshes);
+    void draw_watch(SDL_GPUCommandBuffer* cmd);
+    std::unique_ptr<WatchFace> watch_;
+    SDL_GPUTexture* watch_picture_ = nullptr;
+    SDL_GPUTransferBuffer* watch_staging_ = nullptr;
+    int watch_shows_ = -2; // steps of the bar, as WatchFace::picture has it; -2: nothing yet
+    std::set<int> watch_materials_, watch_surfaces_;
     std::vector<int> figure_surfaces_;  // by renderable: a character's surface, or -1
     std::unordered_map<uint64_t, Figure> figures_;
     std::vector<float> posed_, posed_before_; // the frame's bones, 12 numbers each; the last one's drawn

@@ -200,6 +200,10 @@ static void place_of(uint64_t one, const float* eye, float at[3]) {
     const float x = at[0] - eye[0], z = at[2] - eye[2], far = sqrtf(x * x + z * z), on = far > .05f ? .31f / far : 0;
     at[0] += x * on, at[1] += kVentUp, at[2] += z * on;
 }
+float own_health(uint64_t player) {
+    const float most = (float)AT(uint16_t, player + 0x346) * AT(float, player + 0x348), is = (float)AT(uint16_t, player + 0x344);
+    return !(most > 0) ? -1 : is < most ? is / most : 1;
+}
 int own_dark(float at[3]) {
     if (chosen < 0 || !AT(uint64_t, USES)) return 0;
     const uint64_t one = use_at(chosen), glows = AT(uint64_t, one + 0x78);

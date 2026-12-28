@@ -337,7 +337,7 @@ hand's (docs/VR_MOMENTS.md, "Flares", "The wheel"). The functions were found wit
 ## Her health
 
 - **What it is**: `her+0x344` (16 bits) of `+0x346` times `+0x348` (a float): 1000 of 1000 times 1 as a rule. The interface's layer `weaponstuff` looks at it each frame (`0xCD7280`) and
-  tells its film as it changes: `ForceSetPlayerHealthDisplay` or `ReduceHealthTo` with 0 to 100. A display of our own would read the three numbers.
+  tells its film as it changes: `ForceSetPlayerHealthDisplay` or `ReduceHealthTo` with 0 to 100. `LiveFrame::health` is the first over the other two (`own_health`), and her watch shows it (docs/RENDERER.md, "Her watch"). As a level begins it is 0 for a moment.
 - **Its bar** is drawn by that film (`WEAPONSTUFF.GFX`, AS3), into a texture from the pool that prompts and containers' rows have theirs from, so that it cannot be told for certain by what is drawn. It comes
   with every change, at a level's start, with a medikit in the hand and after a pause.
 - **Never shown.** At the hardest setting (`*(*0x4024F60 + 0x110) + 0x4C` is 3) the game hides it with the film's `setHudDisabled(true)`: the bar's clip then takes no "visible" from anyone. It says so as
