@@ -314,9 +314,9 @@ public:
             const gr::Vec3 right = gr::cross({0, 1, 0}, level_look);
             const auto side = [&](const gr::Vec3& at) { const gr::Vec3 d = at - eye; return gr::dot(d, right) / std::max(gr::length(d), 0.2f); };
             heard_->on = comfort.creaks;
-            hears(heard_->lever, goes_[0], lever_.moved(), lever_.angle(), shape_.rest, shape_.end, lever_.holder(), side(shape_.hinge), dt);
-            hears(heard_->door, goes_[1], door_.on(), door_.angle(), Swing::kAjar, Swing::kMost, door_.holder(), door_.on() ? side(door_.edge()) : 0, dt);
-            hears(heard_->pump, goes_[2], pump_.moved(), pump_.angle(), 0, kPumpEnd, pump_.holder(), side(pumped_.hinge), dt);
+            goes_[0].frame(heard_->lever, lever_.moved(), lever_.angle(), shape_.rest, shape_.end, lever_.holder(), side(shape_.hinge), dt);
+            goes_[1].frame(heard_->door, door_.on(), door_.angle(), Swing::kAjar, Swing::kMost, door_.holder(), door_.on() ? side(door_.edge()) : 0, dt);
+            goes_[2].frame(heard_->pump, pump_.moved(), pump_.angle(), 0, kPumpEnd, pump_.holder(), side(pumped_.hinge), dt);
         }
         if (const Buzz b = button(level, dt, hand, eye, free, comfort.hand_size); b.hand >= 0 && buzz.hand < 0) buzz = b;
         { // the ladder: blue about the rung that a hand could take, or that would be looked for
@@ -627,17 +627,6 @@ private:
         const bool by_door = door_.ticks() >= 0;
         const float strength = by_door ? door_.strength() : lever_.strength();
         return {by_door ? door_.ticks() : lever_.ticks(), strength, strength > 0.9f ? 0.09f : 0.035f};
-    }
-    // What a hand moves is heard as it goes, and as it comes to its stop, back to its rest, or is taken hold of.
-    struct Going { float angle = 0; int holder = -1; };
-    static void hears(Creak& c, Going& was, bool moves, float angle, float rest, float end, int holder, float side, float dt) {
-        const float step = angle - std::exchange(was.angle, angle), fast = dt > 0 ? std::abs(step) / dt : 0;
-        const bool went = std::abs(step) < Creak::kJump;
-        if (went && step > 0 && angle >= end - 0.002f) c.strikes(std::clamp(fast / 6, 0.25f, 1.0f));
-        else if (went && step < 0 && angle <= rest + 0.002f) c.strikes(std::clamp(fast / 12, 0.1f, 0.4f));
-        else if (const int before = std::exchange(was.holder, holder); holder >= 0 && before < 0) c.strikes(0.8f, true);
-        was.holder = holder;
-        if (moves) c.moves(angle, dt, side); else c.still();
     }
     // The generator nearest to her. The game counts the strokes (tools/recomp/runtime/terminal.c), and what it has counted is what lamps it has lit: so nothing here has to be remembered,
     // whether she walks off or a save is loaded.

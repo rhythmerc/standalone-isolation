@@ -21,3 +21,6 @@
   (https://libjpeg-turbo.org), IJG and BSD 3-clause; **PCRE** (https://www.pcre.org), BSD 3-clause; **libvpx**
   (https://www.webmproject.org), BSD 3-clause and a patent grant: fetched and built by
   `tools/recomp/libraries.sh` for the lifted game on the headset, which was linked with them. None of their code is here.
+- **"Metal Lever 1"** by timgormly (https://freesound.org/people/timgormly/sounds/151271/), CC0 1.0: what levers sound like.
+- **"GOLD TAPE" sound effects** of the USC Cinema and Sunset Editorial collections (https://archive.org/details/GOLD_TAPE_27_Creaks,
+  `GOLD_TAPE_31_Doors`), CC0 1.0: what doors sound like. Which piece is from where: `src/viewer/sounds/README.md`.

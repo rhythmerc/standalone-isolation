@@ -15,7 +15,8 @@ namespace iso {
 
 class HandSounds {
 public:
-    Creak lever{Creak::kLever}, door{Creak::kDoor}, pump{Creak::kPump};
+    static const Creak::Kind kLever, kDoor, kPump; // hand_clips.cpp
+    Creak lever{kLever}, door{kDoor}, pump{kPump};
     std::atomic<bool> on{true};
     static constexpr int kRate = 48000;
 
