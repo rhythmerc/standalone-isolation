@@ -56,8 +56,15 @@ WatchFace::WatchFace(const uint8_t* rgba, uint32_t width, uint32_t height) : pla
 
 int WatchFace::steps(float health) { return std::clamp(int(std::ceil(health * kSteps - 1e-3f)), 0, kSteps); }
 
+std::array<float, 4> WatchFace::heart() {
+    const float left = (kWide - kPitch * kAcross) / 2, top = (kHigh - kPitch * kDown) / 2;
+    const auto u = [&](float dots) { return kLeft + (left + dots * kPitch) / kWide * (kRight - kLeft); };
+    const auto v = [&](float dots) { return kTop + (top + dots * kPitch) / kHigh * (kBottom - kTop); };
+    return {u(1.5f), v(1.5f), u(9.9f), v(8.9f)}; // (and what it casts)
+}
+
 float WatchFace::beat(float health) {
-    constexpr float kFull = 2, kHalf = 1.2f, kFast = 0.6f;
+    constexpr float kFull = 1.2f, kHalf = 0.72f, kFast = 0.36f;
     return health > 0.5f ? kHalf + (kFull - kHalf) * (std::min(health, 1.0f) - 0.5f) / 0.5f : kFast + (kHalf - kFast) * std::clamp((health - kLow) / (0.5f - kLow), 0.0f, 1.0f);
 }
 

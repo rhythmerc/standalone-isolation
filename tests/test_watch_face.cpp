@@ -46,6 +46,20 @@ TEST(watch_face_heart_beats_faster_the_less_health_there_is) {
     CHECK(WatchFace::beat(0) == WatchFace::beat(WatchFace::kLow) && WatchFace::beat(0) > 0.34f); // (under three a second: no flicker)
 }
 
+TEST(watch_face_only_its_heart_changes_as_it_blinks) {
+    const std::vector<uint8_t> gray(16 * 16 * 4, 20);
+    const WatchFace face(gray.data(), 16, 16);
+    const auto with = face.picture(9, true), without = face.picture(9, false);
+    const auto h = WatchFace::heart();
+    int in = 0, out = 0;
+    for (int y = 0; y < WatchFace::kSide; y++) for (int x = 0; x < WatchFace::kSide; x++) {
+        const size_t i = size_t(WatchFace::kSide + y) * WatchFace::kSide + size_t(x);
+        const float u = (float(x) + 0.5f) / WatchFace::kSide, v = (float(y) + 0.5f) / WatchFace::kSide;
+        if (with[i] != without[i]) (u > h[0] && u < h[2] && v > h[1] && v < h[3] ? in : out)++;
+    }
+    CHECK(in > 800 && out == 0);
+}
+
 TEST(watch_face_without_its_heart_keeps_its_bar) {
     for (int y = 0; y < WatchFace::kDown; y++) for (int x = 0; x < WatchFace::kAcross; x++) CHECK(WatchFace::dot(x, y, 9, false) == (x >= 9 && WatchFace::dot(x, y, 9)));
 }

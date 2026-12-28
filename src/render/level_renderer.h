@@ -131,7 +131,7 @@ public:
     const HandRig& hand_rig() const { return rig_; }
     bool own_hands = true; // else the hands the game itself shows of her are drawn with own_body
     float health = 1; // hers, 0..1: on her watch
-    float watch_beat = -1; // for a picture of its heart at that moment of a beat, 0..1
+    float watch_beat = -1, watch_frame = 0; // for a picture of its heart at that moment of a beat, 0..1; and so far on with each frame drawn
     bool scene_hands = false; // a scene has her: her hands are on her arms, as the game moves them, not the player's
     // A thing of the level's drawn elsewhere than the game has it, and how opaque (0: not at all); by its placement. The game's is not shown.
     struct Elsewhere { int place = -1; float rows[12]; float opacity = 1; bool glows = false, carried = false, worn = false, cued = false, keeps = false, calls = false, tells = false; }; // (cued: blue and from afar, by Look::cue and cue_at; glows: blue, as something to be taken; keeps: in the other colour, what goes into her pockets; calls: in that one, by Look::calls, as it lies there; tells: faintly so, in the hand; carried: by the hand that has the torch; worn: on her head, and no lamp has its shadow)
@@ -477,14 +477,19 @@ private:
     std::vector<int> taken_;            // of places_: elsewhere's
     // Her watch's dials: the mesh of both, whose picture is ours.
     void find_watch(const Level& level, std::vector<Mesh>& meshes);
+    void beat_watch();
     void draw_watch(SDL_GPUCommandBuffer* cmd);
     std::unique_ptr<WatchFace> watch_;
     SDL_GPUTexture* watch_pictures_[2] = {}; // without the heart, and with it: it blinks by the one or the other being drawn
     double watch_at_ = 0; // beats
     Uint64 watch_last_ = 0;
+    bool watch_heart_ = true;
+    float watch_new_ = 0; // as a mover's `through`: how much of the new frame the smoothing over time wants there, as the picture is another than in the last
     SDL_GPUTransferBuffer* watch_staging_ = nullptr;
     int watch_shows_ = -2; // steps of the bar, as WatchFace::picture has it; -2: nothing yet
     std::set<int> watch_materials_, watch_surfaces_;
+    std::map<int, int> watch_hearts_; // a mesh of the dials -> one of only what the heart covers, a hair before it
+    bool watch_whole_ = false;        // more than the heart is another than in the last frame
     std::vector<int> figure_surfaces_;  // by renderable: a character's surface, or -1
     std::unordered_map<uint64_t, Figure> figures_;
     std::vector<float> posed_, posed_before_; // the frame's bones, 12 numbers each; the last one's drawn

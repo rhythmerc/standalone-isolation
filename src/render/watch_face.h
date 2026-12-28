@@ -23,6 +23,8 @@ public:
     // How many of the bar's steps are there: none only if she has nothing left.
     static int steps(float health);
     static bool dot(int x, int y, int steps, bool heart = true);
+    // Where the heart is in a dial's picture, with half a dot about it: left, top, right, bottom, as shares of it.
+    static std::array<float, 4> heart();
     // How long the heart takes to blink once, seconds: slow at full health, faster half way, the fastest when it is low.
     static float beat(float health);
     // Its texels, kSide x 2 kSide (red in the lowest byte): colors as their roots, in alpha the share of the light behind. steps below 0: the game's own picture.

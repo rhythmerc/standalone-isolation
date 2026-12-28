@@ -157,6 +157,7 @@ SDL_GPUTexture* LevelRenderer::texture(gr::Uploader& up, const TexturePack& pack
 void LevelRenderer::find_watch(const Level& level, std::vector<Mesh>& meshes) {
     const Texture* picture = nullptr;
     std::set<int> done;
+    std::vector<std::pair<int, Mesh>> hearts;
     for (const Renderable& r : level.renderables) {
         if (r.model_source || r.material_source || r.model < 0 || r.material < 0) continue;
         const Submesh& s = level.submeshes[size_t(r.model)];
@@ -177,8 +178,29 @@ void LevelRenderer::find_watch(const Level& level, std::vector<Mesh>& meshes) {
         }
         float low = 1e9f, high = -1e9f;
         for (size_t v = 0; v < m.uvs.size(); v++) low = std::min(low, gr::dot(at(v), down)), high = std::max(high, gr::dot(at(v), down));
+        float most = 0;
+        std::array<size_t, 3> plate{}; // the lower dial's greatest triangle: where a place in the picture is
+        for (size_t i = 0; i + 2 < m.indices.size(); i += 3) {
+            const size_t a = m.indices[i], b = m.indices[i + 1], c = m.indices[i + 2];
+            const float turn = std::abs((m.uvs[b][0] - m.uvs[a][0]) * (m.uvs[c][1] - m.uvs[a][1]) - (m.uvs[c][0] - m.uvs[a][0]) * (m.uvs[b][1] - m.uvs[a][1]));
+            if (turn > most && std::min({gr::dot(at(a), down), gr::dot(at(b), down), gr::dot(at(c), down)}) > (low + high) / 2) most = turn, plate = {a, b, c};
+        }
+        if (const auto [a, b, c] = plate; most > 0.01f && m.bones.size() == m.uvs.size()) {
+            const auto h = WatchFace::heart();
+            const float u1 = m.uvs[b][0] - m.uvs[a][0], v1 = m.uvs[b][1] - m.uvs[a][1], u2 = m.uvs[c][0] - m.uvs[a][0], v2 = m.uvs[c][1] - m.uvs[a][1], turn = u1 * v2 - u2 * v1;
+            Mesh heart;
+            for (int k = 0; k < 4; k++) {
+                const float u = h[k & 1 ? 2 : 0] - m.uvs[a][0], v = h[k & 2 ? 3 : 1] - m.uvs[a][1];
+                const gr::Vec3 p = at(a) + (at(b) - at(a)) * ((u * v2 - u2 * v) / turn) + (at(c) - at(a)) * ((u1 * v - u * v1) / turn) + gr::Vec3{m.normals[a][0], m.normals[a][1], m.normals[a][2]} * 0.0003f;
+                heart.positions.push_back({p.x, p.y, p.z}), heart.normals.push_back(m.normals[a]), heart.uvs.push_back({0, 0}), heart.sides.push_back(1);
+                heart.bones.push_back(m.bones[a]), heart.weights.push_back(m.weights[a]);
+            }
+            heart.indices = {0, 1, 2, 2, 1, 3, 0, 2, 1, 2, 3, 1};
+            hearts.emplace_back(r.model, std::move(heart));
+        }
         for (size_t v = 0; v < m.uvs.size(); v++) m.uvs[v][1] = (std::clamp(m.uvs[v][1], 0.004f, 0.996f) + (gr::dot(at(v), down) > (low + high) / 2 ? 1 : 0)) / 2;
     }
+    for (auto& [of, heart] : hearts) watch_hearts_[of] = int(meshes.size()), meshes.push_back(std::move(heart));
     if (!picture) return;
     const Pixels px = decode_top(own_, *picture);
     if (px.rgba.empty()) { watch_materials_.clear(); return; }
@@ -197,14 +219,25 @@ void LevelRenderer::find_watch(const Level& level, std::vector<Mesh>& meshes) {
     if (!watch_pictures_[0] || !watch_pictures_[1] || !watch_staging_) fail("the watch's pictures");
 }
 
+// Whether her heart is there on it now. The smoothing over time would leave it pale all the time, blinking as fast as it may: so as the picture changes, it is to take it as new.
+void LevelRenderer::beat_watch() {
+    watch_new_ = 0;
+    if (!watch_pictures_[1] || !effects.watch) return;
+    const Uint64 now = SDL_GetTicksNS();
+    watch_at_ += watch_last_ ? std::min(double(now - watch_last_) * 1e-9, 0.25) / double(WatchFace::beat(health)) : 0, watch_last_ = now;
+    if (watch_beat >= 0) watch_beat = std::fmod(watch_beat + watch_frame, 1.0f);
+    const double at_beat = watch_beat >= 0 ? double(watch_beat) : watch_at_ - std::floor(watch_at_);
+    const bool heart = at_beat < double(WatchFace::kThere);
+    watch_whole_ = WatchFace::steps(health) != watch_shows_;
+    if (heart != watch_heart_ || watch_whole_) watch_new_ = 1;
+    watch_heart_ = heart;
+}
+
 // The pictures are made anew only as the bar goes a step up or down.
 void LevelRenderer::draw_watch(SDL_GPUCommandBuffer* cmd) {
     const int steps = effects.watch ? WatchFace::steps(health) : -1;
     if (!watch_pictures_[1]) return;
-    const Uint64 now = SDL_GetTicksNS();
-    watch_at_ += watch_last_ ? std::min(double(now - watch_last_) * 1e-9, 0.25) / double(WatchFace::beat(health)) : 0, watch_last_ = now;
-    const double at_beat = watch_beat >= 0 ? double(watch_beat) : watch_at_ - std::floor(watch_at_);
-    for (const int s : watch_surfaces_) surfaces_[size_t(s)].textures[0] = watch_pictures_[at_beat < double(WatchFace::kThere)];
+    for (const int s : watch_surfaces_) surfaces_[size_t(s)].textures[0] = watch_pictures_[watch_heart_];
     if (steps == watch_shows_) return;
     auto* const to = static_cast<Uint8*>(SDL_MapGPUTransferBuffer(gpu_.device(), watch_staging_, true));
     if (!to) return;
@@ -2260,6 +2293,7 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
     }
     elsewhere_before_ = std::move(went);
     const Uint32 figures_from = at;
+    beat_watch();
     // Her hands: the bones for them after the game's own. Of the two sets the game has of them, the one it would show.
     posed_.resize(game_bones_);
     const Uint32 hand_bones = Uint32(game_bones_ / 12);
@@ -2314,7 +2348,13 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
             if (hand && ghost_bones_ && surfaces_[size_t(surface)].kind != Blended) ghost_shapes_.push_back(geometry);
             drawn_.push_back({geometry, surface, at++, 1, distance, true});
             const Mover went{{float(first_bone)}, {float(kMostBones + (then ? before->second : 0))}, surfaces_[size_t(surface)].kind == Blended ? 1.0f : 0.0f};
-            if (moves)
+            if (watch_new_ > 0 && watch_surfaces_.contains(surface)) {
+                // (Of the heart alone: as new it is drawn without what smooths its edges, and all of the dial would twitch.)
+                const auto heart = watch_hearts_.find(geometry);
+                const bool whole = watch_whole_ || heart == watch_hearts_.end();
+                if (Mover* m = mover(whole ? geometry : heart->second, true)) *m = went, m->through = -watch_new_, m->was[0] = moves ? went.was[0] : went.now[0];
+                if (!whole && moves) if (Mover* m = mover(geometry, true)) *m = went;
+            } else if (moves)
                 for (const int g : {geometry, cut == cut_of_.end() ? -1 : cut->second[1]}) // (the hollow of her wrist goes along)
                     if (Mover* m = g < 0 ? nullptr : mover(g, true)) *m = went;
         }
