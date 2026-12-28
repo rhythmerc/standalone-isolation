@@ -228,7 +228,7 @@ A lever's bar shines blue all the while it can be used (see What has to be found
 the hand is seen round the bar wherever the real one is. Let go of early it goes back by itself. 43 degrees before its end it is pulled, and goes the rest alone, as a wrist does not: the hand feels it, and the game is told that the thing was used (`src/viewer/lever.h`).
 A hand feels it, too, as it comes within reach of a lever or a door, as it takes hold, every 15 degrees, and at a door's stop. And it is heard, by recordings that are played
 as it goes (`src/viewer/creak.h`; where they are from: `src/viewer/sounds/README.md`; the game's own for its animation of the same are whole ones, a second and more long, and did not go with a hand): nothing is heard
-while nothing moves, and the faster the louder and a little higher. A lever is one short recording: its middle goes on by grains for as long as it moves, its end is the blow at the lever's; the generator's bar is the same, lower. A
+while nothing moves, and the faster the louder and a little higher. A lever is one short recording: its middle goes on by grains for as long as it moves, its end is the blow at the lever's; the generator's bar is the same, lower. Each clicks as a hand takes it. A
 locker's door runs through longer ones, another for each move, and strikes its stop as hard as it was thrown. Sounds made by calculation came first and were far off. They go to a stream of the viewer's own beside the game's sound
 (`hand_sounds.h`), so the game's volume settings do not reach them yet. "Creaks" on the panel's page Hands, `--no-creaks`.
 

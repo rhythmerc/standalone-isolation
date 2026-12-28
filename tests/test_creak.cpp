@@ -68,17 +68,13 @@ TEST(creak_strikes_once) {
     for (int k = 0; k < 7; k++) std::fill(later.begin(), later.end(), 0.0f), c.add(later.data(), 4800, kRate);
     CHECK(loud(first) > 0.05f);
     CHECK(loud(later) == 0);
-    Creak bare(HandSounds::kLever); // (a lever's recording has nothing for a hand that takes it: a door's has)
-    std::vector<float> none(4800 * 2);
-    bare.strikes(1, true), bare.add(none.data(), 4800, kRate);
-    CHECK(loud(none) == 0);
-    Creak soft(HandSounds::kDoor);
-    std::vector<float> tap(4800 * 2);
-    std::vector<float> blow(4800 * 2);
-    Creak hard(HandSounds::kDoor);
-    hard.strikes(1), hard.add(blow.data(), 4800, kRate);
-    soft.strikes(1, true), soft.add(tap.data(), 4800, kRate);
-    CHECK(loud(tap) > 0.002f && loud(tap) < loud(blow));
+    for (const auto& kind : {HandSounds::kLever, HandSounds::kDoor, HandSounds::kPump}) { // (a hand that takes it is heard, but less)
+        Creak soft(kind), hard(kind);
+        std::vector<float> tap(4800 * 2), blow(4800 * 2);
+        hard.strikes(1), hard.add(blow.data(), 4800, kRate);
+        soft.strikes(1, true), soft.add(tap.data(), 4800, kRate);
+        CHECK(loud(tap) > 0.002f && loud(tap) < loud(blow));
+    }
 }
 
 TEST(creak_goes_on_for_as_long_as_the_hand) { // longer than any one recording, and with no gap where one goes over into the next
