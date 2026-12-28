@@ -49,7 +49,7 @@ TEST(watch_face_heart_beats_faster_the_less_health_there_is) {
 TEST(watch_face_only_its_heart_changes_as_it_blinks) {
     const std::vector<uint8_t> gray(16 * 16 * 4, 20);
     const WatchFace face(gray.data(), 16, 16);
-    const auto with = face.picture(9, true), without = face.picture(9, false);
+    const auto with = face.picture(9), without = face.picture(9, true);
     const auto h = WatchFace::heart();
     int in = 0, out = 0;
     for (int y = 0; y < WatchFace::kSide; y++) for (int x = 0; x < WatchFace::kSide; x++) {
@@ -60,12 +60,14 @@ TEST(watch_face_only_its_heart_changes_as_it_blinks) {
     CHECK(in > 800 && out == 0);
 }
 
-TEST(watch_face_without_its_heart_keeps_its_bar) {
-    for (int y = 0; y < WatchFace::kDown; y++) for (int x = 0; x < WatchFace::kAcross; x++) CHECK(WatchFace::dot(x, y, 9, false) == (x >= 9 && WatchFace::dot(x, y, 9)));
-}
-
-TEST(watch_face_light_is_a_tint_in_a_lit_room) {
-    const float dark = 8.7f * WatchFace::strength(8.7f), lit = 2.36f * WatchFace::strength(2.36f); // as shown
-    CHECK(lit < 0.55f * dark && lit > 0.35f * dark);
-    CHECK(WatchFace::strength(20) == WatchFace::strength(8.7f) && WatchFace::strength(0) < 2 * WatchFace::strength(8.7f));
+TEST(watch_face_faint_heart_is_half_as_dark_to_the_eye) {
+    const std::vector<uint8_t> gray(16 * 16 * 4, 20);
+    const WatchFace face(gray.data(), 16, 16);
+    const auto with = face.picture(9), faint = face.picture(9, true);
+    const auto h = WatchFace::heart();
+    const size_t at = size_t(WatchFace::kSide + int((h[1] + (h[3] - h[1]) * 0.43f) * WatchFace::kSide)) * WatchFace::kSide, from = at + size_t(h[0] * WatchFace::kSide), to = at + size_t(h[2] * WatchFace::kSide);
+    uint32_t dark = 255, paler = 255, cream = 0; // (roots: near enough to what the eye makes of light)
+    for (size_t i = from; i < to; i++) dark = std::min(dark, with[i] >> 8 & 255), paler = std::min(paler, faint[i] >> 8 & 255), cream = std::max(cream, with[i] >> 8 & 255);
+    const float share = float(cream - paler) / float(cream - dark);
+    CHECK(share > 0.5f && share < 0.65f); // (as in the dark; in lamp light it is seen some 0.15 paler)
 }

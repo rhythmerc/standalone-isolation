@@ -480,7 +480,7 @@ private:
     void beat_watch();
     void draw_watch(SDL_GPUCommandBuffer* cmd);
     std::unique_ptr<WatchFace> watch_;
-    SDL_GPUTexture* watch_pictures_[2] = {}; // without the heart, and with it: it blinks by the one or the other being drawn
+    SDL_GPUTexture* watch_pictures_[2] = {}; // with the heart faint, and all there: it blinks by the one or the other being drawn
     double watch_at_ = 0; // beats
     Uint64 watch_last_ = 0;
     bool watch_heart_ = true;

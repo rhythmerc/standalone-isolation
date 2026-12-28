@@ -219,7 +219,7 @@ void LevelRenderer::find_watch(const Level& level, std::vector<Mesh>& meshes) {
     if (!watch_pictures_[0] || !watch_pictures_[1] || !watch_staging_) fail("the watch's pictures");
 }
 
-// Whether her heart is there on it now. The smoothing over time would leave it pale all the time, blinking as fast as it may: so as the picture changes, it is to take it as new.
+// Whether her heart is all there on it now, or faint. The smoothing over time would leave it in between all the time, blinking as fast as it may: so as the picture changes, it is to take it as new.
 void LevelRenderer::beat_watch() {
     watch_new_ = 0;
     if (!watch_pictures_[1] || !effects.watch) return;
@@ -246,7 +246,7 @@ void LevelRenderer::draw_watch(SDL_GPUCommandBuffer* cmd) {
     std::vector<SDL_GPUTextureRegion> regions;
     Uint32 at = 0;
     for (const bool heart : {false, true}) {
-        std::vector<Uint32> level = watch_->picture(steps, heart);
+        std::vector<Uint32> level = watch_->picture(steps, !heart);
         for (Uint32 w = WatchFace::kSide, h = 2 * WatchFace::kSide, k = 0; ; k++) {
             std::memcpy(to + at, level.data(), size_t(w) * h * 4);
             SDL_GPUTextureTransferInfo part{};

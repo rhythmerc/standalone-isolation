@@ -22,14 +22,14 @@ float share(float a, float b, int cell) {
 
 struct Ink { float on, all; }; // of a square about a place, how much is under dots that show, and under any
 
-Ink ink(float x, float y, float half, int steps, bool heart) {
+Ink ink(float x, float y, float half, int steps, bool faint) {
     x -= (kWide - kPitch * WatchFace::kAcross) / 2, y -= (kHigh - kPitch * WatchFace::kDown) / 2;
     Ink out{};
     const int i0 = int(std::floor((x - half) / kPitch)), i1 = int(std::floor((x + half) / kPitch)), j0 = int(std::floor((y - half) / kPitch)), j1 = int(std::floor((y + half) / kPitch));
     for (int j = std::max(j0, 0); j <= std::min(j1, WatchFace::kDown - 1); j++) for (int i = std::max(i0, 0); i <= std::min(i1, WatchFace::kAcross - 1); i++) {
         const float much = share(x - half, x + half, i) * share(y - half, y + half, j);
         out.all += much;
-        if (WatchFace::dot(i, j, steps, heart)) out.on += much;
+        if (WatchFace::dot(i, j, steps)) out.on += faint && WatchFace::of_heart(i) ? much * WatchFace::kFaint : much;
     }
     return out;
 }
@@ -68,15 +68,15 @@ float WatchFace::beat(float health) {
     return health > 0.5f ? kHalf + (kFull - kHalf) * (std::min(health, 1.0f) - 0.5f) / 0.5f : kFast + (kHalf - kFast) * std::clamp((health - kLow) / (0.5f - kLow), 0.0f, 1.0f);
 }
 
-bool WatchFace::dot(int x, int y, int steps, bool shown) {
+bool WatchFace::dot(int x, int y, int steps) {
     static constexpr const char* kHeart[] = {".XX.XX.", "XXXXXXX", "XXXXXXX", ".XXXXX.", "..XXX..", "...X..."};
     const int row = y - 2, heart = x - 2, bar = x - 11;
     if (row < 0 || row > 5) return false;
-    if (heart >= 0 && heart < 7) return shown && kHeart[row][heart] == 'X';
+    if (heart >= 0 && heart < 7) return kHeart[row][heart] == 'X';
     return bar >= 0 && bar < kSteps && (row == 5 || (row < 4 && bar < steps));
 }
 
-std::vector<uint32_t> WatchFace::picture(int steps, bool heart) const {
+std::vector<uint32_t> WatchFace::picture(int steps, bool faint) const {
     std::vector<uint32_t> out(plain_);
     out.insert(out.end(), plain_.begin(), plain_.end());
     if (steps < 0) return out;
@@ -92,7 +92,7 @@ std::vector<uint32_t> WatchFace::picture(int steps, bool heart) const {
         }
         // (The frame's shade on it, and what its dots cast on the cream behind them.)
         const float shade = (smooth(0, 0.75f, my) * 0.35f + 0.65f) * (smooth(0, 0.45f, mx) * 0.2f + 0.8f);
-        const Ink here = dial ? ink(mx, my, kTexel / 2, steps, heart) : Ink{}, cast = dial ? ink(mx - 0.17f, my - 0.22f, kTexel / 2 + 0.11f, steps, heart) : Ink{};
+        const Ink here = dial ? ink(mx, my, kTexel / 2, steps, faint) : Ink{}, cast = dial ? ink(mx - 0.17f, my - 0.22f, kTexel / 2 + 0.11f, steps, faint) : Ink{};
         const float cover = 0.055f * here.all + (1 - 0.055f * here.all) * 0.94f * here.on;
         float color[3];
         for (int k = 0; k < 3; k++) color[k] = kCream[k] * shade * (1 - 0.42f * cast.on) * (1 - cover) + kInk[k] * cover;

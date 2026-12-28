@@ -544,12 +544,12 @@ the visor and the particles, over everything solid and out of the smoothing over
   as the level loads, its texture coordinates are moved to the one half or the other.
 - **The light behind** is the picture's alpha and what the material gives by itself: no shader knows of it, and nothing more is drawn than before. Green from 85 %, yellow at half, red from 25 %
   down. As a real one it is on all the time: the exposure makes it fill the screen in the dark and only tint it in a lit room.
-- **The heart blinks**: once in 1.2 s at full health, in 0.72 s at half, in 0.36 s from 25 % down, and in between by how much there is. There are two pictures, with it and without, and the one or the
-  other is drawn. (At first the red light flashed instead: in a lit room that was hardly to be seen. The ink is.) The smoothing over time would show it pale
+- **The heart blinks**, to half as dark and back: once in 1.2 s at full health, in 0.72 s at half, in 0.36 s from 25 % down, and in between by how much there is. There are two pictures, with it and with it faint, and the one or the
+  other is drawn. (At first the red light flashed instead: in a lit room that was hardly to be seen. The ink is.) The smoothing over time would show it in between
   all the time at the fastest, and no blink: as it changes, what it covers is told as a mover that is new, as a terminal's screen is while its film changes (a small mesh of its own, or all of the
   dial would twitch).
 - **The upper dial** is a blank cream one for now.
-- `--no-watch`, and "Her watch" on the panel's page Hands: the dials as the game has them. For a look at it: `--hands --try-hands 0,0,0,40,2 --health 0.2,0.3` (how much, at which moment of the heart's beat, 0..1; it is gone from 0.65 on; a third number: so much on with each frame),
+- `--no-watch`, and "Her watch" on the panel's page Hands: the dials as the game has them. For a look at it: `--hands --try-hands 0,0,0,40,2 --health 0.2,0.3` (how much, at which moment of the heart's beat, 0..1; it is faint from 0.65 on; a third number: so much on with each frame),
   and the order `watch SECONDS` in a running game.
 - **Differs on purpose**: in the game her watch shows nothing, and her health is a bar on the screen (hidden here: docs/SCENE.md, "Her health").
 
