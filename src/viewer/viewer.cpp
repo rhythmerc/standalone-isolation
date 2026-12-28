@@ -1110,7 +1110,7 @@ int run_headset(Options& o) {
                 temporal->restart();
             }
             const Uint64 began = SDL_GetTicksNS();
-            if (level) level->follow(s.frame, s.lists());
+            if (level) level->follow(s.frame, s.lists()), level->tell_time();
             worn.clear();
             if (level) for (const int place : level->helmets({game_eye[0], game_eye[1], game_eye[2]})) { // what is on her head: where it is before the game's eye
                 gr::Mat4 view, at;

@@ -23,6 +23,7 @@
 #include "render/shaders/spirv/movers_vert_multiview.h"
 #include "render/shaders/spirv/movers_vert_skinned.h"
 #include "render/shaders/spirv/movers_vert_skinned_multiview.h"
+#include "render/watch.h"
 
 #include <algorithm>
 #include <bit>
@@ -489,6 +490,16 @@ LevelRenderer::LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& f
             cut_of_[int(i)] = {int(i), int(meshes.size())};
             meshes.push_back(std::move(closing));
         }
+        for (const int k : skinned) { // the windows of her watch, over the dials'
+            const Renderable& r = level.renderables[size_t(k)];
+            const TextureRef* const t = watch_of_.contains(r.model) || !hers(size_t(r.model)) ? nullptr : mats.texture(size_t(r.material), 3);
+            const TexturePack* const pack = !t ? nullptr : t->source ? &shared_ : &own_;
+            if (!pack || t->index < 0 || size_t(t->index) >= pack->textures.size() || !pack->textures[size_t(t->index)].name.ends_with("watch[d].tga")) continue;
+            Mesh windows = watch::windows(meshes[size_t(r.model)]);
+            if (windows.indices.empty()) continue;
+            watch_of_[r.model] = int(meshes.size());
+            meshes.push_back(std::move(windows));
+        }
     }
     // The buttons for a finger: what moves of each is cut out of its model, to be a part of its own.
     std::map<int, std::pair<int, const ButtonShape*>> cut_buttons; // a mesh -> what was cut out of it
@@ -636,6 +647,19 @@ LevelRenderer::LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& f
             std::fill_n(black.tint, 3, 0.0f), std::fill_n(black.shine, 4, 0.0f), std::fill_n(black.emission, 4, 0.0f), std::fill_n(black.flags, 4, 0u);
             black.kind = Solid, black.two_sided = true;
             black_ = int(surfaces_.size()), surfaces_.push_back(black);
+        }
+        if (skin_ && !watch_of_.empty()) {
+            const std::time_t now = std::time(nullptr);
+            watch_pieces_ = watch::pieces();
+            const std::vector<uint32_t> shown = watch::picture(watch_pieces_, watch::times(now));
+            if (!(watch_picture_ = up.texture_rgba(Uint32(watch::kWidth), Uint32(watch::kHeight * 2), shown.data(), true))) fail("her watch");
+            textures_.push_back(watch_picture_), watch_minute_ = now / 60;
+            Surface lit{};
+            std::fill_n(lit.tint, 4, 1.0f), std::fill_n(lit.numbers, 4, 1.0f), std::fill_n(lit.emission, 3, watch::kGlow);
+            lit.flags[0] = Emissive | Dielectric, lit.kind = Solid, lit.two_sided = true;
+            std::fill_n(lit.textures, std::size(lit.textures), gpu_.white_texture());
+            lit.textures[0] = watch_picture_, lit.textures[1] = flat_;
+            watch_surface_ = int(surfaces_.size()), surfaces_.push_back(lit);
         }
     }
     if (parts_.empty()) throw std::runtime_error("a level with nothing to draw");
@@ -1216,6 +1240,16 @@ void LevelRenderer::film(int source, int index, int width, int height, const uin
         held_[at] = f.shown = now;
     }
     if (!rgba) films_.erase(playing);
+}
+
+void LevelRenderer::tell_time() {
+    const std::time_t now = std::time(nullptr);
+    if (watch_surface_ < 0 || now / 60 == watch_minute_) return;
+    watch_minute_ = now / 60;
+    const std::vector<uint32_t> shown = watch::picture(watch_pieces_, watch::times(now));
+    gr::Uploader up(gpu_.device());
+    up.update_rgba(watch_picture_, Uint32(watch::kWidth), Uint32(watch::kHeight * 2), shown.data(), true, true);
+    if (!up.submit()) fail("upload");
 }
 
 constexpr float kInHelmet = 0.4f; // how much of the light that goes round gets to the inside of a helmet that is worn: by eye, against the original, which darkens what lies deep
@@ -1981,17 +2015,19 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
             Instance& i = out[at];
             std::memset(i.rows, 0, sizeof i.rows);
             i.rows[0] = float(first_bone);
-            i.room = -1;
+            i.room = -1, i.emits = 0; // (as its material says: else what was here before, a lamp's that flickers)
             i.lightmap = around;
             set_constants(i, o.constants);
             const int surface = figure_surfaces_[size_t(p.renderable)];
             const auto cut = hand ? cut_of_.find(p.geometry) : cut_of_.end();
             const int geometry = cut == cut_of_.end() ? p.geometry : cut->second[0];
             if (cut != cut_of_.end()) drawn_.push_back({cut->second[1], black_, at, 1, distance, true});
+            const auto windows = watch_surface_ < 0 ? watch_of_.end() : watch_of_.find(p.geometry);
+            if (windows != watch_of_.end()) drawn_.push_back({windows->second, watch_surface_, at, 1, distance, true});
             drawn_.push_back({geometry, surface, at++, 1, distance, true});
             const Mover went{{float(first_bone)}, {float(kMostBones + (then ? before->second : 0))}, surfaces_[size_t(surface)].kind == Blended ? 1.0f : 0.0f};
             if (moves)
-                for (const int g : {geometry, cut == cut_of_.end() ? -1 : cut->second[1]}) // (the hollow of her wrist goes along)
+                for (const int g : {geometry, cut == cut_of_.end() ? -1 : cut->second[1], windows == watch_of_.end() ? -1 : windows->second}) // (the hollow of her wrist goes along, and what her watch shows)
                     if (Mover* m = g < 0 ? nullptr : mover(g, true)) *m = went;
         }
     }

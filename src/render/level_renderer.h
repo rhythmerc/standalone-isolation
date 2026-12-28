@@ -18,6 +18,7 @@
 #include "render/shadow_maps.h"
 #include "scene/live.h"
 
+#include <ctime>
 #include <tuple>
 #include <string>
 #include <set>
@@ -75,6 +76,8 @@ public:
     bool count_missing = false;
     // What a film shows, in place of a texture (TextureRef's source and index); without pixels: the texture's own picture again.
     void film(int source, int index, int width, int height, const uint8_t* rgba);
+    // Her watch: the time it is (a new picture once a minute).
+    void tell_time();
     const LiveStats& live_stats() const { return live_stats_; }
 
     // Before the pass: what the views see, its instances uploaded.
@@ -367,6 +370,11 @@ private:
     HandRig rig_;
     std::map<int, std::array<int, 2>> cut_of_; // her arms' geometry -> the same cut behind the wrist, and what closes that
     int black_ = -1;                    // a surface with no light on it
+    std::unordered_map<int, int> watch_of_; // her watch's dials -> their windows (render/watch.h)
+    int watch_surface_ = -1;            // what is in them
+    std::vector<uint32_t> watch_pieces_; // and what that is put together from
+    std::time_t watch_minute_ = 0;      // since 1970: the one they show
+    SDL_GPUTexture* watch_picture_ = nullptr;
     std::vector<char> of_hands_;        // by submesh: a character's hands, or what is on them
     std::vector<CardSlot> card_slots_;
     std::vector<bool> of_phone_; // by placement: a part of an emergency phone, or of a lever: what a hand is for
