@@ -44,6 +44,8 @@ struct TemporalOptions {
     int sparks = 1;
     bool mixed = true;    // and mixed with it as light, as in the game; else as the display has both
     bool corners = false; // enlarging: nine of the frame's samples for each pixel, not five
+    // Contact shade: the dark where things stand on or close to others, from the frame's depths (contact.frag). How strong, 0: none, and no pass for it; and how far it reaches, metres.
+    float contact = 0, contact_reach = 0.12f;
     bool sharp = true;    // the history read with a Catmull-Rom filter, else bilinear
 };
 
@@ -51,7 +53,7 @@ class Temporal {
 public:
     static constexpr SDL_GPUTextureFormat kColor = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT; // linear color; the depth in alpha
     // `target`: the format resolve() writes, `srgb`: it encodes sRGB itself. `views`: 2 for both eyes in a pass.
-    Temporal(gr::GpuContext& gpu, SDL_GPUTextureFormat target, bool srgb, int views, int width, int height, bool whole_movement = false, bool foveated = false); // (else the pictures of what moved are half as large, a side)
+    Temporal(gr::GpuContext& gpu, SDL_GPUTextureFormat target, bool srgb, int views, int width, int height, bool whole_movement = false, bool foveated = false, bool contact = false); // (whole_movement: else the pictures of what moved are half as large, a side; contact: TemporalOptions::contact may be asked for)
     ~Temporal();
     Temporal(const Temporal&) = delete;
     Temporal& operator=(const Temporal&) = delete;
@@ -91,10 +93,10 @@ private:
     gr::GpuContext& gpu_;
     SDL_GPUTextureFormat target_;
     bool srgb_;
-    bool foveated_ = false;
+    bool foveated_ = false, contacts_ = false;
     int views_, w_, h_, last_ = 0, moved_by_ = 2;
     int part_w_, part_h_, shown_w_, shown_h_, before_w_, before_h_; // drawn, shown, and shown by the last frame
-    SDL_GPUGraphicsPipeline *pipeline_[2][3] = {}, *history_alone_[3] = {}; // (the first by whether a density map is used; as large as drawn; enlarged; enlarged of nine samples)
+    SDL_GPUGraphicsPipeline *pipeline_[2][2][3] = {}, *history_alone_[2][3] = {}; // (the first by whether they lay the contact shade on, then by whether a density map is used; as large as drawn; enlarged; enlarged of nine samples)
     SDL_GPUGraphicsPipeline *sharpen_ = nullptr, *motion_ = nullptr;
     SDL_GPUSampler *point_ = nullptr, *linear_ = nullptr;
     SDL_GPUTexture *color_ = nullptr, *history_[2] = {};
@@ -102,8 +104,14 @@ private:
     // Particles drawn smaller: their picture, made when it is first wanted, what fills its depths, and what adds it to a sharpened target.
     SDL_GPUTexture *small_ = nullptr, *small_depth_ = nullptr, *small_depths_ = nullptr, *haze_ = nullptr, *laid_ = nullptr; // laid_: the frame with smoke and fog on it (smoke_first). // haze_: fog and beams alone; (the last: the frame's depths to read, TemporalOptions::small_depths)
     SDL_GPUGraphicsPipeline *small_depths_fill_ = nullptr, *small_lay_ = nullptr; // (small_lay_: small_fill_, for depths that are read after it)
-    SDL_GPUGraphicsPipeline *small_fill_ = nullptr, *small_add_ = nullptr, *lay_ = nullptr, *with_small_[2][3] = {}; // (as pipeline_, adding it)
+    SDL_GPUGraphicsPipeline *small_fill_ = nullptr, *small_add_ = nullptr, *lay_ = nullptr, *with_small_[2][2][3] = {}; // (as pipeline_, adding it)
     int small_w_ = 0, small_h_ = 0;
+    // The contact shade's picture, half as large as the frame a side: made when it is first wanted.
+    SDL_GPUTexture* contact_ = nullptr;
+    SDL_GPUGraphicsPipeline* contact_pipeline_ = nullptr;
+    void make_contact();
+    unsigned contact_pixel() const { return (step_ >> 1 & 1) | ((step_ ^ step_ >> 3) & 1) << 1; } // of the four that a texel of it stands for, the one looked at in this frame
+    void shade_contact(SDL_GPUCommandBuffer* cmd, const Views& views, const TemporalOptions& options);
     void make_small(float share);
     float moved_size_[4] = {}; // of the part drawn, and one over all; 0: nothing moved
     float moved_before_[4] = {}; // and the last frame's

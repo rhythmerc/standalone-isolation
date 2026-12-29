@@ -46,6 +46,7 @@ struct Display {
     int sparks = 1;                  // TemporalOptions::sparks
     bool fog_first = true;           // fog and beams go into the frame before it is smoothed over time (TemporalOptions::fog_first)
     bool smoke_first = true;         // and smoke (TemporalOptions::smoke_first)
+    float contact = 0, contact_reach = 0.12f; // TemporalOptions::contact
     int depths = 1;                  // and where they find what is behind them (TemporalOptions::depths)
     ShadowOptions shadows;           // the lamps' and the torch's
     bool torch = false;              // the player's torch lit in the right hand, until the game's own is there

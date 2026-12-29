@@ -17,6 +17,15 @@ layout(set = 2, binding = 4) uniform highp sampler2DArray u_added;
 layout(set = 2, binding = 5) uniform highp sampler2DArray u_depths; // the depth the frame has at each of its texels' middles (particles_under.frag, DEPTHS), if `added.w`
 layout(set = 2, binding = 6) uniform highp sampler2DArray u_haze; // fog and beams of light alone, as large as u_added
 #endif
+#ifdef ADDED
+layout(set = 2, binding = 7) uniform mediump sampler2DArray u_contact;
+#else
+layout(set = 2, binding = 4) uniform mediump sampler2DArray u_contact; // how much light gets into corners (contact.frag), if `haze.w`
+#endif
+#include "contact.glsl"
+#ifndef CONTACT
+layout(constant_id = 0) const uint CONTACT = 0u; // (set as the pipeline is made: without it, nothing of it is in there)
+#endif
 #include "movers.glsl"
 
 layout(set = 3, binding = 0) uniform Temporal {
@@ -33,7 +42,7 @@ layout(set = 3, binding = 0) uniform Temporal {
     vec4 movers;             // the size of u_movers and one over it; 0: nothing moved
     vec4 left;               // u_left's
     vec4 added;              // ADDED: the part of u_added that is used; 1: mixed as light; 1: u_depths is there
-    vec4 haze;               // ADDED: from the frame's pixels to u_haze's; 1: that has something
+    vec4 haze;               // ADDED: from the frame's pixels to u_haze's; 1: that has something; 1: u_contact has
 };
 #ifdef HISTORY_ALONE // (temporal_sharpen.frag then writes the target)
 layout(location = 0) out highp vec4 o_history;
@@ -118,10 +127,13 @@ void main() {
     // (Smoke goes over what stands still, and the history of that is not its own: less of it is kept there, and only what is near this frame's colors. Else a jet of steam was a blur.)
     const bool wafts = min(own.a, min(min(n.a, s.a), min(e.a, w.a))) < 0.0;
     own.a = abs(own.a), n.a = abs(n.a), s.a = abs(s.a), e.a = abs(e.a), w.a = abs(w.a);
+    // (One look for each pixel shown, not one a sample: it is smooth, and what the samples say of the history's bounds goes with it.)
+    const mediump float open = CONTACT != 0u && haze.w > 0.5 ? sqrt(contact_at(uv * (part.zw - part.xy + 1.0) + up.xy, y.x * y.x, haze.w)) : 1.0;
+    y *= open, c *= open;
     float depth = own.a;
     uint age = 7u;
     if (share.z > 0.5) {
-        const mediump vec3 yn = seen(n.rgb), ys = seen(s.rgb), ye = seen(e.rgb), yw = seen(w.rgb);
+        const mediump vec3 yn = seen(n.rgb) * open, ys = seen(s.rgb) * open, ye = seen(e.rgb) * open, yw = seen(w.rgb) * open;
         const mediump vec3 mean = (y + yn + ys + ye + yw) * 0.2;
         const mediump vec3 dy = y - mean, dn = yn - mean, ds = ys - mean, de = ye - mean, dw = yw - mean;
         const mediump vec3 deviation = sqrt((dy * dy + dn * dn + ds * ds + de * de + dw * dw) * 0.2);
@@ -133,14 +145,14 @@ void main() {
         mediump float all_of = 1.0 + g.x + g.y + g.z + g.w;
 #ifdef CORNERS
         const mediump vec4 k = g.xxyy * g.wzwz; // (a corner's weight: that of the way up or down times that of the way aside)
-        y += seen(CORNER(-1, -1)) * k.x + seen(CORNER(1, -1)) * k.y + seen(CORNER(-1, 1)) * k.z + seen(CORNER(1, 1)) * k.w;
+        y += (seen(CORNER(-1, -1)) * k.x + seen(CORNER(1, -1)) * k.y + seen(CORNER(-1, 1)) * k.z + seen(CORNER(1, 1)) * k.w) * open;
         all_of += k.x + k.y + k.z + k.w;
 #endif
         y /= all_of;
         const mediump float counts = exp(-up.w * dot(off_by, off_by));
 #else
-        y = y * near.x + yn * near.y + ys * near.z + ye * near.w + yw * far.x + seen(CORNER(-1, -1)) * corners.x + seen(CORNER(1, -1)) * corners.y +
-            seen(CORNER(-1, 1)) * corners.z + seen(CORNER(1, 1)) * corners.w;
+        y = y * near.x + yn * near.y + ys * near.z + ye * near.w + yw * far.x + (seen(CORNER(-1, -1)) * corners.x + seen(CORNER(1, -1)) * corners.y +
+            seen(CORNER(-1, 1)) * corners.z + seen(CORNER(1, 1)) * corners.w) * open;
         const mediump float counts = 1.0;
 #endif
         c = max(from_ycc(y), vec3(0.0));

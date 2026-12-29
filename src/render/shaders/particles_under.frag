@@ -8,12 +8,15 @@ layout(set = 3, binding = 0) uniform Where { vec4 drawn, one; }; // DEPTH: where
 // Smoke and fog onto the frame's own samples, before those are smoothed over time (TemporalOptions::smoke_first): where they end at a thing is then as smooth as the thing's edge.
 layout(set = 2, binding = 0) uniform highp sampler2DArray u_color; // the frame; alpha: its depth
 layout(set = 2, binding = 1) uniform highp sampler2DArray u_added; // light, not toned; how much it hides
-layout(set = 3, binding = 1) uniform Lay { vec4 part, added; };    // where in the frame it was drawn, its top left, its bottom right pixel; the part of u_added that is used; 1: mixed as light
+layout(set = 3, binding = 1) uniform Lay { vec4 part, added; };    // where in the frame it was drawn, its top left, its bottom right pixel; the part of u_added that is used; 1: mixed as light; 1: u_contact has something
+layout(set = 2, binding = 2) uniform mediump sampler2DArray u_contact; // how much light gets into corners: that is under the smoke, too
 layout(location = 0) out highp vec4 o_color;
 #include "curve.glsl"
 #include "small.glsl"
+#include "contact.glsl"
 void main() {
-    const highp vec4 c = texelFetch(u_color, ivec3(gl_FragCoord.xy, v_layer), 0);
+    highp vec4 c = texelFetch(u_color, ivec3(gl_FragCoord.xy, v_layer), 0);
+    if (added.w > 0.5) c.rgb *= contact_at(gl_FragCoord.xy - part.xy, dot(c.rgb, vec3(0.25, 0.5, 0.25)), added.w);
     const vec4 s = added_at((gl_FragCoord.xy - part.xy) / (part.zw - part.xy + 1.0), c.a);
     o_color = c;
     if (max(s.a, max(s.r, max(s.g, s.b))) <= 0.0002) return;

@@ -1,4 +1,6 @@
 #include "render/level_renderer.h"
+
+#include "render/shader_constants.h"
 #include "render/chain.h"
 
 #include "render/grade.h"
@@ -1847,21 +1849,6 @@ int LevelRenderer::form_of(const Surface& s, bool strips) const {
     if (s.kind != Solid) return -1;
     for (int k = std::min(culling.forms, kForms) - 1; k >= 0; k--) if (!(s.flags[0] & ~kLean[k].may) && (kLean[k].strips || !strips)) return k;
     return -1;
-}
-
-// SPIR-V with its specialization constants 0, 1.. set to these (SDL has no way to give them with a pipeline).
-static std::vector<Uint32> with_constants(const unsigned char* code, size_t size, std::initializer_list<Uint32> values) {
-    std::vector<Uint32> words(size / 4);
-    std::memcpy(words.data(), code, size);
-    std::vector<std::pair<Uint32, Uint32>> of; // the constant's name in there, its value
-    size_t set = 0;
-    for (size_t i = 5; i < words.size() && words[i] >> 16; i += words[i] >> 16) {
-        const Uint32 what = words[i] & 0xFFFF;
-        if (what == 71 && words[i + 2] == 1 && words[i + 3] < values.size()) of.push_back({words[i + 1], values.begin()[words[i + 3]]}); // (OpDecorate .. SpecId)
-        else if (what == 50) for (const auto& [id, value] : of) if (words[i + 2] == id) words[i + 3] = value, set++;                      // (OpSpecConstant)
-    }
-    if (set != values.size()) fail("a shader's constants");
-    return words;
 }
 
 void LevelRenderer::make_pipelines(SDL_GPUTextureFormat color, SDL_GPUTextureFormat depth, SDL_GPUSampleCount samples, int views, [[maybe_unused]] bool foveated) {

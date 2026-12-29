@@ -594,6 +594,24 @@ At 120 the first of these does not keep up at 0.5 (48 of 60 drawn). The game's o
 
 Against the game's own picture (tools/harness, tech_hub): desks and a wall that ours lit through a ceiling are now dark, as there.
 
+## Contact shade
+
+The dark where a thing stands on another, or close to it: a cheap stand-in for the original's ambient occlusion. `--contact 1` (how dark; 0, which is where it begins: none), `--contact-reach 0.12` (metres), "Contact shade" on
+the panel's page Light. Off until it has been timed on the headset.
+
+- `contact.frag` makes a picture of one byte, half as large as what is drawn a side, from the depths in the frame's alpha. No normals and no geometry drawn again: reversed depth goes evenly over a flat surface on the
+  screen, however aslant, so the mean of two places as far to either side of a pixel is the pixel's own depth, and nearer only where something rises beside it. Four such pairs a pixel: nine looks.
+- What is more than about a reach before a place does not shade it: a hand before a wall, a table's edge over the floor. So a thing that hovers has none, as the dev room's pickups, which hang over their tables.
+- Each of 16 frames, and each of four texels side by side, has other ways and other reaches, the near ones oftener. With each way kept to a few reaches, a pen on a desk had faint prints of itself on both sides.
+  Which of the four pixels a texel stands for is looked at changes, too, or edges had its steps.
+- It goes on before the smoothing over time, once for each pixel shown (`temporal.frag`, CONTACT), or where smoke or fog is laid on the frame, under that (`particles_under.frag`, LAY). What is nearly white and over is left as it is, or
+  lamps would be darkened. With `--smoke-first 0` fog is darkened with what lies behind it.
+- It darkens all light, a lamp's too, where strictly it should be only what comes from all around. That light is not apart any more once the frame is drawn.
+
+Off, all is as before: the smoothing's shader has the same instructions, and two views were the same to the byte. On, by Mesa's count for the Adreno 740: `contact.frag` 6 registers, 9 looks; the smoothing 943 to 1005 instructions at
+12 registers, but 12 to 16 where flames or water are added in the same pass and no smoke is laid. `--check-shimmer 3` in tech_hub, drawn at 0.7: crawl 0.59 to 0.62 still, 1.83 to 1.80 walking. Hands that move (`--try-moves wave`): 1428 to 1531
+pixels off by more than 12. **Not timed on the Quest yet** (2026-12-29), nor held against the original's own picture of the same place.
+
 ## Culling
 
 Done on the CPU in `LevelRenderer::prepare`, for all views at once; a part is drawn if any eye may see it.

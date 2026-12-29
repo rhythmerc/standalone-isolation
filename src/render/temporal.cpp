@@ -1,6 +1,8 @@
 #include "render/temporal.h"
 
 #include "render/depth_input.h"
+#include "render/shader_constants.h"
+#include "render/shaders/spirv/contact_frag.h"
 #include "render/shaders/spirv/lenses_vert.h"
 #include "render/shaders/spirv/lenses_vert_multiview.h"
 #include "render/shaders/spirv/particles_under_frag.h"
@@ -27,6 +29,7 @@
 #include <initializer_list>
 #include <stdexcept>
 #include <utility>
+#include <vector>
 
 namespace iso {
 namespace {
@@ -52,8 +55,8 @@ void draw_lenses(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Lense
 
 } // namespace
 
-Temporal::Temporal(gr::GpuContext& gpu, SDL_GPUTextureFormat target, bool srgb, int views, int width, int height, bool whole_movement, [[maybe_unused]] bool foveated) : gpu_(gpu), target_(target), srgb_(srgb), views_(views), w_(width), h_(height), part_w_(width), part_h_(height), shown_w_(width), shown_h_(height), before_w_(width), before_h_(height) {
-    moved_by_ = whole_movement ? 1 : 2;
+Temporal::Temporal(gr::GpuContext& gpu, SDL_GPUTextureFormat target, bool srgb, int views, int width, int height, bool whole_movement, [[maybe_unused]] bool foveated, bool contact) : gpu_(gpu), target_(target), srgb_(srgb), views_(views), w_(width), h_(height), part_w_(width), part_h_(height), shown_w_(width), shown_h_(height), before_w_(width), before_h_(height) {
+    moved_by_ = whole_movement ? 1 : 2, contacts_ = contact;
 #ifdef SDL_PROP_GPU_GRAPHICSPIPELINE_CREATE_FRAGMENT_DENSITY_MAP_BOOLEAN
     foveated_ = foveated && views > 1;
 #endif
@@ -101,23 +104,32 @@ Temporal::Temporal(gr::GpuContext& gpu, SDL_GPUTextureFormat target, bool srgb, 
         if (!p) fail("a pipeline");
         return p;
     };
-    for (int coarse = 0; coarse <= foveated_; coarse++) {
-        pipeline_[coarse][0] = pipeline(shaders::temporal_frag_spv, sizeof shaders::temporal_frag_spv, 4, {target, kColor}, coarse);
-        pipeline_[coarse][1] = pipeline(shaders::temporal_upscale_frag_spv, sizeof shaders::temporal_upscale_frag_spv, 4, {target, kColor}, coarse);
-        pipeline_[coarse][2] = pipeline(shaders::temporal_upscale_frag_corners_spv, sizeof shaders::temporal_upscale_frag_corners_spv, 4, {target, kColor}, coarse);
+    for (Uint32 on = 0; on <= Uint32(contacts_); on++) { // (temporal.frag's CONTACT)
+        const auto make = [&](const unsigned char* code, size_t size, std::initializer_list<SDL_GPUTextureFormat> formats, bool coarse = false) {
+            const auto made = with_constants(code, size, {on});
+            return pipeline(reinterpret_cast<const unsigned char*>(made.data()), size, 5, formats, coarse);
+        };
+        for (int coarse = 0; coarse <= foveated_; coarse++) {
+            pipeline_[on][coarse][0] = make(shaders::temporal_frag_spv, sizeof shaders::temporal_frag_spv, {target, kColor}, coarse);
+            pipeline_[on][coarse][1] = make(shaders::temporal_upscale_frag_spv, sizeof shaders::temporal_upscale_frag_spv, {target, kColor}, coarse);
+            pipeline_[on][coarse][2] = make(shaders::temporal_upscale_frag_corners_spv, sizeof shaders::temporal_upscale_frag_corners_spv, {target, kColor}, coarse);
+        }
+        history_alone_[on][0] = make(shaders::temporal_frag_history_spv, sizeof shaders::temporal_frag_history_spv, {kColor});
+        history_alone_[on][1] = make(shaders::temporal_upscale_frag_history_spv, sizeof shaders::temporal_upscale_frag_history_spv, {kColor});
+        history_alone_[on][2] = make(shaders::temporal_upscale_frag_corners_history_spv, sizeof shaders::temporal_upscale_frag_corners_history_spv, {kColor});
     }
-    history_alone_[1] = pipeline(shaders::temporal_upscale_frag_history_spv, sizeof shaders::temporal_upscale_frag_history_spv, 4, {kColor});
-    history_alone_[2] = pipeline(shaders::temporal_upscale_frag_corners_history_spv, sizeof shaders::temporal_upscale_frag_corners_history_spv, 4, {kColor});
-    history_alone_[0] = pipeline(shaders::temporal_frag_history_spv, sizeof shaders::temporal_frag_history_spv, 4, {kColor});
     sharpen_ = pipeline(shaders::temporal_sharpen_frag_spv, sizeof shaders::temporal_sharpen_frag_spv, 1, {target}, false, true);
     SDL_ReleaseGPUShader(device, vs), SDL_ReleaseGPUShader(device, seen);
 }
 
 Temporal::~Temporal() {
     SDL_GPUDevice* device = gpu_.device();
-    for (SDL_GPUTexture* t : {color_, history_[0], history_[1], moved_[0], moved_[1], moved_depth_, small_, small_depth_, small_depths_, haze_, laid_}) if (t) SDL_ReleaseGPUTexture(device, t);
+    for (SDL_GPUTexture* t : {color_, history_[0], history_[1], moved_[0], moved_[1], moved_depth_, small_, small_depth_, small_depths_, haze_, laid_, contact_}) if (t) SDL_ReleaseGPUTexture(device, t);
     for (SDL_GPUSampler* s : {point_, linear_}) SDL_ReleaseGPUSampler(device, s);
-    for (SDL_GPUGraphicsPipeline* p : {pipeline_[0][0], pipeline_[0][1], pipeline_[0][2], pipeline_[1][0], pipeline_[1][1], pipeline_[1][2], history_alone_[0], history_alone_[1], history_alone_[2], sharpen_, motion_, small_fill_, small_lay_, small_depths_fill_, small_add_, lay_, with_small_[0][0], with_small_[0][1], with_small_[0][2], with_small_[1][0], with_small_[1][1], with_small_[1][2]}) if (p) SDL_ReleaseGPUGraphicsPipeline(device, p);
+    for (SDL_GPUGraphicsPipeline* p : {sharpen_, motion_, contact_pipeline_, small_fill_, small_lay_, small_depths_fill_, small_add_, lay_}) if (p) SDL_ReleaseGPUGraphicsPipeline(device, p);
+    for (int on = 0; on < 2; on++)
+        for (int k = 0; k < 3; k++)
+            for (SDL_GPUGraphicsPipeline* p : {pipeline_[on][0][k], pipeline_[on][1][k], with_small_[on][0][k], with_small_[on][1][k], history_alone_[on][k]}) if (p) SDL_ReleaseGPUGraphicsPipeline(device, p);
 }
 
 // Clip space of `now` -> of `last`. In double throughout, and from the eye: an error of a twentieth of a pixel a frame is
@@ -269,6 +281,62 @@ void Temporal::motion(SDL_GPUCommandBuffer* cmd, const Views& views, SDL_GPUText
 #endif
 }
 
+void Temporal::make_contact() {
+    if (contact_pipeline_) return;
+    SDL_GPUDevice* const device = gpu_.device();
+    const SDL_GPUTextureCreateInfo ti{SDL_GPU_TEXTURETYPE_2D_ARRAY, SDL_GPU_TEXTUREFORMAT_R8_UNORM, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER, Uint32(w_ + 1) / 2, Uint32(h_ + 1) / 2, Uint32(views_), 1, SDL_GPU_SAMPLECOUNT_1, 0};
+    if (!(contact_ = SDL_CreateGPUTexture(device, &ti))) fail("the contact shade's picture");
+    SDL_GPUShader* const vs = lenses_shader(gpu_, views_);
+    SDL_GPUShader* const fs = gpu_.create_shader({shaders::contact_frag_spv, sizeof shaders::contact_frag_spv, "", "", "", ""}, false, 1, 1);
+    if (!fs) fail("the contact shade's shader");
+    SDL_GPUColorTargetDescription target{};
+    target.format = SDL_GPU_TEXTUREFORMAT_R8_UNORM;
+    SDL_GPUGraphicsPipelineCreateInfo info{};
+    info.vertex_shader = vs, info.fragment_shader = fs;
+    info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+    info.target_info.color_target_descriptions = &target, info.target_info.num_color_targets = 1;
+#ifdef SDL_PROP_GPU_GRAPHICSPIPELINE_CREATE_VIEW_COUNT_NUMBER
+    if (views_ > 1) info.props = SDL_CreateProperties(), SDL_SetNumberProperty(info.props, SDL_PROP_GPU_GRAPHICSPIPELINE_CREATE_VIEW_COUNT_NUMBER, views_);
+#endif
+    contact_pipeline_ = SDL_CreateGPUGraphicsPipeline(device, &info);
+    if (info.props) SDL_DestroyProperties(info.props);
+    SDL_ReleaseGPUShader(device, vs), SDL_ReleaseGPUShader(device, fs);
+    if (!contact_pipeline_) fail("the contact shade's pipeline");
+}
+
+void Temporal::shade_contact(SDL_GPUCommandBuffer* cmd, const Views& views, const TemporalOptions& options) {
+    make_contact();
+    const SDL_Rect in = part();
+    const int w = (in.w + 1) / 2, h = (in.h + 1) / 2;
+    SDL_GPUColorTargetInfo to{};
+    to.texture = contact_, to.load_op = wider.how[0] > 0 ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_DONT_CARE, to.clear_color = {1, 1, 1, 1}, to.store_op = SDL_GPU_STOREOP_STORE;
+#ifdef SDL_GPU_RENDER_PASS_AREA
+    if (in.w < w_ || in.h < h_) SDL_UseGPURenderPassArea(cmd, Uint32(w), Uint32(h));
+#endif
+#ifdef SDL_PROP_GPU_GRAPHICSPIPELINE_CREATE_VIEW_COUNT_NUMBER
+    SDL_GPURenderPass* const pass = views_ > 1 ? SDL_BeginGPURenderPassWithViews(cmd, &to, 1, nullptr, Uint32(views_)) : SDL_BeginGPURenderPass(cmd, &to, 1, nullptr);
+#else
+    SDL_GPURenderPass* const pass = SDL_BeginGPURenderPass(cmd, &to, 1, nullptr);
+#endif
+    if (!pass) fail("the contact shade's pass");
+    const SDL_GPUViewport all{0, 0, float(w), float(h), 0, 1};
+    SDL_SetGPUViewport(pass, &all);
+    // What the matrix has of depth and of size, whoever made it: its third row is x times its fourth, which is the way ahead, and y; both eyes' are the same.
+    const gr::Mat4& m = views.view_proj[0];
+    float ahead = 0, along = 0, across = 0, aside = 0;
+    for (int k = 0; k < 3; k++) ahead += m.at(3, k) * m.at(3, k), along += m.at(2, k) * m.at(3, k), aside += m.at(0, k) * m.at(3, k);
+    const float x = along / ahead, y = m.at(2, 3) - x * m.at(3, 3);
+    for (int k = 0; k < 3; k++) { const float v = m.at(0, k) - aside / ahead * m.at(3, k); across += v * v; }
+    const float numbers[12] = {float(in.x), float(in.y), float(in.x + in.w - 1), float(in.y + in.h - 1), x, y, std::sqrt(across / ahead) * float(in.w) / 2, float(in.h) * 0.05f,
+                               options.contact, options.contact_reach, float(step_ & 15), float(contact_pixel())};
+    SDL_BindGPUGraphicsPipeline(pass, contact_pipeline_);
+    const SDL_GPUTextureSamplerBinding frame{color_, point_};
+    SDL_BindGPUFragmentSamplers(pass, 0, &frame, 1);
+    SDL_PushGPUFragmentUniformData(cmd, 0, numbers, sizeof numbers);
+    draw_lenses(cmd, pass, wider);
+    SDL_EndGPURenderPass(pass);
+}
+
 void Temporal::make_small(float share) {
     SDL_GPUDevice* const device = gpu_.device();
     const int w = std::max(int(std::ceil(float(w_) * share)), 16), h = std::max(int(std::ceil(float(h_) * share)), 16);
@@ -294,13 +362,18 @@ void Temporal::make_small(float share) {
     SDL_GPUShader* const fill = gpu_.create_shader({shaders::particles_under_frag_depth_spv, sizeof shaders::particles_under_frag_depth_spv, "", "", "", ""}, false, 1, 1);
     SDL_GPUShader* const depths = gpu_.create_shader({shaders::particles_under_frag_depths_spv, sizeof shaders::particles_under_frag_depths_spv, "", "", "", ""}, false, 1, 1);
     SDL_GPUShader* const add = gpu_.create_shader({shaders::particles_under_frag_spv, sizeof shaders::particles_under_frag_spv, "", "", "", ""}, false, 1, 1);
-    SDL_GPUShader* const lay = gpu_.create_shader({shaders::particles_under_frag_lay_spv, sizeof shaders::particles_under_frag_lay_spv, "", "", "", ""}, false, 2, 2);
-    SDL_GPUShader* const plain = gpu_.create_shader({shaders::temporal_frag_added_spv, sizeof shaders::temporal_frag_added_spv, "", "", "", ""}, false, 7, 1);
-    SDL_GPUShader* const larger = gpu_.create_shader({shaders::temporal_upscale_frag_added_spv, sizeof shaders::temporal_upscale_frag_added_spv, "", "", "", ""}, false, 7, 1);
-    SDL_GPUShader* const corners = gpu_.create_shader({shaders::temporal_upscale_frag_corners_added_spv, sizeof shaders::temporal_upscale_frag_corners_added_spv, "", "", "", ""}, false, 7, 1);
-    if (!vs || !fill || !depths || !add || !lay || !plain || !larger || !corners) fail("a shader");
-    const struct { SDL_GPUShader* fs; SDL_GPUGraphicsPipeline** to; bool coarse = false; } all[] = {{fill, &small_fill_}, {fill, &small_lay_}, {depths, &small_depths_fill_}, {add, &small_add_}, {lay, &lay_}, {plain, &with_small_[0][0]}, {larger, &with_small_[0][1]}, {corners, &with_small_[0][2]},
-                                                                                                {plain, &with_small_[1][0], true}, {larger, &with_small_[1][1], true}, {corners, &with_small_[1][2], true}};
+    SDL_GPUShader* const lay = gpu_.create_shader({shaders::particles_under_frag_lay_spv, sizeof shaders::particles_under_frag_lay_spv, "", "", "", ""}, false, 3, 2);
+    SDL_GPUShader* with[2][3] = {}; // (temporal.frag's CONTACT; as with_small_)
+    const struct { const unsigned char* code; size_t size; } adding[3] = {{shaders::temporal_frag_added_spv, sizeof shaders::temporal_frag_added_spv}, {shaders::temporal_upscale_frag_added_spv, sizeof shaders::temporal_upscale_frag_added_spv}, {shaders::temporal_upscale_frag_corners_added_spv, sizeof shaders::temporal_upscale_frag_corners_added_spv}};
+    for (Uint32 on = 0; on <= Uint32(contacts_); on++)
+        for (int k = 0; k < 3; k++) {
+            const auto made = with_constants(adding[k].code, adding[k].size, {on});
+            if (!(with[on][k] = gpu_.create_shader({reinterpret_cast<const unsigned char*>(made.data()), adding[k].size, "", "", "", ""}, false, 8, 1))) fail("a shader");
+        }
+    if (!vs || !fill || !depths || !add || !lay) fail("a shader");
+    struct Made { SDL_GPUShader* fs; SDL_GPUGraphicsPipeline** to; bool coarse = false; };
+    std::vector<Made> all = {{fill, &small_fill_}, {fill, &small_lay_}, {depths, &small_depths_fill_}, {add, &small_add_}, {lay, &lay_}};
+    for (int on = 0; on <= int(contacts_); on++) for (int coarse = 0; coarse < 2; coarse++) for (int k = 0; k < 3; k++) all.push_back({with[on][k], &with_small_[on][coarse][k], coarse == 1});
     for (const auto& [fs, to, coarse] : all) {
         if ((coarse && !foveated_) || (to == &small_lay_ && !kDepthInput)) continue;
         SDL_GPUColorTargetDescription targets[2] = {};
@@ -330,11 +403,12 @@ void Temporal::make_small(float share) {
         if (info.props) SDL_DestroyProperties(info.props);
         if (!*to) fail("a pipeline for particles");
     }
-    for (SDL_GPUShader* s : {plain, larger, corners}) SDL_ReleaseGPUShader(device, s);
+    for (auto& of : with) for (SDL_GPUShader* s : of) if (s) SDL_ReleaseGPUShader(device, s);
     for (SDL_GPUShader* s : {vs, seen, fill, add, depths, lay}) SDL_ReleaseGPUShader(device, s);
 }
 
 void Temporal::make_ready(LevelRenderer& level, const TemporalOptions& options) {
+    if (contacts_ && options.contact > 0) make_contact();
     if (options.particles < 0.99f) make_small(options.particles);
     const bool apart = options.particles < 0.99f && options.sparks == 1; // (resolve's, wherever there is anything to lay over)
     level.make_ready(views_, target_, options.sharpen > 0 || apart ? SDL_GPU_TEXTUREFORMAT_INVALID : kColor, kDepthInput && options.depths == 3, options.smoke_first);
@@ -356,6 +430,9 @@ void Temporal::resolve(SDL_GPUCommandBuffer* cmd, const Views& views, SDL_GPUTex
 #endif
         return SDL_BeginGPURenderPass(cmd, targets, count, nullptr);
     };
+    const bool shaded = contacts_ && options.contact > 0;
+    if (shaded) shade_contact(cmd, views, options);
+    SDL_GPUTexture* const contact = shaded ? contact_ : history_[last_]; // (else something has to be there, and is not looked at)
     // Particles in a smaller picture of their own, behind what the frame has before them.
     const SDL_Rect in = part();
     const bool small = level && level->has_over() && (options.particles < 0.99f || level->has_haze()); // (haze has no other way)
@@ -444,9 +521,9 @@ void Temporal::resolve(SDL_GPUCommandBuffer* cmd, const Views& views, SDL_GPUTex
         const SDL_GPUViewport there{float(in.x), float(in.y), float(in.w), float(in.h), 0, 1};
         SDL_SetGPUViewport(laying, &there);
         SDL_BindGPUGraphicsPipeline(laying, lay_);
-        const SDL_GPUTextureSamplerBinding both[2] = {{color_, point_}, {haze_, linear_}};
-        SDL_BindGPUFragmentSamplers(laying, 0, both, 2);
-        const float numbers[8] = {float(in.x), float(in.y), float(in.x + in.w - 1), float(in.y + in.h - 1), float(small_w) / float(small_w_), float(small_h) / float(small_h_), float(options.mixed), 0};
+        const SDL_GPUTextureSamplerBinding both[3] = {{color_, point_}, {haze_, linear_}, {contact, linear_}};
+        SDL_BindGPUFragmentSamplers(laying, 0, both, 3);
+        const float numbers[8] = {float(in.x), float(in.y), float(in.x + in.w - 1), float(in.y + in.h - 1), float(small_w) / float(small_w_), float(small_h) / float(small_h_), float(options.mixed), shaded ? float(1 + contact_pixel()) : 0.0f};
         SDL_PushGPUFragmentUniformData(cmd, 1, numbers, sizeof numbers);
         draw_lenses(cmd, laying, wider);
         SDL_EndGPURenderPass(laying);
@@ -457,7 +534,7 @@ void Temporal::resolve(SDL_GPUCommandBuffer* cmd, const Views& views, SDL_GPUTex
     SDL_GPURenderPass* pass = sharpening ? begin({history_[next]}) : begin({target, history_[next]});
     if (!pass) fail("its pass");
     struct { float was_at[2][16], size[4], share[4], reach[4], motion[4], part[4], before[4], weights[12], up[4], movers[4], left[4], added[4], haze[4]; } u{};
-    u.haze[0] = float(small_w) / float(in.w), u.haze[1] = float(small_h) / float(in.h), u.haze[2] = haze && !lays;
+    u.haze[0] = float(small_w) / float(in.w), u.haze[1] = float(small_h) / float(in.h), u.haze[2] = haze && !lays, u.haze[3] = shaded && !lays ? float(1 + contact_pixel()) : 0.0f; // (where smoke is laid on the frame first, the shade went on before it)
     if (small) u.added[0] = float(small_w) / float(small_w_), u.added[1] = float(small_h) / float(small_h_), u.added[2] = options.mixed, u.added[3] = options.depths == 2;
     std::memcpy(u.left, moved_before_, sizeof u.left);
     std::memcpy(u.movers, moved_size_, sizeof u.movers);
@@ -484,9 +561,11 @@ void Temporal::resolve(SDL_GPUCommandBuffer* cmd, const Views& views, SDL_GPUTex
     std::memcpy(u.share, share, sizeof share);
     std::memcpy(u.reach, reach, sizeof reach);
     u.motion[0] = options.moving, u.motion[1] = 1 / std::max(options.speed, 1e-3f), u.motion[2] = options.wafts, u.motion[3] = options.keep;
-    SDL_BindGPUGraphicsPipeline(pass, (sharpening ? history_alone_ : adds ? with_small_[coarse] : pipeline_[coarse])[!upscales() ? 0 : options.corners ? 2 : 1]);
-    const SDL_GPUTextureSamplerBinding pictures[7] = {{lays ? laid_ : color_, point_}, {history_[last_], linear_}, {moved_[last_], point_}, {moved_[next], point_}, {small_, linear_}, {small_depths_, point_}, {haze_, linear_}};
-    SDL_BindGPUFragmentSamplers(pass, 0, pictures, adds && !sharpening ? 7 : 4);
+    const int on = shaded && !lays;
+    SDL_BindGPUGraphicsPipeline(pass, (sharpening ? history_alone_[on] : adds ? with_small_[on][coarse] : pipeline_[on][coarse])[!upscales() ? 0 : options.corners ? 2 : 1]);
+    const bool with_small = adds && !sharpening;
+    const SDL_GPUTextureSamplerBinding pictures[8] = {{lays ? laid_ : color_, point_}, {history_[last_], linear_}, {moved_[last_], point_}, {moved_[next], point_}, {with_small ? small_ : contact, linear_}, {small_depths_, point_}, {haze_, linear_}, {contact, linear_}};
+    SDL_BindGPUFragmentSamplers(pass, 0, pictures, with_small ? 8 : 5);
     SDL_PushGPUFragmentUniformData(cmd, 0, &u, sizeof u);
     draw_lenses(cmd, pass, lenses);
     auto over = [&] {

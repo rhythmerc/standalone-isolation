@@ -226,6 +226,8 @@ Options read_options(int argc, char** argv) {
         else if (a == "--health") std::sscanf(next(), "%f,%f,%f", &o.health, &o.health_beat, &o.health_frame); // (for a look at her watch: in place of the game's; and at which moment of its heart's beat, 0..1; which goes on by so much with each frame)
         else if (a == "--no-probes") o.effects.probes = false;
         else if (a == "--no-mixed") o.temporal.mixed = false;
+        else if (a == "--contact") o.temporal.contact = std::clamp(std::strtof(next(), nullptr), 0.0f, 3.0f);
+        else if (a == "--contact-reach") o.temporal.contact_reach = std::clamp(std::strtof(next(), nullptr), 0.01f, 1.0f);
         else if (a == "--smoke-first") o.temporal.smoke_first = std::atoi(next()) != 0;
         else if (a == "--wafts") o.temporal.wafts = std::strtof(next(), nullptr);
         else if (a == "--fog-first") o.temporal.fog_first = std::atoi(next()) != 0;
@@ -502,7 +504,7 @@ void write_picture(gr::GpuContext& gpu, const Target& t, const std::string& path
 // What the options ask of the picture, as the debug panel has it.
 Display display_of(const Options& o) {
     Display d;
-    d.msaa = o.msaa, d.taa = o.taa, d.fall = o.temporal.fall, d.blend = o.temporal.blend, d.scale = o.eye_scale, d.upscale = o.upscale, d.dynamic = o.dynamic, d.room = o.dynamic_room, d.forms = o.culling.forms, d.sparks = o.temporal.sparks, d.fog_first = o.temporal.fog_first, d.smoke_first = o.temporal.smoke_first, d.least = o.dynamic_least;
+    d.msaa = o.msaa, d.taa = o.taa, d.fall = o.temporal.fall, d.blend = o.temporal.blend, d.scale = o.eye_scale, d.upscale = o.upscale, d.dynamic = o.dynamic, d.room = o.dynamic_room, d.forms = o.culling.forms, d.sparks = o.temporal.sparks, d.fog_first = o.temporal.fog_first, d.smoke_first = o.temporal.smoke_first, d.contact = o.temporal.contact, d.contact_reach = o.temporal.contact_reach, d.least = o.dynamic_least;
     d.sharpening = o.sharpening, d.rcas = o.rcas, d.qsr_quality = o.qsr_quality, d.space_warp = o.space_warp, d.foveation = o.foveation, d.reflections = int(o.look.reflections), d.quality = o.quality, d.effects = o.effects, d.mixed = o.temporal.mixed, d.lenses = o.lenses, d.depths = o.temporal.depths, d.graded = o.look.graded, d.bounce = o.look.bounce > 0, d.shadows = o.shadows, d.torch = o.torch, d.refresh = o.refresh, d.comfort = o.comfort;
     return d;
 }
@@ -779,7 +781,7 @@ int run_headset(Options& o) {
         if (!first && wanted == display) return;
         if (!first && wanted.msaa != display.msaa) gpu->set_msaa(wanted.msaa), wanted.msaa = gpu->msaa(), level ? level->set_samples(gpu->sample_count()) : void();
         // (All that has to do with how the picture is made is made anew, and nothing of the last frames taken over: also what could go on with the same pictures.)
-        const bool anew = first || wanted.msaa != display.msaa || wanted.scale != display.scale || wanted.quality.movement != display.quality.movement || wanted.taa != display.taa || wanted.upscale != display.upscale ||
+        const bool anew = first || wanted.msaa != display.msaa || wanted.scale != display.scale || wanted.quality.movement != display.quality.movement || wanted.taa != display.taa || (wanted.contact > 0) != (display.contact > 0) || wanted.upscale != display.upscale ||
                           wanted.dynamic != display.dynamic || (wanted.sharpening == Sharpening::Rcas) != (display.sharpening == Sharpening::Rcas);
         if (anew) {
             const float scale = std::min({wanted.scale, float(session->most_eye_width()) / float(facts.width), float(session->most_eye_height()) / float(facts.height)});
@@ -789,7 +791,7 @@ int run_headset(Options& o) {
             release();
             session->set_eye_array_size(w, h);
             temporal.reset();
-            temporal = std::make_unique<Temporal>(*gpu, format, srgb, 2, w, h, wanted.quality.movement, session->foveated());
+            temporal = std::make_unique<Temporal>(*gpu, format, srgb, 2, w, h, wanted.quality.movement, session->foveated(), wanted.contact > 0);
             temporal->density = [&](SDL_GPUCommandBuffer* cmd) { return session->use_foveation(cmd); };
             auto both_eyes = [&](SDL_GPUTextureFormat f, SDL_GPUTextureUsageFlags usage, SDL_GPUSampleCount count) {
                 const SDL_GPUTextureCreateInfo i{SDL_GPU_TEXTURETYPE_2D_ARRAY, f, usage, Uint32(w), Uint32(h), 2, 1, count, 0};
@@ -816,7 +818,7 @@ int run_headset(Options& o) {
         o.quality = display.quality, o.shadows = display.shadows, use(o);
         o.culling.forms = display.forms;
         if (level) level->culling = o.culling, level->shadows = o.shadows, level->thin = {o.quality.smoke, o.quality.puffs}, level->glow_reach = o.quality.glow, level->try_torch = display.torch, level->cards = display.comfort.cards, level->effects = o.effects = display.effects;
-        o.temporal.mixed = display.mixed, o.temporal.depths = display.depths, o.temporal.sparks = display.sparks, o.temporal.fog_first = display.fog_first, o.temporal.smoke_first = display.smoke_first;
+        o.temporal.mixed = display.mixed, o.temporal.depths = display.depths, o.temporal.sparks = display.sparks, o.temporal.fog_first = display.fog_first, o.temporal.smoke_first = display.smoke_first, o.temporal.contact = display.contact, o.temporal.contact_reach = display.contact_reach;
         if (level) level->bounce_parts = display.bounce ? o.bounce_parts : 0;
         session->set_settings(settings);
         std::printf("display: %d x %d", w, h);
@@ -1958,7 +1960,7 @@ void check_shimmer(gr::GpuContext& gpu, LevelRenderer& level, const Target& targ
     struct Mode { const char* name; TemporalOptions options; bool on; bool part = false, upscale = false; };
     std::vector<Mode> modes;
     TemporalOptions plain;
-    plain.bias = 0;
+    plain.bias = 0, plain.contact = o.temporal.contact, plain.contact_reach = o.temporal.contact_reach; // (part of the picture that is aimed at)
     modes.push_back({"no temporal", plain, false});
     modes.push_back({"steady, soft", plain, false}); // the true picture blurred a little: what the meter itself finds
     modes.push_back({"as asked", o.temporal, true});
@@ -2229,7 +2231,7 @@ int main(int argc, char** argv) try {
             const SDL_GPUTextureFormat shown = srgb ? SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB : gr::GpuContext::kColorFormat;
             target.make(*gpu, w, h, drawn_format, shown);
             if (!blended) return;
-            temporal = std::make_unique<Temporal>(*gpu, shown, srgb, 1, w, h, o.quality.movement);
+            temporal = std::make_unique<Temporal>(*gpu, shown, srgb, 1, w, h, o.quality.movement, false, o.temporal.contact > 0);
             o.look.srgb_target = o.look.depth_in_alpha = true;
             o.look.bias = o.temporal.bias;
             if (o.part > 0 && !o.check_shimmer) temporal->set_part(int(float(w) * o.part / 8 + 0.01f) * 8, int(float(h) * o.part / 8 + 0.01f) * 8, o.upscale ? w : 0, o.upscale ? h : 0);
