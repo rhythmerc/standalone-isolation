@@ -80,7 +80,7 @@ public:
     const LiveStats& live_stats() const { return live_stats_; }
 
     // Before the pass: what the views see, its instances uploaded.
-    void prepare(SDL_GPUCommandBuffer* cmd, const Views& views);
+    void prepare(SDL_GPUCommandBuffer* cmd, const Views& views, const Look& look);
     // Before it, where frames follow each other: the seconds between when the last one was shown and when this one will be. Without: the game's clock as it comes.
     void passed(double seconds) { steady_.frame(seconds), passes_ = true; }
     double smoke_clock() const { return shown_clock(); }
@@ -246,7 +246,7 @@ private:
     struct Batch { int geometry, surface; size_t first, count; };              // of parts_
     struct Drawn { int geometry, surface; Uint32 first, count; float nearest; bool skinned = false, strips = true, inside = false; }; // of the instances uploaded
 
-    struct Mover { float now[12], was[12], through; };                          // through: 1 if seen through, below 0: a screen; rows (a character's: first bones)
+    struct Mover { float now[12], was[12], through; };                          // through: 1 if seen through, below 0: a screen; 4 more: it glows more or less than in the last frame; rows (a character's: first bones)
     struct Moved { int geometry; bool skinned; };                               // of movers_, one each
     struct Place { int first, count; float rows[12]; uint64_t owner = 0; bool shown = true; std::vector<int> parts, groups; bool loose = false; uint8_t cull = 0; Emits emits{}; bool taken = false, known = false, lit = false; }; // a placement of the level; known: the game had it shown when it last spoke of it; loose: some of it is in no lightmap
     struct FigurePart { int geometry, renderable; float from, to, reach; }; // reach: how far from the character's own place it may be
@@ -487,6 +487,8 @@ private:
     bool is_solid(const Part& part, size_t i) const; // of parts_
     std::map<int, int> clear_of_;       // a surface -> the same, seen through
     std::map<int, std::array<float, 12>> elsewhere_before_; // where those were drawn last
+    std::map<int, float> shone_;        // and how brightly they glowed
+    float glow_before_ = 0;             // Look::glow in the last frame
     size_t game_bones_ = 0;             // the numbers of posed_ that are the game's
     void find_card_slots(const Level& level);
     std::vector<uint64_t> hand_parts_;  // of figures_: the hands that are drawn

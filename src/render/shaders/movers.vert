@@ -11,7 +11,7 @@ layout(location = 3) in vec4 a_now2;
 layout(location = 4) in vec4 a_was0; // and in the last frame drawn
 layout(location = 5) in vec4 a_was1;
 layout(location = 6) in vec4 a_was2;
-layout(location = 9) in float a_through; // 1: seen through; below 0: a screen, whose picture changes
+layout(location = 9) in float a_through; // 1: seen through; below 0: a screen, whose picture changes; and 4 more: what it glows by our doing changes, too
 #ifdef SKINNED
 layout(location = 7) in uvec4 a_bones;
 layout(location = 8) in vec4 a_weights;
@@ -46,5 +46,5 @@ void main() {
     v_was = was[view] * vec4(there, 1.0);
     v_through = a_through, v_view = view;
     gl_Position = v_now;
-    if (a_through > 0.5) gl_Position.z = 1e-6 * v_now.w; // (behind all that is solid and moves, whose motion is surer)
+    if (a_through > 0.5 && a_through != 4.0) gl_Position.z = 1e-6 * v_now.w; // (behind all that is solid and moves, whose motion is surer)
 }

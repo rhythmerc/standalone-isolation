@@ -161,6 +161,7 @@ void main() {
             const mediump float apart = min(min(off.x, off.y), min(off.z, off.w)) / max(expected, 1e-5);
             mediump float same = depth > 0.0 ? 1.0 - smoothstep(0.02, 0.06, apart) : 0.0, fresh = share.y;
             const bool moves = mover;
+            if (relit) screen = 0.3; // (LevelRenderer's kGlowing)
             if (moves) same = 1.0 - smoothstep(0.004, 0.015, apart); // (what moves passes close before itself: an arm, a lapel)
             if (left.x > 0.0) {
                 // What a mover was in front of in the last frame: next to nothing of the history there is this surface's, though one
@@ -180,7 +181,7 @@ void main() {
                 age = min(age_of(off.x == least ? then.x : off.y == least ? then.y : off.z == least ? then.z : then.w) + 1u, 7u);
                 if (age < 7u) young = 1.0 / float(age + 1u);
             }
-            const mediump float moving = min(length((was - uv) * size.xy) * motion.y, 1.0), still = (wafts ? fract(motion.z) * same : same) * mix(1.0, motion.w, moving) * (moves ? 1.0 - OWN_MOVES * min(length((there.xy - stood.xy) * size.xy) * 0.25, 1.0) : 1.0);
+            const mediump float moving = min(length((was - uv) * size.xy) * motion.y, 1.0), still = (relit ? 0.0 : 1.0) * (wafts ? fract(motion.z) * same : same) * mix(1.0, motion.w, moving) * (moves ? 1.0 - OWN_MOVES * min(length((there.xy - stood.xy) * size.xy) * 0.25, 1.0) : 1.0);
             const mediump vec3 most = deviation * mix(reach.y, reach.x, still) + reach.z * still;
             const mediump vec3 held = clamp(to_ycc(history_at(was)), mean - most, mean + most);
             c = max(from_ycc(mix(held, y, mix(fresh, max(mix(share.x * (wafts ? floor(motion.z) : 1.0) * counts, motion.x, moving), max(screen, young)), same))), vec3(0.0));

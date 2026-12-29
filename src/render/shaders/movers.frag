@@ -13,6 +13,8 @@ void main() {
     // What the world hides of it is not seen to move: a hand inside a table took the table along, wherever that is about as deep.
     const vec4 seen = textureGather(u_color, vec3(part.xy + gl_FragCoord.xy * size.xy * part.zw, float(v_view)), 3);
     if (depth < 0.99 * min(min(seen.x, seen.y), min(seen.z, seen.w))) discard;
-    o_moved = vec4(v_was.w > 1e-4 ? v_now.xyz / v_now.w - v_was.xyz / v_was.w : vec3(0.0), v_through > 0.5 ? -depth : depth);
+    const bool relit = v_through > 3.0;
+    o_moved = vec4(v_was.w > 1e-4 ? v_now.xyz / v_now.w - v_was.xyz / v_was.w : vec3(0.0), v_through - (relit ? 4.0 : 0.0) > 0.5 ? -depth : depth);
+    o_moved.y = unpackHalf2x16(packHalf2x16(vec2(o_moved.y, 0.0)) & 0xfffeu | uint(relit)).x; // (in its last bit: a thousandth of the motion at the most)
     if (v_through < 0.0) o_moved.z = 2.0 - v_through; // (no motion is as large: how much of the new frame it wants)
 }

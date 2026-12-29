@@ -438,7 +438,7 @@ struct Target {
 
 DrawStats draw(SDL_GPUCommandBuffer* cmd, LevelRenderer& level, const Target& t, const Views& views, const Look& look, SDL_GPUTexture* into = nullptr, const SDL_Rect* part = nullptr) {
     if (!into) into = t.color;
-    level.prepare(cmd, views);
+    level.prepare(cmd, views, look);
     SDL_GPUColorTargetInfo c{};
     c.texture = t.samples ? t.samples : into;
     c.load_op = SDL_GPU_LOADOP_CLEAR;
@@ -1700,7 +1700,7 @@ int run_headset(Options& o) {
                     for (int k = 0; k < 2; k++) steps[k].put((at[k] - clock_was[k]) / passed), clock_was[k] = at[k];
                 }
             }
-            if (level && !dark) level->prepare(cmd, views);
+            if (level && !dark) level->prepare(cmd, views, seen);
             at_step[2] = SDL_GetTicksNS();
             const bool last = shot && (drawn + 1 == most || !shot_next.empty());
             pass_into(cmd, drawn_views, temporal->color());
@@ -2711,6 +2711,48 @@ int main(int argc, char** argv) try {
                     for (int k = 0; k < 48; k++) draws();
                     write_picture(*gpu, target, name + ".held.ppm");
                 }
+            }
+            if (float x = 0, y = 0, z = 0, hz = 36, fast = 2.5f; std::sscanf(o.try_moves.c_str(), "toss,%f,%f,%f,%f,%f", &x, &y, &z, &hz, &fast) >= 3) { // "toss,X,Y,Z[,FRAMES A SECOND[,M/S]]": the right hand takes the pickup whose icon is there, lifts it and throws it to the left; pictures as "prod" has them, by the frame from the start
+                const float h = o.heading * 0.0174533f;
+                const gr::Vec3 icon{x, y, z}, ahead{std::sin(h), 0, std::cos(h)}, right{std::cos(h), 0, -std::sin(h)};
+                Comfort comfort = o.comfort;
+                comfort.hand_lean = 0;
+                const LiveLists none{};
+                const float glow = o.look.glow;
+                const auto draws = [&] {
+                    SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(gpu->device());
+                    stats = frame(cmd, views);
+                    SDL_SubmitGPUCommandBuffer(cmd);
+                    SDL_WaitForGPUIdle(gpu->device());
+                };
+                const int takes = int(1.2f * hz), lifts = takes + int(0.3f * hz), throws = lifts + int(0.6f * hz), lets = throws + int(0.15f * hz);
+                const std::pair<const char*, int> moments_of[] = {{"lies", takes - 4}, {"taken1", takes + 2}, {"taken3", takes + 4}, {"lift", lifts + int(0.2f * hz)}, {"swing", lets - 1}, {"let1", lets + 1}, {"let2", lets + 2}, {"let4", lets + 4}, {"let7", lets + 7}, {"let12", lets + 12}, {"let40", lets + 40}};
+                for (const auto& [as, last] : moments_of) {
+                    Moments moments;
+                    level.elsewhere.clear();
+                    for (HandPose& h : level.hands) h.is = false;
+                    LiveFrame said{};
+                    said.flags = LIVE_FIRST_PERSON, said.pickups[0] = {317, {x, y, z}};
+                    for (int i = 0; i <= last; i++) {
+                        const float up = std::clamp(float(i - lifts) / (0.5f * hz), 0.0f, 1.0f), gone = std::max(float(i - throws) / hz, 0.0f);
+                        const float over = std::max(1 - float(i) / (0.6f * hz), 0.0f), swung = std::min(gone * fast, 0.15f * fast + 0.1f);
+                        const gr::Vec3 at = icon + gr::Vec3{0, 0.06f + 0.2f * over + 0.22f * up * up * (3 - 2 * up), 0} + right * (0.12f * over - swung);
+                        const gr::Vec3 fore = gr::normalize(ahead - gr::Vec3{0, 0.4f, 0}), thumb = right * -1.0f;
+                        Moments::Hand hands[2];
+                        hands[1] = {true, {at, gr::cross(fore, thumb), fore * -1.0f, thumb * -1.0f}};
+                        hands[1].from = at, hands[1].along = fore, hands[1].grip = i >= takes && i < lets ? 1.0f : 0.0f;
+                        if (moments.touched()) said.pickups[0].number = 0; // (the game has heard)
+                        moments.scene(said, none, comfort), moments.hands(level, 1 / hz, hands, o.at, ahead, true, true, comfort);
+                        o.look.calls = glow * moments.calls(1 / hz), o.look.glow = glow * moments.glow(1 / hz, 0);
+                        draws();
+                    }
+                    const std::string name = o.shot + "." + as;
+                    write_picture(*gpu, target, name + ".moves.ppm");
+                    for (int k = 0; k < 48; k++) draws();
+                    write_picture(*gpu, target, name + ".held.ppm");
+                    for (const auto& e : level.elsewhere) std::printf("toss: %s, place %d at %.2f %.2f %.2f, glows %d keeps %d calls %d tells %d, light %.2f %.2f\n", as, e.place, double(e.rows[3]), double(e.rows[7]), double(e.rows[11]), e.glows, e.keeps, e.calls, e.tells, double(o.look.glow), double(o.look.calls));
+                }
+                o.look.glow = glow;
             }
             const int frames = o.live_run ? -1 : std::max(o.frames, 1);
             const bool held = o.try_moves.ends_with(",held"); // (the same moment, held still: what the picture should be)

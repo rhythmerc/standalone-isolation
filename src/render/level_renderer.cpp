@@ -2095,7 +2095,7 @@ void LevelRenderer::light_fires() {
     }
 }
 
-void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
+void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views, const Look& look) {
     // The four side planes of each view, from its matrix's rows; a part is drawn when a view may see it.
     float planes[2][4][4];
     for (int v = 0; v < views.count; v++)
@@ -2217,6 +2217,10 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
         for (const auto& [place, much] : glowed_) if (!glows.contains(place)) differs(place, 0);
         glowed_ = std::move(glows);
     }
+    // And what glows as something to use, by the game's word (orange) or as a thing for a hand: all of a color as bright.
+    const bool orange = movers && look.glow != glow_before_, flares_up = std::abs(look.glow - glow_before_) > 0.01f; // (as it comes or goes, and not only beats)
+    glow_before_ = look.glow;
+    std::map<int, float> shone;
     auto by_strips = [&](const Part& p) {
         for (const auto& s : strips_) if (const gr::Vec3 d = p.center - gr::Vec3{s[0], s[1], s[2]}; gr::dot(d, d) < (s[3] + p.radius) * (s[3] + p.radius)) return true;
         return false;
@@ -2258,6 +2262,8 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
                 if (Mover* m = mover(p.geometry, false)) std::copy_n(p.instance.rows, 12, m->now), std::copy_n(was->second.data(), 12, m->was), m->through = blended;
         if (!fresh.empty()) if (const auto is = fresh.find(int(i)); is != fresh.end())
             if (Mover* m = mover(p.geometry, false)) std::copy_n(p.instance.rows, 12, m->now), std::copy_n(p.instance.rows, 12, m->was), m->through = -is->second;
+        if (orange && !blended && away < 6 && out[at - 1].room - room_of(out[at - 1].room) == kGlows && !rows_before_.contains(int(i)) && !fresh.contains(int(i)))
+            if (Mover* m = mover(p.geometry, false)) std::copy_n(p.instance.rows, 12, m->now), std::copy_n(p.instance.rows, 12, m->was), m->through = flares_up ? 4.0f : -kGlowing;
         nearest = std::min(nearest, away);
         return true;
     };
@@ -2284,6 +2290,11 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
     for (const Elsewhere& e : elsewhere) if (e.place >= 0 && e.opacity > 0) {
         const auto was = elsewhere_before_.find(e.place);
         std::copy_n(e.rows, 12, went[e.place].begin());
+        // How brightly it glows (level.frag), and whether that is another than in the last frame. Lying there as it beats, it is as a button; as it moves, or is taken or let go, nothing of the old light is to go along with it.
+        const float glows = e.cued ? look.cue : e.glows ? (e.keeps ? std::max(look.glow, look.calls) : look.glow) : e.calls ? look.calls : e.tells ? look.calls * 0.16f : 0;
+        shone[e.place] = glows;
+        const auto lit = shone_.find(e.place);
+        const float relit = lit == shone_.end() ? 0 : std::abs(glows - lit->second);
         for (const int k : places_[size_t(e.place)].parts) {
             Part p = parts_[size_t(k)];
             if (p.group >= 0 && p.from > 0) continue; // (its nearest shape)
@@ -2305,12 +2316,15 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
             p.instance.diffuse_scale[3] *= e.opacity;
             out[at] = p.instance;
             if (!effects.probes && out[at].lightmap[0] == 0) out[at].lightmap[2] = -1;
-            if (was != elsewhere_before_.end() && (blended || was->second != went[e.place])) // (what is seen through, standing still too: as the head turns, the frame has only the depth of what is behind it)
-                if (Mover* m = mover(p.geometry, false)) std::copy_n(e.rows, 12, m->now), std::copy_n(was->second.data(), 12, m->was), m->through = blended;
+            const bool moves = was != elsewhere_before_.end() && was->second != went[e.place];
+            if (was != elsewhere_before_.end() && !moves && !blended && relit > 0 && relit < 0.02f && gr::length(p.center - eye) < 6) {
+                if (Mover* m = mover(p.geometry, false)) std::copy_n(e.rows, 12, m->now), std::copy_n(e.rows, 12, m->was), m->through = -kGlowing;
+            } else if (was != elsewhere_before_.end() && (blended || moves || relit > 0)) // (what is seen through, standing still too: as the head turns, the frame has only the depth of what is behind it)
+                if (Mover* m = mover(p.geometry, false)) std::copy_n(e.rows, 12, m->now), std::copy_n(was->second.data(), 12, m->was), m->through = float(blended) + (relit > 0 ? 4.0f : 0.0f);
             drawn_.push_back({p.geometry, as, at++, 1, gr::length(p.center - eye), false, by_strips(p), e.worn && effects.helmet && suit_helmets_.contains(e.place)});
         }
     }
-    elsewhere_before_ = std::move(went);
+    elsewhere_before_ = std::move(went), shone_ = std::move(shone);
     const Uint32 figures_from = at;
     beat_watch();
     // Her hands: the bones for them after the game's own. Of the two sets the game has of them, the one it would show.
