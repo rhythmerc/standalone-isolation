@@ -21,7 +21,7 @@ Then the debug panel, Levels:
 | Dev room | with our ways to use things |
 | Dev room, vanilla | with the game's: its scripts as they are, all of it used by A, also what is done by hand elsewhere (generators, keypads, radios, terminals, vents) |
 
-They are listed if the level is there. On the headset it belongs with the game's other levels, `share/data/data/env/production/bsp_torens` (318 MB); that has not been tried yet.
+They are listed if the level is there. On the headset it belongs with the game's other levels, `share/data/data/env/production/bsp_torens` (318 MB); it loads there in 6.7 s (2026-12-28), and nothing in it has been used there yet.
 
 ## To see how the game does it
 
