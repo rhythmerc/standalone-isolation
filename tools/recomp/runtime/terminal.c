@@ -56,22 +56,23 @@ static const struct { uint32_t script, from, when, to; End instead; uint32_t of,
 };
 enum { LINKS = sizeof links / sizeof *links };
 static uint32_t word(const uint8_t* at) { uint32_t v; memcpy(&v, at, 4); return v; }
-int terminal_script(uint8_t* data, size_t size) {
+static int script_by(uint8_t* data, size_t size, size_t step, int* loose) {
     End ends[LINKS];
-    int changed = 0, fence = 0;
-    for (size_t at = 0; at + 4 <= size && !fence; at += 4) fence = word(data + at) == FENCE;
-    for (int i = 0; i < LINKS; i++) ends[i] = links[i].instead;
+    int changed = 0, fence = 0, known[LINKS]; // (known: what is at the other end; its kind is 0 in the dev room's script, which CathodeLib has written)
+    for (size_t at = 0; at + 4 <= size && !fence; at += step) fence = word(data + at) == FENCE;
+    for (int i = 0; i < LINKS; i++) ends[i] = links[i].instead, known[i] = !ends[i].to;
     // Twice: what the other ends are is in links of its own.
     for (int pass = 0; pass < 2; pass++)
-        for (size_t at = 0; at + 32 <= size; at += 4) {
+        for (size_t at = 0; at + 32 <= size; at += step) {
             const uint32_t script = word(data + at);
             if (script != SCRIPT && script != SHOWER && script != (uint32_t)VENT && script != (uint32_t)GEN && script != PAD && !(fence && script == PUSH)) continue;
             uint8_t* const d = data + at;
             const uint32_t from = word(d + 8), when = word(d + 16), to = word(d + 20), kind = word(d + 24), what = word(d + 28);
             for (int i = 0; i < LINKS; i++) {
                 if (links[i].script != script) continue;
-                if (!pass && ends[i].to && to == ends[i].to && (!ends[i].what || what == ends[i].what) && !ends[i].kind && !(from == links[i].from && when == links[i].when && to == links[i].to)) ends[i].kind = kind, ends[i].what = what;
-                if (pass && from == links[i].from && when == links[i].when && to == links[i].to && (ends[i].kind || !ends[i].to)) {
+                if (!pass && ends[i].to && to == ends[i].to && (!ends[i].what || what == ends[i].what) && !known[i] && !(from == links[i].from && when == links[i].when && to == links[i].to)) ends[i].kind = kind, ends[i].what = what, known[i] = 1;
+                if (pass && from == links[i].from && when == links[i].when && to == links[i].to && known[i]) {
+                    if (!kind) *loose = 1;
                     if (ends[i].to) memcpy(d + 20, &ends[i], 12);
                     if (links[i].of) memcpy(d + 8, &links[i].of, 4), memcpy(d + 16, &links[i].at, 4);
                     changed++;
@@ -80,6 +81,15 @@ int terminal_script(uint8_t* data, size_t size) {
             }
         }
     return changed;
+}
+// The game's own links are at multiples of four bytes. The dev room's are anywhere, and in it the kind of what is at a link's end is not filled in, which tells it.
+static int vanilla;
+void terminal_vanilla(int is) { vanilla = is; }
+int terminal_script(uint8_t* data, size_t size) {
+    if (vanilla) return 0;
+    int loose = 0;
+    const int changed = script_by(data, size, 4, &loose);
+    return changed && !loose ? changed : changed + script_by(data, size, 1, &loose);
 }
 
 // ---- its film ----
@@ -315,8 +325,8 @@ int is_terminal(uint64_t record) { return terminal_icon(record); }
 // (That of the lockers for a space suit is their own: a lever pulled by hand. All that can be taken along has one of its own, too: REQUIRED_ASSETS\PICKUPS\PICKUP_COMMON.)
 enum { SUIT_ICON = 0x1CD39A0C, PICKUP_ICON = 0x1321FBF7, BUTTON_ICON = 0x447656CD, SHOWER_WHERE = (int)0xE22CEC2E, DOCUMENTS_WHERE = (int)0xCC3A9A6A,
        FENCE_ICON = (int)0xA4126B28, FENCE_WHERE = (int)0xF0A2581B }; // (the fence's: ARCHETYPES\MISC_SUBARCHETYPES\WALL_CONTROL_PACKAGE has one of its own, told of by the foot of its box)
-// (the generators', of all levels)
-static int is_generator(uint32_t where) { return where == 0x865969D0 || where == 0x21E1D348 || where == 0xFE0D980B || where == 0x7AE5E5C0 || where == 0x3DCD739B; }
+// (the generators', of all levels; the last is the dev room's)
+static int is_generator(uint32_t where) { return where == 0x865969D0 || where == 0x21E1D348 || where == 0xFE0D980B || where == 0x7AE5E5C0 || where == 0x3DCD739B || where == 0x92656BE7; }
 static int is_fence(uint64_t record) { return AT(uint32_t, record + 0x58) == (uint32_t)FENCE_ICON && AT(uint32_t, record + 0x5C) == (uint32_t)FENCE_WHERE; }
 int is_pickup(uint64_t record) { return AT(uint32_t, record + 0x58) == PICKUP_ICON; }
 int by_hand(const LiveHead* h, uint64_t record, int which) {
@@ -324,12 +334,14 @@ int by_hand(const LiveHead* h, uint64_t record, int which) {
     return 0;
 }
 int is_locker(uint64_t record) { return AT(uint32_t, record + 0x58) == SUIT_ICON; }
-int by_touch(uint64_t record) { return is_fence(record) || AT(uint32_t, record + 0x58) == SUIT_ICON || (AT(uint32_t, record + 0x58) == BUTTON_ICON && (AT(uint32_t, record + 0x5C) == (uint32_t)SHOWER_WHERE || AT(uint32_t, record + 0x5C) == (uint32_t)DOCUMENTS_WHERE || is_radio(AT(uint32_t, record + 0x5C)) || is_recorder(AT(uint32_t, record + 0x5C)) || is_generator(AT(uint32_t, record + 0x5C)))); }
+int by_touch(uint64_t record) { return !vanilla && (is_fence(record) || AT(uint32_t, record + 0x58) == SUIT_ICON || (AT(uint32_t, record + 0x58) == BUTTON_ICON && (AT(uint32_t, record + 0x5C) == (uint32_t)SHOWER_WHERE || AT(uint32_t, record + 0x5C) == (uint32_t)DOCUMENTS_WHERE || is_radio(AT(uint32_t, record + 0x5C)) || is_recorder(AT(uint32_t, record + 0x5C)) || is_generator(AT(uint32_t, record + 0x5C))))); }
 // (ARCHETYPES\TRAVERSAL\VENT_Y075: to climb in once its iris is open, and what it says while it has no power or is locked. The game shows the first only
 // as she stands on the floor before it, open; used, a scripted animation takes her in, and until then a barrier keeps her out. Here there is neither: see its links above.)
 enum { VENT_ICON = 0x046A82A5, VENT_POWER = 0x50096612, VENT_LOCK = (int)0xE8767FC5 };
 int is_vent(uint64_t record) { const uint32_t is = AT(uint32_t, record + 0x58); return is == VENT_ICON || is == VENT_POWER || is == (uint32_t)VENT_LOCK; }
-int is_open_vent(uint64_t record) { return AT(uint32_t, record + 0x58) == VENT_ICON; }
+// (AYZ\CONTROLS\HIDING_CUPBOARD and its like begin half a metre under the floor. The trolley to hide in is told of right.)
+float use_up(uint64_t record) { const uint32_t is = AT(uint32_t, record + 0x58); return is == 0x5DC33E3Eu ? 1.6f : 0; }
+int is_open_vent(uint64_t record) { return !vanilla && AT(uint32_t, record + 0x58) == VENT_ICON; }
 // With nothing in the opening she walks in as she walks out (docs/SCENE.md), if she is low enough: so she crouches as she comes to it, and stands up again once she
 // has come out, unless she was crouched before. Its floor is 0.4 m over the room's: her feet go up to it, and down from it, over the last steps before it, instead
 // of her being caught at its edge. All of it is her own walk: she can stop in it and turn back.
@@ -448,6 +460,7 @@ enum { KEYS_MOST = 8 };
 static struct { uint32_t state, heard; float at[3]; int is, keys[KEYS_MOST], count, begun, lit; double asked, shone; } pad;
 uint32_t keypad_now(void) { return pad.state; }
 int by_keypad(uint64_t use) {
+    if (vanilla) return 0;
     const float* const at = (const float*)(uintptr_t)(use + 0x40);
     return pad.is && pad.state && hypotf(at[0] - pad.at[0], at[2] - pad.at[2]) < .3f && fabsf(at[1] - pad.at[1]) < 1.9f; // (its own, and the door's, at the foot)
 }

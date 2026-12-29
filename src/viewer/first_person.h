@@ -18,6 +18,7 @@ struct Comfort {
     float straight = 15;     // degrees: a stick pushed this near to straight ahead, back or aside goes just there (a bow-tie dead zone)
     bool body = false;       // the player's own body shown
     bool hands = true;       // her hands, where the controllers are
+    bool flat = false;       // the scenes that move her head by themselves on a flat screen before the player, as they were made to be seen
     bool blink = true;       // the scenes that move her head by themselves told with a blink (viewer/moments.h), else as the game plays them
     bool cards = true;       // cards put in by hand
     bool things = true;      // loose things taken in the hand, and thrown

@@ -20,6 +20,8 @@ inline constexpr LevelStart kLevelStarts[] = {
     {"27.3 Solace", "Solace", "M27Pt03"}, {"29.4 Tech hub", "TECH_Hub", "M29Pt04_FromReactor"}, {"30.1 Comms", "TECH_Comms", "M30_Pt01_FromAnesidora"},
     {"32.1 Penthouse", "HAB_CorporatePent", "M32Pt01_FromComms"}, {"32.2 Airport", "HAB_Airport", "M32Pt02_FromHabitation"}, {"33.1 Tow platform", "ENG_TowPlatform", "M33Pt01_FromHabAirport"},
     {"34.1 Torrens", "BSP_Torrens", "EPILOGUE_FromAirlock"},
+    {"Dev room", "BSP_Torens", "Dev_Room"}, // (made by tools/devroom from the player's copy; under a name that the game's list of levels has, and no level of its own)
+    {"Dev room, vanilla", "BSP_Torens", "!Dev_Room"}, // (the same, with the game's own ways to use things in place of ours)
 };
 
 } // namespace iso

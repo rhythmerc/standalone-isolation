@@ -8,6 +8,7 @@ struct Effects {
     bool smoke_shadows = true; // the lamps' in them
     bool round_smoke = false; // as soft balls, else as the game's cards, which turn towards the eyes
     bool smoke_stays = true; // a card of smoke keeps facing where the eyes were as it began; else a whole cloud turns after them
+    bool labels = true;       // the names in the air, of a level that has them (labels.cpp)
     bool steady_smoke = true; // what moves by the game's clock goes evenly from picture to picture (steady_clock.h); else as the game's frames come
     bool flare_smoke = false; // what a flare gives off beside its fire
     enum FlarePart { FlareLight = 1, FlareGlow = 2, FlareFlame = 4, FlareSparks = 8 };

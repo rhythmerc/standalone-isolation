@@ -1,0 +1,327 @@
+# The dev room: what is in it and where (docs/DEV_ROOM.md). In metres; y is up, and the floor is at 0. A turn of 0 faces -z: what hangs on the wall at +z.
+#   <name or -> <x> <y> <z> <turn> <level it is taken from> <piece> [as:<n>] [setting=value]...    as:<n>: set up as the nth of them in that level is
+#   x or z as <first>*<how many>*<step>: a row of them. A setting: true, false, a number, text:<text>, enum:<which>:<number>, of:<x>,<y>,<z> or at:<x>,<y>,<z>[,<turn>];
+#   zone <name>: the pieces after it are in that zone.
+#   label <x> <y> <z> <name>, tag <x> <y> <z> <name>: what the viewer writes in the air there.
+#   <id>[/<id>...].<setting> is one of something inside the piece. The game's own walls, doors and what hangs on them have the floor at 0.5.
+
+# ---- the shell: 37 by 25.5 m ----
+- -9.25*2*18.5 0 -6.25 0 hab_corporatepent Ceiling_Floors\Floor_Game_Room
+- -9.25*2*18.5 0 6.5 0 hab_corporatepent Ceiling_Floors\Floor_Game_Room
+- -18.5*3*18.5 -0.02 0 0 hab_corporatepent Ceiling_Floors\Floor_Game_Room        # (the pieces have their corners cut off: these are under them there)
+- -18.5*3*18.5 -0.02 -12.75 0 hab_corporatepent Ceiling_Floors\Floor_Game_Room
+- -18.5*3*18.5 -0.02 12.75 0 hab_corporatepent Ceiling_Floors\Floor_Game_Room
+- -17.5*15*2.5 -0.5 12.6 0 hab_corporatepent Interior_Elements\Wall_B
+- -17.5*15*2.5 -0.5 -12.6 180 hab_corporatepent Interior_Elements\Wall_B
+- 18.6 -0.5 -11.25*10*2.5 90 hab_corporatepent Interior_Elements\Wall_B
+- -18.6 -0.5 -11.25*10*2.5 -90 hab_corporatepent Interior_Elements\Wall_B
+- -16.5*8*4.7 2.35 -12.4 0,180,0 tech_comms Lights\Small_Strip
+- -16.5*8*4.7 2.35 12.4 0 tech_comms Lights\Small_Strip
+
+# ---- light ----
+node light00 LightReference type=enum:LIGHT_TYPE:0 colour=of:255,240,220 intensity_multiplier=1.3 start_attenuation=0.5 end_attenuation=11.0 is_specular=true cast_shadow=false light_on_reset=true show_on_reset=true position=at:-15,3.4,-9.5
+node light01 LightReference type=enum:LIGHT_TYPE:0 colour=of:255,240,220 intensity_multiplier=1.3 start_attenuation=0.5 end_attenuation=11.0 is_specular=true cast_shadow=false light_on_reset=true show_on_reset=true position=at:-15,3.4,-2
+node light02 LightReference type=enum:LIGHT_TYPE:0 colour=of:255,240,220 intensity_multiplier=1.3 start_attenuation=0.5 end_attenuation=11.0 is_specular=true cast_shadow=false light_on_reset=true show_on_reset=true position=at:-15,3.4,8.5
+node light10 LightReference type=enum:LIGHT_TYPE:0 colour=of:255,240,220 intensity_multiplier=1.3 start_attenuation=0.5 end_attenuation=11.0 is_specular=true cast_shadow=false light_on_reset=true show_on_reset=true position=at:-9,3.4,-9.5
+node light11 LightReference type=enum:LIGHT_TYPE:0 colour=of:255,240,220 intensity_multiplier=1.3 start_attenuation=0.5 end_attenuation=11.0 is_specular=true cast_shadow=false light_on_reset=true show_on_reset=true position=at:-9,3.4,-2
+node light12 LightReference type=enum:LIGHT_TYPE:0 colour=of:255,240,220 intensity_multiplier=1.3 start_attenuation=0.5 end_attenuation=11.0 is_specular=true cast_shadow=false light_on_reset=true show_on_reset=true position=at:-9,3.4,8.5
+node light20 LightReference type=enum:LIGHT_TYPE:0 colour=of:255,240,220 intensity_multiplier=1.3 start_attenuation=0.5 end_attenuation=11.0 is_specular=true cast_shadow=false light_on_reset=true show_on_reset=true position=at:-3,3.4,-9.5
+node light21 LightReference type=enum:LIGHT_TYPE:0 colour=of:255,240,220 intensity_multiplier=1.3 start_attenuation=0.5 end_attenuation=11.0 is_specular=true cast_shadow=false light_on_reset=true show_on_reset=true position=at:-3,3.4,-2
+node light22 LightReference type=enum:LIGHT_TYPE:0 colour=of:255,240,220 intensity_multiplier=1.3 start_attenuation=0.5 end_attenuation=11.0 is_specular=true cast_shadow=false light_on_reset=true show_on_reset=true position=at:-3,3.4,8.5
+node light30 LightReference type=enum:LIGHT_TYPE:0 colour=of:255,240,220 intensity_multiplier=1.3 start_attenuation=0.5 end_attenuation=11.0 is_specular=true cast_shadow=false light_on_reset=true show_on_reset=true position=at:3,3.4,-9.5
+node light31 LightReference type=enum:LIGHT_TYPE:0 colour=of:255,240,220 intensity_multiplier=1.3 start_attenuation=0.5 end_attenuation=11.0 is_specular=true cast_shadow=false light_on_reset=true show_on_reset=true position=at:3,3.4,-2
+node light32 LightReference type=enum:LIGHT_TYPE:0 colour=of:255,240,220 intensity_multiplier=1.3 start_attenuation=0.5 end_attenuation=11.0 is_specular=true cast_shadow=false light_on_reset=true show_on_reset=true position=at:3,3.4,8.5
+node light40 LightReference type=enum:LIGHT_TYPE:0 colour=of:255,240,220 intensity_multiplier=1.3 start_attenuation=0.5 end_attenuation=11.0 is_specular=true cast_shadow=false light_on_reset=true show_on_reset=true position=at:9,3.4,-9.5
+node light41 LightReference type=enum:LIGHT_TYPE:0 colour=of:255,240,220 intensity_multiplier=1.3 start_attenuation=0.5 end_attenuation=11.0 is_specular=true cast_shadow=false light_on_reset=true show_on_reset=true position=at:9,3.4,-2
+node light42 LightReference type=enum:LIGHT_TYPE:0 colour=of:255,240,220 intensity_multiplier=1.3 start_attenuation=0.5 end_attenuation=11.0 is_specular=true cast_shadow=false light_on_reset=true show_on_reset=true position=at:9,3.4,8.5
+node light50 LightReference type=enum:LIGHT_TYPE:0 colour=of:255,240,220 intensity_multiplier=1.3 start_attenuation=0.5 end_attenuation=11.0 is_specular=true cast_shadow=false light_on_reset=true show_on_reset=true position=at:15,3.4,-9.5
+node light51 LightReference type=enum:LIGHT_TYPE:0 colour=of:255,240,220 intensity_multiplier=1.3 start_attenuation=0.5 end_attenuation=11.0 is_specular=true cast_shadow=false light_on_reset=true show_on_reset=true position=at:15,3.4,-2
+node light52 LightReference type=enum:LIGHT_TYPE:0 colour=of:255,240,220 intensity_multiplier=1.3 start_attenuation=0.5 end_attenuation=11.0 is_specular=true cast_shadow=false light_on_reset=true show_on_reset=true position=at:15,3.4,8.5
+
+# ---- how she comes in ----
+start 0 0 0 0 hab_airport Mission\StartMission 0152109d=text:Dev_Room 7b825e33=0 MissionNumber=99.1
+she 0 0.05 -9 0 hab_airport Mission\SpawnPositionSelect 310ce81d=true 7b825e33=0 80edd5f2=true f2319c3d=0
+node entry Checkpoint is_first_checkpoint=true 9b651528=text:Entry
+node auto Checkpoint is_first_autorun_checkpoint=true 9b651528=text:AUTORUN_CHECKPOINT
+node active SetAsActiveMissionLevel
+node see ScreenFadeInTimed time=1.0
+link auto b3b25f0a start 2ebc064e
+link entry b3b25f0a she 46a87f4e
+link entry b3b25f0a active d9d0ca29
+link start 9bbdba4b she 46a87f4e
+link start 9bbdba4b active d9d0ca29
+link she 1e8efb68 see 830c2104
+
+# ---- what she carries: every weapon and tool of the game's own debug set, loaded, and some of each thing that is made or found ----
+load 0 0 0 0 hab_airport Weapons\Debug_Loadout 3b92d767=true 59709801=true 60267d01=true 8f8728a4=true 9a6425f3=true a8ca0bce=true b3664453=true e73de6d2=true 6a6bceab=8 780880ed=1 48550c23=100 209409ab=6 4e8cb418=8 1477ee7a=5 1593a9f5=10 da090b08=16 1fb180e5=5 21a19c4a=5 31bafc75=5 53e82bd2=5 6defa156=300 944a519c=5 bc5becb1=36 d6729074=5 e624c2c8=5 fa00df0f=5
+link she 1e8efb68 load 8909a4c2
+tools 0 0 0 0 hab_airport GatingTools\Debug_GatingTool df1c87dc=true ccc5df1b=5 25f847ad=true 4b8720fe=3 5b9a8508=true ba7e1da1=true
+link she 1e8efb68 tools 766fcf6c
+# (what things are made of; and bolts, which that set asks for by a name that the game has no more)
+node more AddToInventory
+link she 1e8efb68 more trigger
+node has_bolt InventoryItem item=text:bolt 02f3afef=10
+link more items has_bolt reference
+node has_scrap InventoryItem item=text:scrap 02f3afef=200
+link more items has_scrap reference
+node has_sharp_blade InventoryItem item=text:sharp_blade 02f3afef=3
+link more items has_sharp_blade reference
+node has_gel InventoryItem item=text:gel 02f3afef=3
+link more items has_gel reference
+node has_pipe InventoryItem item=text:pipe 02f3afef=3
+link more items has_pipe reference
+node has_explosive InventoryItem item=text:explosive 02f3afef=3
+link more items has_explosive reference
+node has_adhesive InventoryItem item=text:adhesive 02f3afef=3
+link more items has_adhesive reference
+node has_gasoline InventoryItem item=text:gasoline 02f3afef=3
+link more items has_gasoline reference
+node has_high_voltage_battery InventoryItem item=text:high_voltage_battery 02f3afef=3
+link more items has_high_voltage_battery reference
+node has_charge InventoryItem item=text:charge 02f3afef=3
+link more items has_charge reference
+
+# ---- what follows is in a zone of the game's: keypads, what is looked through and what is cut open begin only as theirs is loaded ----
+node room Zone name=text:Dev_Room suspend_on_unload=true
+link she 1e8efb68 room request_load
+zone room
+
+# ---- doors, a row across the room, open floor on both sides: one of each way to open them ----
+# (The two with a pad are far apart: near one another, as she leaves the one the other's goes dark, as they share a picture. The game never has two so near.)
+- -8.75*8*2.5 -0.5 4 0 hab_corporatepent Interior_Elements\Wall_Door
+- -8.75 -0.5 4 0 tech_comms Doors\Door_SML 8566edb4=4 ae601144=true adf6d10e=enum:DOOR_MECHANISM:2 8b065577=enum:DOOR_MECHANISM:4 a52a17a1=enum:UI_KEYGATE_TYPE:1       # a code: 1234
+- -6.25 -0.5 4 0 tech_comms Doors\Door_SML 8566edb4=4 ae601144=false                                                                                                   # opens by itself
+- -3.75 -0.5 4 0 tech_comms Doors\Door_SML 8566edb4=4 ae601144=true adf6d10e=enum:DOOR_MECHANISM:3 8b065577=enum:DOOR_MECHANISM:3 8ca58f25=enum:LEVER_TYPE:0            # a lever pulled
+- -1.25 -0.5 4 0 tech_comms Doors\Door_SML 8566edb4=4 ae601144=true adf6d10e=enum:DOOR_MECHANISM:3 8b065577=enum:DOOR_MECHANISM:3 8ca58f25=enum:LEVER_TYPE:1            # a lever turned
+- 1.25 -0.5 4 0 tech_comms Doors\Door_SML 8566edb4=4 ae601144=true adf6d10e=enum:DOOR_MECHANISM:4 8b065577=enum:DOOR_MECHANISM:4                                      # a button
+- 3.75 -0.5 4 0 tech_comms Doors\Door_SML 8566edb4=4 ae601144=true adf6d10e=enum:DOOR_MECHANISM:5 8b065577=enum:DOOR_MECHANISM:4 hacking_difficulty=1                 # hacked
+- 6.25 -0.5 4 0 tech_comms Doors\Door_SML 8566edb4=4 ae601144=true adf6d10e=enum:DOOR_MECHANISM:7 8b065577=enum:DOOR_MECHANISM:4 cutting_tool_level=1                 # a lever behind a panel to cut open
+- 8.75 -0.5 4 0 tech_comms Doors\Door_SML 8566edb4=4 ae601144=true adf6d10e=enum:DOOR_MECHANISM:2 8b065577=enum:DOOR_MECHANISM:4 a52a17a1=enum:UI_KEYGATE_TYPE:0 be3584cf=132131       # a keycard, which lies on the tables
+
+# ---- a duct to crawl through, a vent in the wall at each end ----
+- -8 -0.5 9.5 -90 hab_corporatepent Interior_Elements\Wall_Vent as:0
+- -16.25 -0.5 9.5 90 hab_corporatepent Interior_Elements\Wall_Vent as:0
+iris1 -8 -0.5 9.5 0 tech_comms Doors\Iris as:0
+iris2 -16.25 -0.5 9.5 180 tech_comms Doors\Iris as:0
+node duct Logic_Vent_System        # (without it she is not taken to be in a vent)
+link duct Vent_Entrances iris1 61e6ce64
+link duct Vent_Entrances iris2 61e6ce64
+- -9.00 0.25 9.50 90 tech_comms Maintenance\Vents\Vent_Bulkhead_Exit
+- -9.25 0.25 9.50 90 tech_comms Maintenance\Vents\Vent_Bulkhead
+- -10.63 0.25 9.50 90 tech_comms Maintenance\Vents\Vent_Floor_L
+- -10.63 1.00 9.50 -180 tech_comms Maintenance\Vents\Vent_Ceiling_L
+- -10.63 0.25 8.88 -180 tech_comms Maintenance\Vents\Vent_Wall_L_C
+- -10.63 0.25 10.12 0 tech_comms Maintenance\Vents\Vent_Wall_L_C
+- -13.63 0.25 9.50 90 tech_comms Maintenance\Vents\Vent_Floor_L
+- -13.63 1.00 9.50 -180 tech_comms Maintenance\Vents\Vent_Ceiling_L
+- -13.63 0.25 8.88 -180 tech_comms Maintenance\Vents\Vent_Wall_L_C
+- -13.63 0.25 10.12 0 tech_comms Maintenance\Vents\Vent_Wall_L_C
+- -12.00 0.25 9.50 90 tech_comms Maintenance\Vents\Vent_Bulkhead
+- -12.25 0.25 9.50 90 tech_comms Maintenance\Vents\Vent_Bulkhead
+- -15.00 0.25 9.50 90 tech_comms Maintenance\Vents\Vent_Bulkhead
+- -15.25 0.25 9.50 -90 tech_comms Maintenance\Vents\Vent_Bulkhead_Exit
+- -14.6*3*2.5 -0.5 8.3 0 hab_corporatepent Interior_Elements\Wall_B
+- -14.6*3*2.5 -0.5 10.7 180 hab_corporatepent Interior_Elements\Wall_B
+- -16.25 -0.5 9.5 180 tech_comms Controls\Cutting_VentDoor as:0        # (this end has to be cut open)
+
+# ---- a ladder to a platform 3.2 m up, where she stands up ----
+- 14 0 9 0 tech_comms Traversal\Ladder_Scalable 8dae10d1/796883af.position=at:0.169,3.2,0.007 eb76bb13.position=at:0,3.34,-1.5 7276ad8d.position=at:0.003,2.74,-0.109 da36163b.position=at:0.003,3.18,0.311
+- 14 -0.23 9.3 0 tech_comms Ladders\Ladder_Filler
+- 14 0.17 9.3 0 tech_comms Ladders\Ladder_1m
+- 14 1.37 9.3 0 tech_comms Ladders\Ladder_1m
+- 14 2.74 9.3 0 tech_comms Ladders\Ladder_Top
+- 14 3.2 7.24 0 hab_airport Feature_Med\Walkway_3m_Straight
+- 17 3.2 7.24 0 hab_airport Feature_Med\Walkway_3m_Straight
+
+# ---- on the wall behind her as she comes in, from her right to her left ----
+- -16 0.92 -12.25 180 tech_comms Gameplay\Rewire as:0
+- -14 0 -12.1 180 hab_airport Controls\Lever_Housed
+- -14 -0.56 -12.08 180 hab_airport Misc_Subarchetypes\Wall_Control_Package adf6d10e=enum:DOOR_MECHANISM:3 8ca58f25=enum:LEVER_TYPE:0 6dd93976=true
+- -12.5 -0.5 -12.45 180 tech_comms Controls\TinyButton
+- -11 -0.29 -12.45 180 tech_comms Controls\Lift_Buttons
+call -9.8 1.2 -12.45 180 hab_airport Controls\Transit_CallBox
+node call_box UiSelectionBox position=at:-9.8,1.2,-12.4,180 half_dimensions=of:0.25,0.25,0.25
+call_use -9.8 1.2 -12.4 180 tech_hub Gameplay\Use a39c745c=true
+link call_use f3520086 call_box reference
+link call_use used call 85597b39
+- -8 0 -11.9 180 eng_towplatform Prototyping\InteractionSequence
+- -6 0 -12.35 90 tech_comms Gameplay\Save_Terminal as:0
+- -3.5 -0.5 -12.1 180 hab_airport Controls\Wall_Generator as:1 75d8a79d=true        # (it has power)
+- -0.5 0 -11.8 180 sci_hospitallower Generic\Power_Generator_Control
+- 2 0 -12.1 90 solace Generic\Power_InteractionHousing
+- 1.98 0.67 -11.77 180 solace Generic\Power_Lever_Cage
+- 4 0 -9.4 -34 tech_hub Misc_Subarchetypes\Use_RecordStorage as:0
+- 4.21 0.24 -11.15 -90 tech_hub Animated_Geo\AnimatedRecordStorage
+- 4.21 1.19 -9.85 -90 tech_hub RecordsRoom\RecordsStorage_Handle
+- 6 0 -12 180 tech_comms Logs\NostromoLog_Terminal as:0
+- 9*2*2 0 -11.8 180 tech_comms Engineering\EngTable
+- 9 1 -11.8 180 tech_comms Gameplay\Terminal_Interaction as:0
+- 11 1 -11.8 180 tech_comms Gameplay\Use_Keyboard as:0
+- 11.01 1.04 -11.74 180 tech_comms Feature_Sml\Keyboard_Keys
+- 11.01 1.18 -11.9 180 tech_comms Generic\VDU_20_25cm
+
+# ---- to hide in ----
+- -17 -0.5 -6 -90 tech_comms Controls\Hiding_Cupboard as:0
+- -17 -0.5 -3 -90 tech_comms Controls\Hiding_Cupboard_Freestanding
+- -16 0 0 -90 tech_comms Controls\Hiding_Trolley as:0
+
+- -16.8 0 4 -90 tech_comms Feature_Sml\SuitCupboard as:0        # (what she puts a space suit on in)
+
+# ---- on tables: what is picked up, and what is looked through ----
+- -10*6*2 0 -5 0 tech_comms Engineering\EngTable
+- -10.4 1 -5 0 tech_comms Logs\AudioLog_Recorder as:0
+- -9.7 1 -5 0 tech_comms Logs\ID_Tag
+- -8.2 1.02 -5 0,0,90 hab_airport Pickups\Keycard c7a6ef90=132131 disable_display=false
+hacker -6.4 1 -5 0 tech_hub Weapons\Hacking_Tool
+node hacker_box UiSelectionBox position=at:-6.4,1.1,-5,0 half_dimensions=of:0.25,0.25,0.25
+hacker_use -6.4 1.1 -5 0 tech_hub Gameplay\Use a39c745c=true
+link hacker_use f3520086 hacker_box reference
+link hacker_use used hacker 5782f437
+hack -5.7 1 -5 0 tech_hub Gameplay\Hacking a39c745c=true
+- -5.7 1.12 -5.04 -90 tech_hub Generic\PDA_Static
+- -4.4 1 -5 0 tech_comms Blueprints\Blueprint_Smokebomb_Tier1 8a764091=true
+- -3.7 1.1 -5 0 sci_hospitallower Weapons\Cattleprod_Door_Pickup
+- -2.4 1 -5 0 hab_airport Weapons\Shotgun_Corpse_Pickup
+tracker 0 1 -5 0 tech_rnd_hzdlab Weapons\Motion_Tracker_Pickup
+node tracker_box UiSelectionBox position=at:0,1.1,-5.1,0 half_dimensions=of:0.25,0.25,0.25
+tracker_use 0 1.1 -5.1 0 tech_hub Gameplay\Use a39c745c=true
+link tracker_use f3520086 tracker_box reference
+link tracker_use used tracker b82be7fa
+- 4 0 -5 0 tech_comms Generic\PackagingBox_INT as:0
+- 5.5 0 -5 0 tech_comms Generic\PackagingBoxLRG_INT as:0
+- 7 0 -5 0 tech_comms Generic\Cupboard_02_INT as:0
+- 8.5 0 -5 0 tech_comms Generic\Text_Terminal as:0
+- 10 0 -5 0 hab_corporatepent Engineering\LockerEng as:0
+- 2.3 1 -5 0 tech_comms Habitation\Boombox
+- 2 0 -5 0 tech_comms Engineering\EngTable
+- 12 0 -5 0 hab_shoppingcentre Weapons\Flamethrower_Stand
+
+# ---- a second row of tables: one of each thing that lies about, and the weapons and tools as they are found ----
+- -10*6*2 0 -1 0 tech_comms Engineering\EngTable
+- -10.70 1.02 -1.30 0 sci_androidlab Pickups\Sharp_Blade
+- -10.70 1.02 -0.70 0 sci_androidlab Pickups\Gel
+- -9.70 1.02 -1.30 0 sci_androidlab Pickups\Pipe
+- -9.70 1.02 -0.70 0 sci_androidlab Pickups\Explosive
+- -8.70 1.02 -1.30 0 sci_androidlab Pickups\Adhesive
+- -8.70 1.02 -0.70 0 sci_androidlab Pickups\Gasoline
+- -7.70 1.02 -1.30 0 sci_androidlab Pickups\Bolt
+- -7.70 1.02 -0.70 0 sci_androidlab Pickups\High_Voltage_Battery
+- -6.70 1.02 -1.30 0 sci_androidlab Pickups\Scrap_Q15
+- -6.70 1.02 -0.70 0 sci_androidlab Pickups\9mm_Pistol_Ammo
+- -5.70 1.02 -1.30 0 sci_androidlab Pickups\Shotgun_Shells
+- -5.70 1.02 -0.70 0 sci_androidlab Pickups\Small_Medikit
+- -4.70 1.02 -1.30 0 sci_androidlab Pickups\Molotov_Cocktail
+- -4.70 1.02 -0.70 0 sci_androidlab Pickups\EMP_Mine
+- -3.70 1.02 -1.30 0 sci_androidlab Pickups\Noisemaker
+- -3.70 1.02 -0.70 0 sci_androidlab Pickups\Flare
+- -2.70 1.02 -1.30 0 sci_androidlab Pickups\Revolver_For_Ammo
+- -2.70 1.02 -0.70 0 sci_androidlab Pickups\Shotgun_For_Ammo
+- -1.70 1.02 -1.30 0 hab_airport Pickups\Torch_Battery
+- -1.70 1.02 -0.70 0 tech_hub Pickups\Flamer_Fuel
+- -0.6 1.05 -1.2 0 eng_reactorcore Weapons\WeaponGiveToPlayerPickup_Boltgun 8a764091=true
+- 0.4 1.05 -1.2 0 eng_reactorcore Weapons\WeaponGiveToPlayerPickup_Pistol 8a764091=true
+- 2 0 -1 0 tech_comms Engineering\EngTable
+- 1.4 1.05 -1.2 0 sci_hub GatingTools\CuttingTool_Tier1 78a5c429=true
+- 2.2 1.05 -1.2 0 sci_androidlab GatingTools\HackingTool_Tier2 78a5c429=true
+- 1.8 1.05 -0.8 0 hab_airport GatingTools\Crowbar 78a5c429=true
+- 2.7 1.05 -0.8 0 tech_muthrcore GatingTools\GasMask 78a5c429=true
+
+# ---- the big ones, and those that go with a door ----
+- 11.25 -0.5 4 0 hab_corporatepent Interior_Elements\Wall_Door
+- 11.25 -0.5 4 0 tech_comms Doors\Door_SML 8566edb4=4 ae601144=true adf6d10e=enum:DOOR_MECHANISM:1 8b065577=enum:DOOR_MECHANISM:4
+- 11.25 -0.5 4 0 tech_comms Gameplay\Door_Brace as:0
+- 0 1.5 9.5 90 tech_comms Gameplay\Dial_System as:0
+- 10.8 0 11.8 0 tech_comms Engineering\EngTable
+- 10.8 1 11.7 0 tech_comms Gameplay\Mini_Games as:0
+- 10.8 1.2 11.89 0 tech_comms Generic\VDU_20_25cm
+- 8.5 0.3 11 0 eng_towplatform Engineering\Self_Destruct_Module_01
+- 6 0 8.2 0 tech_comms Lifts\Internal_Lift
+- 16 -0.7 -7 0 tech_comms Doors\Door_FloorVent_TCH as:0
+
+# ---- the names over things, by which they are called when they are talked about (viewer/labels.h): a label is read from across the room, a tag from near ----
+label -8.75 2.3 3.45 Keypad door
+label -8.75 2.3 4.55 Keypad door
+label -6.25 2.3 3.45 Automatic door
+label -6.25 2.3 4.55 Automatic door
+label -3.75 2.3 3.45 Pull lever door
+label -3.75 2.3 4.55 Pull lever door
+label -1.25 2.3 3.45 Turn lever door
+label -1.25 2.3 4.55 Turn lever door
+label 1.25 2.3 3.45 Button door
+label 1.25 2.3 4.55 Button door
+label 3.75 2.3 3.45 Hacking door
+label 3.75 2.3 4.55 Hacking door
+label 6.25 2.3 3.45 Cutting door
+label 6.25 2.3 4.55 Cutting door
+label 8.75 2.3 3.45 Keycard door
+label 8.75 2.3 4.55 Keycard door
+label 11.25 2.3 3.45 Braced door
+label 11.25 2.3 4.55 Braced door
+label -7.6 1.9 9.5 Vent
+label -16.7 1.9 9.5 Cutting vent
+label 14 1.9 8.4 Ladder
+label -16 2 -12 Rewire box
+label -14 2 -11.9 Housed lever
+label -12.5 1.6 -12.2 Tiny button
+label -11 1.6 -12.2 Lift buttons
+label -9.8 1.8 -12.1 Transit call box
+label -8 2.1 -11.7 Interaction sequence
+label -6 2.1 -12 Save terminal
+label -3.5 2.3 -11.8 Wall generator
+label -0.5 2.1 -11.6 Generator control
+label 2 2.1 -11.7 Cage lever
+label 4 2.3 -10 Record storage
+label 6 2.1 -11.7 Nostromo terminal
+label 9 1.8 -11.6 Terminal
+label 11 1.8 -11.6 Keyboard
+label -16.7 2.4 -6 Locker
+label -16.7 2.4 -3 Freestanding locker
+label -16 1.5 0 Trolley
+label -16.4 2.4 4 Suit locker
+label 4 1.2 -5 Crate
+label 5.5 1.4 -5 Large crate
+label 7 2.2 -5 Cupboard
+label 8.5 1.9 -5 Text terminal
+label 10 2.3 -5 Dressing locker
+label 12 2.1 -5 Flamethrower stand
+label 0 2.3 9.5 Dial system
+label 10.8 2 11.6 Tracker mini game
+label 8.5 2 11 Self destruct module
+label 6 2.6 8.2 Internal lift
+label 16 0.9 -7 Floor vent
+tag -10.4 1.25 -5 Audio recorder
+tag -9.7 1.2 -5 ID tag
+tag -8.2 1.25 -5 Keycard
+tag -6.4 1.35 -5 Hacking tool pickup
+tag -5.7 1.4 -5 Hacking device
+tag -4.4 1.25 -5 Blueprint
+tag -3.7 1.35 -5 Stun baton
+tag -2.4 1.3 -5 Shotgun
+tag 0 1.35 -5 Motion tracker
+tag 2.3 1.4 -5 Radio
+tag -10.7 1.25 -1.3 Sharp blade
+tag -10.7 1.25 -0.7 Gel
+tag -9.7 1.25 -1.3 Pipe
+tag -9.7 1.25 -0.7 Explosive
+tag -8.7 1.25 -1.3 Adhesive
+tag -8.7 1.25 -0.7 Gasoline
+tag -7.7 1.25 -1.3 Bolt
+tag -7.7 1.25 -0.7 Battery
+tag -6.7 1.25 -1.3 Scrap
+tag -6.7 1.25 -0.7 Pistol ammo
+tag -5.7 1.25 -1.3 Shotgun shells
+tag -5.7 1.25 -0.7 Medikit
+tag -4.7 1.25 -1.3 Molotov
+tag -4.7 1.25 -0.7 EMP mine
+tag -3.7 1.25 -1.3 Noisemaker
+tag -3.7 1.25 -0.7 Flare
+tag -2.7 1.25 -1.3 Revolver ammo
+tag -2.7 1.25 -0.7 Shotgun ammo
+tag -1.7 1.25 -1.3 Torch battery
+tag -1.7 1.25 -0.7 Flamethrower fuel
+tag -0.6 1.35 -1.2 Bolt gun
+tag 0.4 1.35 -1.2 Revolver
+tag 1.4 1.35 -1.2 Cutting tool
+tag 2.2 1.35 -1.2 Hacking tool
+tag 1.8 1.35 -0.8 Maintenance jack
+tag 2.7 1.35 -0.8 Gas mask

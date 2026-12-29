@@ -126,6 +126,18 @@ A monitor's picture is a texture of the level (`screen_anim_...`) that the game 
 back without waiting, `LevelRenderer::film` shows it on every surface with that texture. Seen: the sign-in at Ripley's console on
 its three monitors. On the PC `ISO_FILMS=1` has them drawn too (`pc_films.c`).
 
+## Lockers to hide in
+
+Told of (+0x40, +0x4C of what can be used; icon 0x5DC33E3E) by where the prefab begins: at its left edge, half a metre under the floor. Its handle is 1.6 m above that, and pointed at it was more than 20
+degrees off, so A did nothing at a locker's door, in any level; `use_up` in `terminal.c` puts it right.
+
+## The pads of doors in a level of ours
+
+What a door's pad shows is one film for all pads, `KEYPAD_DISPLAY.GFX` (its layer: `keypad_display`), which is bound to the pad she comes near (0xE9F830) and goes dark as
+she leaves one (0xE5EB80, then 0xCC8B50). So two pads must not be so near one another that she is at both. Where its parts begin, by frame: 1 locked, 2 low power, 4 a card is
+asked for, 19 a code, 34 a card with an override, 50 wrong, 77 right, 110 unlocked, 111 numbers are taken, 121 let in, 154 dark. The films of pads, and what is looked through or cut
+open, only begin as the zone they are in is loaded: in a level without a `Zone` they never do.
+
 ## Terminals
 
 The terminals with text are one script in every level, `ARCHETYPES\GAMEPLAY\TERMINAL_INTERACTION` (0x985DE9EE; script facts by CathodeLib, MIT).
@@ -135,7 +147,7 @@ and leaving does the last part at once.
 
 `commands.bin`: its size, how many commands, the size of their data (32 bits each); the commands (8 bytes each); the data. The game reads
 the data in one `fread`. A link is eight 32-bit numbers there: the script, the link, from which entity, its kind, what of it, to which entity,
-its kind, what of it. Names are hashes.
+its kind, what of it. Names are hashes. In the game's levels a link is at a multiple of four bytes; in the dev room's, which CathodeLib writes, at any, and the kinds are 0.
 
 | Where | What |
 |---|---|

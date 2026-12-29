@@ -26,6 +26,10 @@ class Unsupported(Exception):
 # work through locks. It reads across 16 bytes all the time, and there an ordered read costs a signal on the headset (unaligned.h).
 UNORDERED = [(0x224CE90, 0x22C0000)]
 
+# Calls of the game that the runtime is to see (guest_around), which it does of those through a pointer only: where each comes back to, and whom it calls.
+# These two: a level's models_level.bin is not one the game came with (runtime/jump.c).
+SEEN = [(0xC311CF, 0x1241270), (0xC311E4, 0x1241270)]
+
 class GameLifter(Lifter):
     def __init__(self, image):
         super().__init__(image.high - image.low, image.read, image.low)
@@ -277,6 +281,8 @@ class GameLifter(Lifter):
             keep = 'GuestJump *_j = guest_jump(cpu); _j->saved = own; if (__builtin_setjmp(_j->at)) { own = _j->saved; own.rax = cpu->rax; } else own.rax = 0; own.rsp += 8;'
             for s in jumps: text = text.replace('{ OUT; M_%X(cpu); BACK; }' % s, '{ OUT; %s }' % keep)
             text = text.replace('CPU own = {0};', 'volatile CPU held; held = (CPU){0};\n#define own (*(CPU*)&held)\n', 1) + '#undef own\n'
+        if not self.image.base:
+            for back, to in SEEN: text = text.replace('push64(c, 0x%Xull); { OUT; M_%X(cpu);' % (back, to), 'push64(c, 0x%Xull); { OUT; dispatch(cpu, 0x%X);' % (back, to))
         def target(m):
             to = int(m[1], 16)
             if to in imports: return 'call_import(cpu, 0x%X)' % imports[to][0]

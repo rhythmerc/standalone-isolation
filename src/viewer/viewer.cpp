@@ -14,6 +14,7 @@
 #include "viewer/moments.h"
 #include "viewer/touch_pad.h"
 #include "viewer/crawl.h"
+#include "viewer/labels.h"
 #include "viewer/ladder.h"
 #include "viewer/wheel.h"
 #include "viewer/hint.h"
@@ -138,6 +139,7 @@ Options read_options(int argc, char** argv) {
         else if (a == "--no-body") o.comfort.body = false;
         else if (a == "--hands") o.comfort.hands = true;
         else if (a == "--no-hands") o.comfort.hands = false;
+        else if (a == "--flat-scenes") o.comfort.flat = true;
         else if (a == "--blink") o.comfort.blink = true;
         else if (a == "--no-blink") o.comfort.blink = false;
         else if (a == "--cards") o.comfort.cards = true;
@@ -230,6 +232,7 @@ Options read_options(int argc, char** argv) {
         else if (a == "--dynamic-room") o.dynamic_room = std::clamp(float(std::atof(next())), 0.02f, 0.4f);
         else if (a == "--smoke-depths") o.temporal.depths = std::clamp(std::atoi(next()), 0, 3);
         else if (a == "--late-scenes") o.late = true;
+        else if (a == "--no-labels") o.effects.labels = false;
         else if (a == "--no-steady-smoke") o.effects.steady_smoke = false;
         else if (a == "--no-smoke-stays") o.effects.smoke_stays = false;
         else if (a == "--bounce-parts") o.bounce_parts = std::atoi(next());
@@ -708,6 +711,7 @@ int run_headset(Options& o) {
         level.reset();
         level = std::make_unique<LevelRenderer>(*gpu, folder, Temporal::kColor, gpu->depth_format(), gpu->sample_count(), 2, session->foveated(), !o.game.empty() || !o.live.empty() || !o.people.empty(), o.shadows);
         level->culling = o.culling, level->shadows = o.shadows, level->thin = {o.quality.smoke, o.quality.puffs}, level->glow_reach = o.quality.glow, level->try_torch = display.torch, level->cards = display.comfort.cards, level->effects = o.effects;  level->bounce_parts = o.look.bounce > 0 ? o.bounce_parts : 0;
+        level->set_labels(labels_of(folder));
         std::printf("%s in %.1f s: %s\n", folder.filename().c_str(), double(SDL_GetTicksNS() - began) / 1e9, level->summary().c_str());
     };
     std::printf("%s; eyes %d x %d\n", session->runtime_name().c_str(), facts.width, facts.height);
@@ -1033,6 +1037,8 @@ int run_headset(Options& o) {
         std::printf("jump: %s, its opening %s\n", to.shown, seen ? "seen" : "not seen");
         moments.unseen(seen ? "" : std::string("Production/") + to.level), game->jump(to.level, to.start);
     };
+    bool flat = false; // a scene is on a flat screen, there
+    gt3r::xr::Pose flat_at;
     std::string shot_next;
     int chart = -1;
     SDL_GPUTexture* charted = nullptr;
@@ -1354,6 +1360,7 @@ int run_headset(Options& o) {
         if (level) level->health = o.health >= 0 ? o.health : live.health >= 0 ? live.health : 1;
         if (static int told = -1; live.health >= 0 && WatchFace::steps(live.health) != told) told = WatchFace::steps(live.health), std::printf("her health: %.1f%%, %d of %d on her watch\n", double(live.health) * 100, told, WatchFace::kSteps);
         if (level) level->own_body = display.comfort.body && !moments.falls(), level->scene_hands = game && !moments.in_pod() && !moments.at_card() && !moments.keeps_hands() && !(moments.lies() && display.comfort.hands) && (!(live.flags & LIVE_FIRST_PERSON) || moments.stays());
+        if (level) level->scene_body = level->scene_hands && !person.on() && !moments.stays() && !moments.falls() && !moments.lies();
         // A film or a wait: the game draws no world, and neither do we.
         const bool interface = game && game->interface_shown(), film = game && interface && !moments.skips() && SDL_GetTicksNS() - last_scene > 500'000'000, dark = film || moments.dark();
         if (interface && screen >= 0) {
@@ -1442,6 +1449,17 @@ int run_headset(Options& o) {
                 room.at(0, 3) = scripted.x, room.at(1, 3) = scripted.y, room.at(2, 3) = scripted.z;
                 seated = room * seated;
             }
+            // A scene of the game's on a flat screen: its camera as it is, the same for both eyes, without the head's part in it; the screen stays where it came up.
+            constexpr float kFlatAhead = 2.6f, kFlatWide = 3.2f, kFlatHigh = kFlatWide * 9 / 16, kFlatTan = 0.52f; // (metres; half the picture's height, as the game's 55 degrees have it)
+            const bool on_screen = display.comfort.flat && game && scenes && !person.on() && !film && !dark;
+            if (on_screen != flat) {
+                flat = on_screen, temporal->restart(), std::printf(flat ? "a scene, on a flat screen\n" : "the flat screen has gone\n");
+                const gt3r::xr::Pose at = session->head();
+                const gr::Mat4 m = at.matrix();
+                const float left = std::atan2(m.at(0, 2), m.at(2, 2));
+                flat_at = {}, flat_at.pos = at.pos + gr::Vec3{-std::sin(left), 0, -std::cos(left)} * kFlatAhead, flat_at.qw = std::cos(left / 2), flat_at.qy = std::sin(left / 2);
+            }
+            if (flat) for (int k = 0; k < 4; k++) for (int c = 0; c < 4; c++) seated.at(k, c) = (k == 2 ? -1.0f : 1.0f) * live.view[c * 4 + k];
             const gr::Mat4 to_game = gr::inverse(seated);
             gr::Mat4 projection[2];
             for (int i = 0; i < 2; i++) {
@@ -1452,8 +1470,9 @@ int run_headset(Options& o) {
                     eye.pose = {};
                     eye.pose.pos = {i ? 0.032f : -0.032f, 0, 0.002f * float(drawn)}, eye.pose.qy = std::sin(half), eye.pose.qw = std::cos(half);
                 }
+                if (flat) eye.pose = {}, eye.pose.qw = 1, eye.tan_up = kFlatTan, eye.tan_down = -kFlatTan, eye.tan_right = kFlatTan * 16 / 9, eye.tan_left = -eye.tan_right;
                 projection[i] = eye.projection(0.05f, 2000);
-                views.view_proj[i] = projection[i] * gr::inverse(nod == 0 ? eye.pose.matrix() : head * gr::rotate_x(nod) * gr::inverse(head) * eye.pose.matrix()) * seated;
+                views.view_proj[i] = projection[i] * gr::inverse(nod == 0 || flat ? eye.pose.matrix() : head * gr::rotate_x(nod) * gr::inverse(head) * eye.pose.matrix()) * seated;
                 const gr::Vec3 p = eye.pose.pos;
                 views.eye[i] = {to_game.at(0, 0) * p.x + to_game.at(0, 1) * p.y + to_game.at(0, 2) * p.z + to_game.at(0, 3), to_game.at(1, 0) * p.x + to_game.at(1, 1) * p.y + to_game.at(1, 2) * p.z + to_game.at(1, 3),
                                 to_game.at(2, 0) * p.x + to_game.at(2, 1) * p.y + to_game.at(2, 2) * p.z + to_game.at(2, 3)};
@@ -1463,7 +1482,7 @@ int run_headset(Options& o) {
                 if (anew) for (int i = 0; i < 2; i++) lenses.eyes[i] = o.try_lenses > 0 ? Lenses::round(o.try_lenses) : Lenses::around(session->lens_area(i));
                 if (anew && !lenses.known()) lenses = Lenses::measured(session->eye(0).tan_left, session->eye(0).tan_right, session->eye(0).tan_down, session->eye(0).tan_up);
                 lens_changes = session->lens_changes();
-                const Lenses use = display.lenses ? lenses : Lenses{};
+                const Lenses use = display.lenses && !flat ? lenses : Lenses{};
                 temporal->lenses = use.numbers(projection, kLensMargin, 0), temporal->wider = use.numbers(projection, kLensMargin + 0.03f, 0);
                 if (level) level->hidden = use.numbers(projection, kLensMargin + 0.02f, 1);
                 if (anew) std::printf("lenses: %s; %.1f%% of the view with nothing to spare, %.1f%% as it is drawn\n", lenses.known() ? "known" : "the headset does not say", double(Lenses::share(lenses.numbers(projection, 0, 0))) * 100, double(Lenses::share(lenses.numbers(projection, kLensMargin, 0))) * 100);
@@ -1622,6 +1641,7 @@ int run_headset(Options& o) {
             const float light = game ? moments.light() : 1, shown = Exposure::faded(light); // (a level without the game has nobody whose eyes are shut)
             seen.exposure = (o.exposure > 0 ? o.exposure : seen.graded ? eyes.now() : Exposure::kPlain) * (seen.graded ? shown : light);
             const bool measured = level && !dark && seen.graded && shown > 0.3f;
+            if (level) level->labels = light;
             if (level) level->stash = game && !panel_open ? moments.lesson().drawn(light) : LevelRenderer::Stash{};
             seen.cue = seen.glow * light * (game ? moments.cue() : 1);
             seen.calls = game ? seen.glow * light * moments.calls(dt) : 0;
@@ -1676,7 +1696,7 @@ int run_headset(Options& o) {
             at_step[3] = SDL_GetTicksNS();
             if (measured) meter.look(cmd, temporal->color(), w, h, temporal->part(), drawn_views.view_proj[0], seen.exposure);
             if (level && !dark && o.movers) temporal->movers(cmd, *level, views);
-            if (session->space_warp()) {
+            if (session->space_warp() && !flat) {
                 // (What the depths mean: 0 is the projection's 2000 m, 1 its 0.05.)
                 if (const auto warp = session->space_warp_targets(2000, 0.05f); warp.motion && warp.depth)
                     temporal->motion(cmd, views, warp.motion, warp.depth, warp.motion_format, warp.depth_format, warp.width, warp.height);
@@ -1713,7 +1733,8 @@ int run_headset(Options& o) {
                                                double(at_step[3] - at_step[2]) / 1e6, double(at_step[4] - at_step[3]) / 1e6, last_cpu_ms - double(at_step[4] - began) / 1e6);
             drawn++;
             SDL_SubmitGPUCommandBuffer(cmd);
-            session->submit_stereo();
+            if (flat) session->submit_flat(flat_at, kFlatWide, kFlatHigh);
+            else session->submit_stereo();
         }
         if (const auto load = session->gpu_load(); load.app_ms > 0) busy += load.busy, loads++;
         if (const Uint64 now = SDL_GetTicksNS(); drawn > said && now - since > 2'000'000'000) { // (each figure: since the last line)
@@ -2182,6 +2203,7 @@ int main(int argc, char** argv) try {
         const SDL_GPUTextureFormat drawn_format = blended ? Temporal::kColor : gr::GpuContext::kColorFormat;
         const auto level_held = std::make_unique<LevelRenderer>(*gpu, o.level, drawn_format, gpu->depth_format(), gpu->sample_count(), 1, false, !o.live.empty() || !o.people.empty() || !o.try_use.empty() || o.missing, o.shadows); // (large: not for a thread's stack)
         LevelRenderer& level = *level_held;
+        level.set_labels(labels_of(o.level));
         std::printf("read in %.1f s: %s\n", double(SDL_GetTicksNS() - began) / 1e9, level.summary().c_str());
         if (!o.people.empty()) put_people(level, o.level, o.people, o.live_at);
         level.health = o.health >= 0 ? o.health : 1, level.watch_beat = o.health_beat, level.watch_frame = o.health_frame;

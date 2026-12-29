@@ -196,6 +196,7 @@ static uint64_t eyes(void) { const uint64_t all = AT(uint64_t, EYES); return all
 // Where a thing's icon is, or how far up a vent its opening's middle is: a little behind it as seen from `eye`, where the game's own box for the rays is.
 static void place_of(uint64_t one, const float* eye, float at[3]) {
     memcpy(at, (const void*)(uintptr_t)(one + 0x40), 12);
+    at[1] += use_up(one);
     if (!is_vent(one)) return;
     const float x = at[0] - eye[0], z = at[2] - eye[2], far = sqrtf(x * x + z * z), on = far > .05f ? .31f / far : 0;
     at[0] += x * on, at[1] += kVentUp, at[2] += z * on;
@@ -317,7 +318,7 @@ void own_uses(void) {
     AT(uint8_t, one + 0xA7) = (uint8_t)((AT(uint8_t, one + 0xA7) & ~0x10) | (chosen == asked ? 0x10 : 0)); // (what can be searched, too, which the game does not have glow)
     // To its icon, its thing's middle, or where at it the hand points.
     float to[3];
-    if (turn == 1 && !is_vent(one)) memcpy(to, (const void*)(uintptr_t)(one + 0x4C), 12);
+    if (turn == 1 && !is_vent(one) && use_up(one) == 0) memcpy(to, (const void*)(uintptr_t)(one + 0x4C), 12);
     else place_of(one, eye, to);
     if (turn == 2) { const float far = apart(to, h.hand[by]); for (int k = 0; k < 3; k++) to[k] = h.hand[by][k] + h.along[by][k] * far; }
     const float far = apart(to, eye);

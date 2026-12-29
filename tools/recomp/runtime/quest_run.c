@@ -532,6 +532,7 @@ __attribute__((visibility("default"))) int game_run(int count, char** given, voi
         if (!IN_LIFTED(guest_around)(0xd06d70, wheel_says, wheel_said)) return SAY("no wheel of what she carries\n"), 1;
         if (!IN_LIFTED(guest_around)(0xcd8aa0, health_shown, health_hidden) || !IN_LIFTED(guest_around)(0xcd8ae0, health_shown, health_hidden)) return SAY("no health to hide\n"), 1;
         jump_begin(IN_LIFTED(guest_call_with), other_saves);
+        if (!IN_LIFTED(guest_around)(0x1241270, jump_refuses, jump_refused)) return SAY("no refusal of a level's models\n"), 1;
         sounds_begin(IN_LIFTED(guest_call_with));
         if (!IN_LIFTED(guest_around)(0xd000c0, terminal_roll, terminal_rolled) || !IN_LIFTED(guest_instead)(0xcd5270, NULL) || !IN_LIFTED(guest_instead)(0xcd5660, NULL)) return SAY("no terminals\n"), 1; // (docs/SCENE.md)
         if (getenv("ISO_SCENE")) scene_file = fopen(getenv("ISO_SCENE"), "wb");

@@ -8,6 +8,9 @@
 #include "render/shaders/spirv/ghost_frag_over.h"
 #include "render/shaders/spirv/ghost_vert.h"
 #include "render/shaders/spirv/ghost_vert_multiview.h"
+#include "render/shaders/spirv/label_frag.h"
+#include "render/shaders/spirv/label_vert.h"
+#include "render/shaders/spirv/label_vert_multiview.h"
 #include "render/shaders/spirv/landing_frag.h"
 #include "render/shaders/spirv/landing_frag_over.h"
 #include "render/shaders/spirv/landing_vert.h"
@@ -34,11 +37,11 @@ void LevelRenderer::make_mark_pipeline(Mark mark, int over, SDL_GPUTextureFormat
     SDL_GPUGraphicsPipeline*& made = mark_pipelines_[size_t(mark)][over];
     if (made) return;
     const bool small = over >= 3;
-    const auto shader = [&](const auto& spirv, bool vertex) { return vertex ? gpu_.create_shader({spirv, sizeof spirv, "", "", "", ""}, true, 0, 2, mark == Mark::Ghosts ? 1u : 0u) : gpu_.create_shader({spirv, sizeof spirv, "", "", "", ""}, false, 1, 2, 0); };
+    const auto shader = [&](const auto& spirv, bool vertex) { return vertex ? gpu_.create_shader({spirv, sizeof spirv, "", "", "", ""}, true, 0, 2, mark == Mark::Ghosts ? 1u : 0u) : gpu_.create_shader({spirv, sizeof spirv, "", "", "", ""}, false, mark == Mark::Labels ? 2 : 1, 2, 0); };
     using namespace shaders;
-    const bool lands = mark == Mark::Landing, ghosts = mark == Mark::Ghosts;
-    SDL_GPUShader* const vs = ghosts ? views > 1 ? shader(ghost_vert_multiview_spv, true) : shader(ghost_vert_spv, true) : lands ? views > 1 ? shader(landing_vert_multiview_spv, true) : shader(landing_vert_spv, true) : views > 1 ? shader(stash_vert_multiview_spv, true) : shader(stash_vert_spv, true);
-    SDL_GPUShader* const fs = ghosts ? small ? shader(ghost_frag_spv, false) : shader(ghost_frag_over_spv, false) : lands ? small ? shader(landing_frag_spv, false) : shader(landing_frag_over_spv, false) : small ? shader(stash_frag_spv, false) : shader(stash_frag_over_spv, false);
+    const bool lands = mark == Mark::Landing, ghosts = mark == Mark::Ghosts, names = mark == Mark::Labels;
+    SDL_GPUShader* const vs = names ? views > 1 ? shader(label_vert_multiview_spv, true) : shader(label_vert_spv, true) : ghosts ? views > 1 ? shader(ghost_vert_multiview_spv, true) : shader(ghost_vert_spv, true) : lands ? views > 1 ? shader(landing_vert_multiview_spv, true) : shader(landing_vert_spv, true) : views > 1 ? shader(stash_vert_multiview_spv, true) : shader(stash_vert_spv, true);
+    SDL_GPUShader* const fs = names ? shader(label_frag_spv, false) : ghosts ? small ? shader(ghost_frag_spv, false) : shader(ghost_frag_over_spv, false) : lands ? small ? shader(landing_frag_spv, false) : shader(landing_frag_over_spv, false) : small ? shader(stash_frag_spv, false) : shader(stash_frag_over_spv, false);
     if (!vs || !fs) fail("a shader");
     SDL_GPUColorTargetDescription targets[2] = {};
     targets[0].format = color;

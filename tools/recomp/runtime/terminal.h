@@ -2,6 +2,7 @@
 #include <stddef.h>
 #include "../../../src/scene/live.h"
 // The terminals, worked by hand and with her own eyes: docs/SCENE.md ("Terminals").
+void terminal_vanilla(int is); // from the next level on: the scripts stay as they are, and all is used by the game's button (docs/DEV_ROOM.md)
 int terminal_script(uint8_t* data, size_t size); // a level's script as it was read (world/commands.bin's data): their use without its animation and camera; how many links were changed
 void terminal_begin(uint64_t (*call)(uint64_t to, const uint64_t with[8])); // how the game's functions are called
 void terminal_press(const LiveHead* h); // before what can be used is looked at: a finger has touched one that is off
@@ -9,6 +10,7 @@ int is_pickup(uint64_t record);
 int by_hand(const LiveHead* h, uint64_t record, int which); // a pickup, the so-manieth of what can be used, that a hand of the headset's takes
 int is_vent(uint64_t record); // a vent's opening in a wall: it is told of by where its prefab begins, under the floor; what is used is kVentUp above that
 int is_terminal(uint64_t record);
+float use_up(uint64_t record); // how far above where it is told of a locker to hide in has its handle: who points at that points far past the other. 0: as told
 int is_open_vent(uint64_t record); // one to climb into, neither locked nor without power
 int is_locker(uint64_t record); // one for a space suit
 void vent_falls(uint64_t player); // first of all in a step: whatever it is, she falls again unless vent_step says otherwise

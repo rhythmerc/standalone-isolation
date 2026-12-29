@@ -2048,6 +2048,8 @@ LevelRenderer::~LevelRenderer() {
     if (watch_staging_) SDL_ReleaseGPUTransferBuffer(d, watch_staging_);
     if (seeds_) SDL_ReleaseGPUBuffer(d, seeds_);
     if (wisps_) SDL_ReleaseGPUTexture(d, wisps_);
+    if (label_names_) SDL_ReleaseGPUTexture(d, label_names_);
+    if (label_sampler_) SDL_ReleaseGPUSampler(d, label_sampler_);
     release_haze();
     release_planets(true);
     for (auto& skinned : shadow_pipelines_) for (auto& cut : skinned) for (auto* p : cut) if (p) SDL_ReleaseGPUGraphicsPipeline(d, p);
@@ -2314,7 +2316,7 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
         const LiveObject& o = f.object;
         const bool hand = own_hands && !scene_hands && f.own && f.hands;
         if (hand ? !holds || o.bones != HandRig::kBones || std::find(hand_parts_.begin(), hand_parts_.end(), id) == hand_parts_.end()
-                 : (o.hidden & ~LIVE_OWN) || (f.own && !own_body) || !o.bones || size_t(o.pose + o.bones) * 12 > game_bones_) continue;
+                 : (o.hidden & ~LIVE_OWN) || (f.own && !own_body && !scene_body) || !o.bones || size_t(o.pose + o.bones) * 12 > game_bones_) continue;
         const Uint32 first_bone = hand ? hand_bones : o.pose;
         const gr::Vec3 center = hand ? hands[hands[0].is ? 0 : 1].at : gr::Vec3{o.rows[3], o.rows[7], o.rows[11]};
         const float distance = gr::length(center - eye);

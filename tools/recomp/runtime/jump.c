@@ -2,6 +2,7 @@
 // A level by itself begins at its first checkpoint, most of them as a mission that is not theirs; its developers' starts (its "debug checkpoints") say which mission
 // it is and where she comes in, and then begin as the game does. The game would save there: so the saves are left alone, and a copy of them is used until the app ends.
 #include "jump.h"
+#include "terminal.h"
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
@@ -10,7 +11,8 @@
 #define AT(type, address) (*(type*)(uintptr_t)(address))
 #define P(x) ((uint64_t)(uintptr_t)(x))
 enum { GAME = 0x4024F60, STATE = 0x477A260, LOADING = 0x40885E0,
-       LOADING_FOR = 0xCBF400, LEVEL_BY_NAME = 0xBAEEF0, ANEW = 0xC24920, QUEUE = 0xBADD00, GO = 0xBADF50, STARTS = 0x1508850, START_NAME = 0x1508860, START_AT = 0x1508A00 };
+       LOADING_FOR = 0xCBF400, LEVEL_BY_NAME = 0xBAEEF0, ANEW = 0xC24920, QUEUE = 0xBADD00, GO = 0xBADF50, STARTS = 0x1508850, START_NAME = 0x1508860, START_AT = 0x1508A00,
+       REFUSED = 0x453A610, LOADED = 0x4782F10, LOADED_WHICH = 0x2BC8, NAME_SIZE = 0x46 };
 static uint64_t (*call)(uint64_t, const uint64_t[8]);
 static int (*saves_aside)(void);
 static uint64_t run(uint64_t to, uint64_t a, uint64_t b) { return call(to, (const uint64_t[8]){a, b}); }
@@ -42,7 +44,8 @@ void jump_frame(void) {
     static char to[64]; // (the game may keep the name)
     pthread_mutex_lock(&lock);
     const int now = asked && call && AT(uint64_t, GAME);
-    if (now) asked = 0, memcpy(to, level, sizeof to), memcpy(pending, start, sizeof pending);
+    const int plain = start[0] == '!'; // (what is used is left as the game has it there)
+    if (now) asked = 0, memcpy(to, level, sizeof to), snprintf(pending, sizeof pending, "%s", start + plain), terminal_vanilla(plain);
     pthread_mutex_unlock(&lock);
     if (!now) { jump_start(); return; }
     const uint64_t game = AT(uint64_t, GAME), levels = AT(uint64_t, game + 0x78), one = levels ? run(LEVEL_BY_NAME, levels, P(to)) : 0;
@@ -51,4 +54,16 @@ void jump_frame(void) {
     printf("jump: %s, %s\n", to, pending);
     if (AT(uint64_t, LOADING)) run(LOADING_FOR, AT(uint64_t, LOADING), P(to));
     run(ANEW, AT(uint64_t, game + 0x90), 0), run(QUEUE, levels, one), run(GO, levels, 0);
+}
+
+// The game compares a level's models_level.bin with those it came with, and ends if it is none of them. The dev room is made on the player's machine
+// (tools/devroom), under a name of the game's list that has no level: for that one, what the comparison says is taken back. Every other level is held to it
+// as ever, and so is the list it compares with. (lift.py, SEEN: only that comparison's two calls come by here.)
+static uint8_t refused_before;
+void jump_refuses(void) { refused_before = AT(uint8_t, REFUSED); }
+void jump_refused(void) {
+    const uint64_t* const all = AT(const uint64_t*, LOADED);
+    const char* const name = all && *all ? (const char*)(uintptr_t)(*all + (uint64_t)AT(uint32_t, *all + LOADED_WHICH) * NAME_SIZE) : "";
+    if (refused_before || strncasecmp(name, "Production\\BSP_Torens", NAME_SIZE)) return;
+    AT(uint8_t, REFUSED) = 0, printf("jump: the dev room's models are not the game's own, and are taken\n");
 }

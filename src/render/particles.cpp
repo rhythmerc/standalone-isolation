@@ -532,6 +532,7 @@ void LevelRenderer::draw_over(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass
     draw_particles(cmd, pass, views, over, nullptr);
     draw_marks(cmd, pass, views, over, on.format, on.history, frame);
     draw_visors(cmd, pass, views, over, on.format, on.history, frame);
+    draw_labels(cmd, pass, views, over, on.format, on.history, frame);
 }
 
 // All of the above that a level may come to need, before it does. Each was made with the first thing that was drawn by it: a flare, as it was lit, had its sparks' made
@@ -544,6 +545,7 @@ void LevelRenderer::make_ready(int views, SDL_GPUTextureFormat color, SDL_GPUTex
     if (first && !reads) make_particle_pipeline(5, kSmall, kSmallDepth, SDL_GPU_SAMPLECOUNT_1, views, false);
     make_visor_pipeline(over, color, history, views), make_visor_pipeline(small, kSmall, kSmallDepth, views);
     for (const Mark m : {Mark::Landing, Mark::Stash, Mark::Ghosts}) if (m == Mark::Landing ? !ladders_.empty() : m != Mark::Ghosts || (!vents_.empty() && skin_)) make_mark_pipeline(m, over, color, history, views), make_mark_pipeline(m, small, kSmall, kSmallDepth, views);
+    if (!labels_.empty()) make_mark_pipeline(Mark::Labels, over, color, history, views);
     if (!fogs_.empty() || !shafts_.empty()) make_haze_pipelines(views, reads);
     if (const double ms = double(SDL_GetTicksNS() - began) / 1e6; ms > 1) std::printf("the pipelines for smoke, fog and visors: %.0f ms\n", ms);
 }
@@ -558,7 +560,8 @@ bool LevelRenderer::has_after(bool smoke, bool haze) const {
                              std::any_of(shown_fog_.begin(), shown_fog_.end(), [&](const ShownFog& f) { return !haze || f.is.thick[3] > 1.5f; }));
 }
 
-bool LevelRenderer::has_sparks() const { return !sparks_small && std::any_of(shown_particles_.begin(), shown_particles_.end(), [](const ShownParticles& s) { return s.as == ShownParticles::Sparks; }) && !look_.albedo; }
+bool LevelRenderer::has_sparks() const { return (has_labels() && !look_.albedo) || has_real_sparks(); }
+bool LevelRenderer::has_real_sparks() const { return !sparks_small && std::any_of(shown_particles_.begin(), shown_particles_.end(), [](const ShownParticles& s) { return s.as == ShownParticles::Sparks; }) && !look_.albedo; }
 
 void LevelRenderer::draw_sparks(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Views& views, const Over& on) {
     if (!has_sparks()) return;
@@ -568,7 +571,8 @@ void LevelRenderer::draw_sparks(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pa
     SDL_BindGPUFragmentSamplers(pass, 2, &frame, 1);
     SDL_PushGPUFragmentUniformData(cmd, 1, on.part, sizeof on.part + sizeof on.size);
     look_.srgb_target = on.srgb;
-    draw_particles(cmd, pass, views, over, nullptr, true);
+    if (has_real_sparks()) draw_particles(cmd, pass, views, over, nullptr, true);
+    draw_labels(cmd, pass, views, over, on.format, on.history, frame);
 }
 
 // Three sizes of smooth noise over each other, the same at each end of the cube as at the other.

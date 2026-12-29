@@ -99,13 +99,14 @@ public:
     void draw_over(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Views& views, const Over& on);
     // Sparks and drops, small things that only add their light, are left out of the small picture (they were squares, there): these onto what is shown.
     void draw_sparks(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Views& views, const Over& on);
-    bool has_sparks() const;
+    bool has_sparks() const; // (or names in the air, which go the same way)
+    bool has_real_sparks() const;
     bool sparks_small = false; // they go into the small picture all the same
     void make_ready(int views, SDL_GPUTextureFormat color, SDL_GPUTextureFormat history, bool reads = false, bool first = false); // color, history: Over's format and history; reads: Over's
     // The same into a small picture of its own: `depth` holds the frame's depths already (kSmallDepth, two fresh kSmall: the second is for the haze alone).
     static constexpr SDL_GPUTextureFormat kSmall = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT /* (alpha: how much it hides) */, kSmallDepth = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
     float covered() const { return covered_; }
-    bool has_over() const { return (!shown_particles_.empty() || !shown_visors_.empty() || landing.much > 0 || stash.much > 0 || ghosts.any() || has_haze()) && !look_.albedo; }
+    bool has_over() const { return (!shown_particles_.empty() || !shown_visors_.empty() || landing.much > 0 || stash.much > 0 || ghosts.any() || has_haze() || has_labels()) && !look_.albedo; }
     // Of that, what goes onto the frame before it is smoothed over time (TemporalOptions::smoke_first): smoke, fog and beams that no hand has; and what does not: flames, water, visors, marks.
     bool has_first(bool smoke, bool haze) const;
     bool has_after(bool smoke, bool haze) const;
@@ -132,6 +133,7 @@ public:
     bool own_hands = true; // else the hands the game itself shows of her are drawn with own_body
     float health = 1; // hers, 0..1: on her watch
     float watch_beat = -1, watch_frame = 0; // for a picture of its heart at that moment of a beat, 0..1; and so far on with each frame drawn
+    bool scene_body = false;  // the game's own camera looks out of her eyes: what it shows of her there, her arms at work, is drawn though own_body is off
     bool scene_hands = false; // a scene has her: her hands are on her arms, as the game moves them, not the player's
     // A thing of the level's drawn elsewhere than the game has it, and how opaque (0: not at all); by its placement. The game's is not shown.
     struct Elsewhere { int place = -1; float rows[12]; float opacity = 1; bool glows = false, carried = false, worn = false, cued = false, keeps = false, calls = false, tells = false; }; // (cued: blue and from afar, by Look::cue and cue_at; glows: blue, as something to be taken; keeps: in the other colour, what goes into her pockets; calls: in that one, by Look::calls, as it lies there; tells: faintly so, in the hand; carried: by the hand that has the torch; worn: on her head, and no lamp has its shadow)
@@ -216,6 +218,12 @@ public:
     struct Landing { gr::Vec3 at; float roof = 0, much = 0; } landing;
     // Where at her chest a thing is put away, and the sparks on their way there (viewer/stash.h): the spot and how bright it is; of each spark its tip and how bright, and its tail. eye: they face it. much: 0..1, 0: none.
     struct Stash { static constexpr int kSparks = 24; gr::Vec3 eye; std::array<float, 4> spot{}; std::array<std::array<float, 4>, size_t(kSparks)> tip{}, tail{}; float much = 0; } stash;
+    // Names in the air (viewer/labels.h): where the middle of its lower edge is, how large (metres), its share of the picture's width, and up to where it is seen; a row of the picture is one's.
+    struct Label { gr::Vec3 at; float wide, high, share, far; };
+    struct Labels { std::vector<Label> each; std::vector<uint8_t> rgba; int wide = 0, high = 0, rows = 0; }; // (premultiplied)
+    static constexpr size_t kMostLabels = 120; // label.vert's
+    void set_labels(const Labels& to);
+    float labels = 1; // how much of them is seen
     // The suit lockers' doors (viewer/swing.h): what moves of each; from its hinge, at half its height, to its latches; along: from there to its free edge; in: into the locker.
     struct Door { std::vector<int> places; gr::Vec3 hinge, latch, up, along, in; float way = 1; };
     const std::vector<Door>& doors() const { return doors_; }
@@ -453,10 +461,16 @@ private:
     std::vector<int> ghost_shapes_; // the hands' meshes, as they are drawn for a silhouette;
     Uint32 ghost_bones_ = 0;        // its bones' first; 0: there is none this frame
     static constexpr Uint32 kVertex = 36, kSkin = 8; // bytes of a mesh's vertex, and of its bones
-    enum class Mark { Landing, Stash, Ghosts };
+    enum class Mark { Landing, Stash, Ghosts, Labels };
     void make_mark_pipeline(Mark mark, int over, SDL_GPUTextureFormat color, SDL_GPUTextureFormat second, int views); // landing.cpp
     void draw_marks(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Views& views, int over, SDL_GPUTextureFormat color, SDL_GPUTextureFormat second, const SDL_GPUTextureSamplerBinding& frame);
-    SDL_GPUGraphicsPipeline* mark_pipelines_[3][5] = {};
+    SDL_GPUGraphicsPipeline* mark_pipelines_[4][5] = {};
+    bool has_labels() const { return !labels_.empty() && effects.labels && labels > 0; }
+    void draw_labels(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Views& views, int over, SDL_GPUTextureFormat color, SDL_GPUTextureFormat second, const SDL_GPUTextureSamplerBinding& frame); // labels.cpp
+    std::vector<Label> labels_;
+    int label_rows_ = 0;
+    SDL_GPUTexture* label_names_ = nullptr;
+    SDL_GPUSampler* label_sampler_ = nullptr;
     std::vector<Rungs> ladders_;
     void add_spares(Level& level);
     void note(const LiveObject& o); // into missing_, if there is something of it that is not drawn

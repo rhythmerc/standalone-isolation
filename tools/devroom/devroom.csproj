@@ -1,0 +1,7 @@
+<Project>
+  <PropertyGroup><Out>$(MSBuildThisFileDirectory)../../out/devroom/</Out><BaseIntermediateOutputPath>$(Out)obj/</BaseIntermediateOutputPath><OutputPath>$(Out)bin/</OutputPath><AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath></PropertyGroup>
+  <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />
+  <PropertyGroup><TargetFramework>net8.0</TargetFramework><OutputType>Exe</OutputType><Nullable>disable</Nullable><ServerGarbageCollection>false</ServerGarbageCollection><NuGetAudit>false</NuGetAudit></PropertyGroup>
+  <ItemGroup><ProjectReference Include="../../out/CathodeLib/CathodeLib/CathodeLib.csproj" /></ItemGroup>
+  <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
+</Project>
