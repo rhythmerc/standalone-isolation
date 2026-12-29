@@ -18,7 +18,7 @@ namespace iso {
 class ScreenHands {
 public:
     ScreenHands() = default;
-    explicit ScreenHands(float lets) : lets_(lets) {} // metres off it where a finger that touched it can touch again
+    explicit ScreenHands(float lets, float ready = kReady, float beside = 0) : lets_(lets), ready_(ready), beside_(beside) {} // metres off it where a finger that touched it can touch again; and from where, and how far beside it, the first finger is stretched out
     using V = gt3r::render::Vec3;
     static constexpr float kWide = 960, kHigh = 720;
     static constexpr float kNear = 0.08f, kTouch = 0.004f, kOff = 0.016f, kThrough = 0.07f; // metres of the finger's tip from the glass: it is at it; pressed; let go; still pressed, behind it
@@ -51,7 +51,7 @@ public:
             r.seen += std::clamp(wants - r.seen, -dt / 0.12f, dt / 0.12f);
             follow(dt, r, s, hand.press);
             push_[h] = touches_[h] ? std::max(-s.off, 0.0f) : 0, normal_[h] = s.normal;
-            points_[h] = std::clamp(points_[h] + ((s.over && s.off < kReady && s.off > -kThrough) || s.ray ? dt : -dt) / 0.12f, 0.0f, 1.0f);
+            points_[h] = std::clamp(points_[h] + (s.at || (s.over && s.off < ready_ && s.off > -kThrough) || s.ray ? dt : -dt) / 0.12f, 0.0f, 1.0f);
         }
         const auto within = [&](int h) { return seen[h].over && seen[h].off < kNear && seen[h].off > -kThrough; };
         const auto rank = [&](int h) { return touches_[h] ? 4 : rays_[h].down ? 3 : within(h) ? 2 : seen[h].ray ? 1 : 0; };
@@ -76,7 +76,7 @@ public:
         }
         end_ = s.on;
     }
-    void clear() { *this = ScreenHands(lets_); }
+    void clear() { *this = ScreenHands(lets_, ready_, beside_); }
 
     int hand() const { return hand_; }                          // the one that is at it; -1: none
     uint32_t state() const { return hand_ < 0 ? 0 : down_ ? 2 : 1; } // LiveHead::screen
@@ -95,7 +95,7 @@ public:
     const std::array<float, 2>& tap() const { return tap_; }    // where, 0..1 from the picture's left and top
 
 private:
-    struct Seen { bool ray = false, over = false; std::array<float, 2> hit{}, under{}; V meets, on, normal; float off = 1; };
+    struct Seen { bool ray = false, over = false, at = false; std::array<float, 2> hit{}, under{}; V meets, on, normal; float off = 1; };
     struct Ray { bool on = false, down = false, held = false, drags = false; std::array<float, 2> spot{}, kept{}; float seen = 0; V end; };
 
     // A hand held out is never still: slow moves are smoothed, quick ones are not. As its button is pressed it stays where it was, till it is meant to drag.
@@ -130,6 +130,13 @@ private:
             const float au = t.uv[1][0] - t.uv[0][0], av = t.uv[1][1] - t.uv[0][1], bu = t.uv[2][0] - t.uv[0][0], bv = t.uv[2][1] - t.uv[0][1], d = au * bv - av * bu;
             if (std::abs(d) > 1e-9f) across_ = (a * bv - b * av) * (1 / d), below_ = (b * au - a * bu) * (1 / d);
         }
+        if (beside_ > 0) { // before it or a little beside it: near enough for the finger to be out
+            const V a = normalize(across_), b = normalize(below_);
+            float low[2] = {1e9f, 1e9f}, high[2] = {-1e9f, -1e9f};
+            for (const Triangle& t : glass) for (const V& p : t.at) { const float x = dot(p, a), y = dot(p, b); low[0] = std::min(low[0], x), high[0] = std::max(high[0], x), low[1] = std::min(low[1], y), high[1] = std::max(high[1], y); }
+            const float x = dot(hand.tip, a), y = dot(hand.tip, b), off = dot(hand.tip - glass[0].at[0], n);
+            s.at = off < ready_ && off > -kThrough && x > low[0] - beside_ && x < high[0] + beside_ && y > low[1] - beside_ && y < high[1] + beside_;
+        }
         float best = kFar;
         for (const Triangle& t : glass) {
             float at;
@@ -159,7 +166,7 @@ private:
     bool front_[2] = {}, touches_[2] = {}, tapped_ = false, finger_ = false, down_ = false, drags_ = false;
     Ray rays_[2];
     std::array<float, 2> spot_{}, kept_{}, tap_{};
-    float lets_ = kOff;
+    float lets_ = kOff, ready_ = kReady, beside_ = 0;
     float points_[2] = {}, push_[2] = {};
     V end_, across_, below_, normal_[2];
 };

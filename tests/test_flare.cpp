@@ -56,7 +56,7 @@ TEST(flare_surfaces_from_the_scripts) {
     Script s;
     s.add("ARCHETYPES\\DOORS\\SOMETHING", from(7, 16));
     s.add("REQUIRED_ASSETS\\FLARE_VFX\\FX_EMERGENCY_FLARE_HELD", from(100, 16), true);
-    s.add("REQUIRED_ASSETS\\FLARE_VFX\\FLARE_SPARK_VFX", from(200, 5));
+    s.add("Required_Assets\\Flare_VFX\\Flare_Spark_VFX", from(200, 5)); // (as in a level that CathodeLib has saved)
     s.add("REQUIRED_ASSETS\\FLARE_VFX\\FX_EMERGENCY_FLARE", from(300, 3));
     s.add("REQUIRED_ASSETS\\WEAPONS\\FLARE\\BASE", {1, 2, 400});
     s.add("REQUIRED_ASSETS\\FLARE_VFX\\FLARE_STRIKE", from(500, 3)); // (one too few: not the list that is known)

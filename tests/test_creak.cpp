@@ -68,12 +68,13 @@ TEST(creak_strikes_once) {
     for (int k = 0; k < 7; k++) std::fill(later.begin(), later.end(), 0.0f), c.add(later.data(), 4800, kRate);
     CHECK(loud(first) > 0.05f);
     CHECK(loud(later) == 0);
-    for (const auto& kind : {HandSounds::kLever, HandSounds::kDoor, HandSounds::kPump}) { // (a hand that takes it is heard, but less)
+    CHECK(HandSounds::kLever.taps.count == 0 && HandSounds::kPump.taps.count == 0 && HandSounds::kDoor.taps.count > 0);
+    for (const auto& kind : {HandSounds::kLever, HandSounds::kDoor, HandSounds::kPump}) { // (a hand that takes it is heard only at a door, and less)
         Creak soft(kind), hard(kind);
         std::vector<float> tap(4800 * 2), blow(4800 * 2);
         hard.strikes(1), hard.add(blow.data(), 4800, kRate);
         soft.strikes(1, true), soft.add(tap.data(), 4800, kRate);
-        CHECK(loud(tap) > 0.002f && loud(tap) < loud(blow));
+        CHECK(loud(tap) < loud(blow) && (loud(tap) > 0.002f) == (kind.taps.count > 0));
     }
 }
 

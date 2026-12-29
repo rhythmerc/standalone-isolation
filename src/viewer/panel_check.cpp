@@ -70,6 +70,9 @@ int main(int argc, char** argv) {
         one("Speed/Thinner smoke", [](D& w) { w.quality.smoke = kQuest.smoke, w.quality.puffs = kQuest.puffs, w.quality.least_smoke = kQuest.least_smoke; }), one("Speed/Short glow", [](D& w) { w.quality.glow = w.quality.glow < 1 ? 1 : kQuest.glow; });
         one("Speed/Depths at hand", [](D& w) { w.depths = 3; }), one("Speed/Quality/Headset's", [](D& w) { w.quality = kQuest; }), one("Speed/Quality/PC's", [](D& w) { w.quality = kPc; });
         one("Surfaces/Names", [](D& w) { w.effects.labels = false; }), one("Levels/4.1 Airport", [](D&) {});
+        facts.dev_room = true, frame(0, 719, false), press("Levels/To the entrance");
+        if (!panel.entrance() || panel.entrance()) std::printf("to the entrance WRONG\n"), wrong++;
+        facts.dev_room = false, frame(0, 719, false);
         if (panel.jump() != 1 || panel.jump() != -1 || !panel.with_intro()) std::printf("a level chosen WRONG\n"), wrong++;
         const int before = changes;
         expect("the pointer passing over", [](D&) {}, [&] { for (int i = 0; i < 60; i++) frame(float(i) * 20, float(i) * 11, false); });
@@ -90,7 +93,7 @@ int main(int argc, char** argv) {
         if (!panel.flare() || panel.flare()) std::printf("one more flare WRONG\n"), wrong++;
         one("Carrying/At the hand", [](D& w) { w.comfort.wheel = false; }), one("Carrying/Its ray", [](D& w) { w.comfort.wheel_ray = false; }), one("Carrying/Faces the hand", [](D& w) { w.comfort.wheel_to_hand = false; });
         one("Places/Scenes", [](D& w) { w.comfort.blink = false; }), one("Places/On a screen", [](D& w) { w.comfort.flat = true; }), one("Places/Hand over hand", [](D& w) { w.comfort.ladders = false; }), one("Places/Stop a hand", [](D& w) { w.comfort.ladder_solid = false; }), one("Places/Teleport/Shift", [](D& w) { w.comfort.ladder_shift = true; });
-        one("Places/Pulled along", [](D& w) { w.comfort.vents = false; }), one("Places/Stick too", [](D& w) { w.comfort.vent_stick = true; }), one("Places/Show the floor", [](D& w) { w.comfort.knows_vents = true; }), one("Places/Eyes in one", [](D& w) { w.comfort.crawling = 0.87f; }, 1);
+        one("Places/Pulled along", [](D& w) { w.comfort.vents = true; }), one("Places/Stick too", [](D& w) { w.comfort.vent_stick = true; }), one("Places/Show the floor", [](D& w) { w.comfort.knows_vents = true; }), one("Places/Eyes in one", [](D& w) { w.comfort.crawling = 0.87f; }, 1);
         one("Defaults", [](D& w) { w = {}; }, 0.5f);
     }
     SDL_DestroyRenderer(renderer);

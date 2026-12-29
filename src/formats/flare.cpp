@@ -3,6 +3,7 @@
 #include "formats/level.h"
 
 #include <cstring>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -30,7 +31,8 @@ FlareSurfaces find_flare(const std::filesystem::path& folder) {
     const size_t scripts = size_t(word(20)) * 4, count = word(24);
     for (size_t i = 0; i < count && scripts + i * 4 + 4 <= b.size(); i++) {
         const size_t at = size_t(word(scripts + i * 4)) * 4 + 4;
-        const std::string_view name = text(size_t(word(at) & 0xffffff) * 4 + 4);
+        std::string name(text(size_t(word(at) & 0xffffff) * 4 + 4)); // (in capitals in the game's levels, not in one that CathodeLib has saved: the dev room)
+        for (char& c : name) if (c >= 'a' && c <= 'z') c = char(c - 32);
         if (name.find("FLARE") == name.npos) continue;
         const size_t list = at + 16 + 7 * 8, from = size_t(word(list)) * 4, many = word(list + 4);
         std::vector<int> shown;

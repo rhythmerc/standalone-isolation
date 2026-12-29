@@ -21,7 +21,10 @@ Then the debug panel, Levels:
 | Dev room | with our ways to use things |
 | Dev room, vanilla | with the game's: its scripts as they are, all of it used by A, also what is done by hand elsewhere (generators, keypads, radios, terminals, vents) |
 
-They are listed if the level is there. On the headset it belongs with the game's other levels, `share/data/data/env/production/bsp_torens` (318 MB); it loads there in 6.7 s (2026-12-28), and nothing in it has been used there yet.
+They are listed if the level is there. On the headset it belongs with the game's other levels, `share/data/data/env/production/bsp_torens` (318 MB); it loads there in 6.7 s (2026-12-28).
+
+**To the entrance**, a button on the same page while she is in the room, puts her back at its entrance, out of wherever something has left her (`game_jump` with no level's name: another start of the one that is loaded, without loading it).
+What has been used stays used until the room is loaded again. A reset without that was tried and given up (2026-12-29): the doors and the keypad went back, but a generator that had been finished did not count strokes again.
 
 ## To see how the game does it
 
@@ -30,6 +33,8 @@ They are listed if the level is there. On the headset it belongs with the game's
   (`Session::submit_flat`: the same picture for both eyes, given to the headset as a quad. The game's prompts are where they are otherwise.)
 
 ## What does not work in it yet
+
+(Names in a level that CathodeLib has saved are not in capitals, as those in the game's levels are. What looks for a script by name must not mind: for that reason only one flare could be held here at first.)
 
 - **The rewire box**: pointed at and A does nothing. It is told of 0.6 m below its panel, and also with that made up for the game's rays do not meet it. Not known: whether it is so in the
   game's levels too.

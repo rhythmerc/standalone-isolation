@@ -164,6 +164,7 @@ Options read_options(int argc, char** argv) {
         else if (a == "--no-calls") o.comfort.calls = false;
         else if (a == "--no-wheel-ray") o.comfort.wheel_ray = false;
         else if (a == "--no-creaks") o.comfort.creaks = false;
+        else if (a == "--creak-loud") o.comfort.creak_loud = std::clamp(std::stof(next()), 0.0f, 1.0f);
         else if (a == "--knows-flares") o.comfort.knows_flares = true;
         else if (a == "--knows-stash") o.comfort.knows_stash = true;
         else if (a == "--flares") o.comfort.flares = true;
@@ -1037,6 +1038,13 @@ int run_headset(Options& o) {
         std::printf("jump: %s, its opening %s\n", to.shown, seen ? "seen" : "not seen");
         moments.unseen(seen ? "" : std::string("Production/") + to.level), game->jump(to.level, to.start);
     };
+    const auto in_dev_room = [&] { return std::string_view(live.level).starts_with("Production/BSP_Torens"); };
+    float enters = 0; // seconds since she is taken to the dev room's entrance, unseen (0: she is not)
+    const auto to_entrance = [&] { // (as she came in, whatever has her: all else in the room stays as it is)
+        if (!game || !in_dev_room()) return;
+        std::printf("to the entrance: from %.2f %.2f %.2f\n", live.body[0], live.body[1], live.body[2]);
+        puts = 0, enters = 0.001f, game->jump("", "Dev_Room");
+    };
     bool flat = false; // a scene is on a flat screen, there
     gt3r::xr::Pose flat_at;
     std::string shot_next;
@@ -1123,6 +1131,7 @@ int run_headset(Options& o) {
             else if (line.starts_with("give flare")) moments.give_flare(line.ends_with("left") ? 0 : line.ends_with("right") ? 1 : -1);
             else if (line.starts_with("strike")) moments.try_strike(line.ends_with("left") ? 0 : 1);
             else if (line.starts_with("sound ") && game) game->sound(sounds_asked.emplace_back(line.substr(6)).c_str()); // (as game_sound has it)
+            else if (line == "entrance") to_entrance();
             else if (line.starts_with("jump ")) jump_to(std::stoi(line.substr(5)), line.ends_with(" seen")); // which of kLevelStarts
             else if (line.starts_with("press ")) ordered = Presses(line.substr(6)), ordered_since = now;
             std::printf("--orders: %s\n", line.c_str());
@@ -1209,7 +1218,7 @@ int run_headset(Options& o) {
             take_orders(seconds);
             ordered.add(held, seconds, ordered_since);
             if (Pad p; moments.skips_film() && std::fmod(seconds, 4) < 3.6) p.buttons = 1, add(p); // (A, held: the game's own way past a film of its story)
-            if (touch.frame(held, seconds)) panel_open = !panel_open;
+            if (touch.frame(held, seconds, (live.flags & LIVE_FIRST_PERSON) && !(live.flags & LIVE_PAUSED))) panel_open = !panel_open;
             { // what she carries, chosen at the hand
                 Wheel::Hand by[2];
                 for (int h = 0; h < 2; h++) if (gt3r::xr::Pose at; by[h].free = !moments.holds_other(h), session->aim(h, at)) by[h] = {true, by[h].free, at.pos, gr::normalize(at.matrix().transform_point({0, 0, -1}) - at.pos), session->grip(h)};
@@ -1340,6 +1349,7 @@ int run_headset(Options& o) {
             uint32_t climbs = 0;
             float climb[3] = {};
             if (ladder.on()) climbs = ladder.low() ? 2 : 1, climb[0] = ladder.feet().x, climb[1] = ladder.feet().y, climb[2] = ladder.feet().z;
+            if (enters > 0 && (enters += dt) > 0.7f) person.begin(0, at_head), enters = 0, std::printf("at the entrance\n"); // (the game has her there by then)
             if (puts > 0) {
                 climbs = 1, puts -= dt, std::copy_n(put, 3, climb);
                 if (std::hypot(put[0] - live.body[0], put[1] - live.body[1], put[2] - live.body[2]) < 0.03f || puts <= 0) std::printf("put: at %.2f %.2f %.2f\n", live.body[0], live.body[1], live.body[2]), puts = 0;
@@ -1349,8 +1359,9 @@ int run_headset(Options& o) {
             game->head({1, person.heading(at_head), look_up < 5 ? look_up : head_up, {person.went()[0], person.went()[1]}, double(SDL_GetTicksNS()) / 1e9, moments.clock(),
                         uint32_t(points[0].is) + uint32_t(points[1].is) * 2, {{points[0].from.x, points[0].from.y, points[0].from.z}, {points[1].from.x, points[1].from.y, points[1].from.z}}, {{points[0].along.x, points[0].along.y, points[0].along.z}, {points[1].along.x, points[1].along.y, points[1].along.z}}, use_hands.wants(), uint32_t(takes.is) + takes.in, {takes.at.x, takes.at.y, takes.at.z},
                         panel_open ? 0 : moments.screen().state(), {moments.screen().x(), moments.screen().y()}, screen_roll, moments.touched(), {moments.touched_at().x, moments.touched_at().y, moments.touched_at().z}, {picks[0], picks[1], picks[2], picks[3], picks[4], picks[5]}, {wish[0], wish[1]}, moments.ask(), wheel.nothing() && display.comfort.wheel, moments.flares(), climbs, {climb[0], climb[1], climb[2]}, rungs != nullptr,
-                        moments.at_keypad(), {moments.keypad_at().x, moments.keypad_at().y, moments.keypad_at().z}, moments.keyed(), moments.key(), display.comfort.vents && !display.comfort.vent_stick ? crawl.on() ? 3u : 1u : crawl.on() ? 2u : 0u});
-        } else if (no_ladder(), no_vent(dt); game) game->head({0, 0, 0, {person.went()[0], person.went()[1]}, double(SDL_GetTicksNS()) / 1e9, moments.clock(), 0, {}, {}, 0, 0, {}, 0, {}, 0, moments.touched(), {}, {}, {}, moments.ask(), 0, 0, 0, {}, 0, 0, {}, moments.keyed(), moments.key(), 0});
+                        moments.at_keypad(), {moments.keypad_at().x, moments.keypad_at().y, moments.keypad_at().z}, moments.keyed(), moments.key(), display.comfort.vents && !display.comfort.vent_stick ? crawl.on() ? 3u : 1u : crawl.on() ? 2u : 0u,
+                        moments.at_bar(), {moments.bar_at().x, moments.bar_at().y, moments.bar_at().z}});
+        } else if (no_ladder(), no_vent(dt); game) game->head({0, 0, 0, {person.went()[0], person.went()[1]}, double(SDL_GetTicksNS()) / 1e9, moments.clock(), 0, {}, {}, 0, 0, {}, 0, {}, 0, moments.touched(), {}, {}, {}, moments.ask(), 0, 0, 0, {}, 0, 0, {}, moments.keyed(), moments.key(), 0, 0, {}});
         if (game && moments.frame(dt, live.flags & LIVE_FIRST_PERSON, SDL_GetTicksNS() - last_scene > 500'000'000)) temporal->restart();
         if (const auto* at = moments.stands()) { // (seen from there as the game still brings her to it)
             person.begin(at->heading + scripted.left, at_head), own_since = double(SDL_GetTicksNS()) / 1e9;
@@ -1362,7 +1373,7 @@ int run_headset(Options& o) {
         if (level) level->own_body = display.comfort.body && !moments.falls(), level->scene_hands = game && !moments.in_pod() && !moments.at_card() && !moments.keeps_hands() && !(moments.lies() && display.comfort.hands) && (!(live.flags & LIVE_FIRST_PERSON) || moments.stays());
         if (level) level->scene_body = level->scene_hands && !person.on() && !moments.stays() && !moments.falls() && !moments.lies();
         // A film or a wait: the game draws no world, and neither do we.
-        const bool interface = game && game->interface_shown(), film = game && interface && !moments.skips() && SDL_GetTicksNS() - last_scene > 500'000'000, dark = film || moments.dark();
+        const bool interface = game && game->interface_shown(), film = game && interface && !moments.skips() && SDL_GetTicksNS() - last_scene > 500'000'000, dark = film || moments.dark() || enters > 0;
         if (interface && screen >= 0) {
             const gt3r::xr::Pose at = session->head();
             const gr::Mat4 m = at.matrix();
@@ -1772,6 +1783,8 @@ int run_headset(Options& o) {
             p.on = tracked && session->pointer(p.u, p.v, p.pressed);
             if (const int to = panel.jump(); to >= 0) jump_to(to, panel.with_intro());
             if (panel.flare()) moments.give_flare();
+            if (panel.entrance()) to_entrance();
+            facts.dev_room = game && in_dev_room();
             if (panel.draw(wanted, facts, p, session->canvas_width(), session->canvas_height(), dt)) keep_display();
             if (tracked) { // the beam, to the panel or 2 m out
                 gr::Vec3 to = aim.matrix().transform_point({0, 0, -2});

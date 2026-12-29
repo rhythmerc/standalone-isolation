@@ -18,6 +18,7 @@ public:
     static const Creak::Kind kLever, kDoor, kPump; // hand_clips.cpp
     Creak lever{kLever}, door{kDoor}, pump{kPump};
     std::atomic<bool> on{true};
+    std::atomic<float> loud{1}; // all of it
     static constexpr int kRate = 48000;
 
     HandSounds() = default;
@@ -36,6 +37,7 @@ public:
     void make(float* to, int frames) {
         std::fill_n(to, size_t(frames) * 2, 0.0f);
         if (on.load(std::memory_order_relaxed)) for (Creak* c : {&lever, &door, &pump}) c->add(to, frames, float(kRate));
+        for (float *at = to, by = loud.load(std::memory_order_relaxed); at < to + size_t(frames) * 2; at++) *at *= by;
     }
 
 private:

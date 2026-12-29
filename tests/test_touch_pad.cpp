@@ -85,3 +85,15 @@ TEST(left_stick_is_the_dpad_in_a_menu) {
     CHECK(menu_stick(&m, 0, -32767, 0) == 0 && menu_stick(&m, 1, -32767, 0) == 0);
     CHECK(MENU_UP == TouchPad::Up && MENU_DOWN == TouchPad::Down && MENU_LEFT == TouchPad::Left && MENU_RIGHT == TouchPad::Right);
 }
+
+TEST(touch_pad_right_grip_is_the_hands_in_play_and_a_button_in_menus) {
+    TouchPad touch;
+    const auto told = [&](uint32_t buttons, bool plays) { Pad p; p.buttons = buttons; touch.frame(p, 1, plays); return p.buttons; };
+    constexpr uint32_t G = TouchPad::RightGrip;
+    CHECK(told(G | A, true) == A);
+    CHECK(told(G, false) == 0); // (a menu opens with it closed: that is no press there)
+    CHECK(told(0, false) == 0);
+    CHECK(told(G, false) == G);
+    CHECK(told(G, true) == 0);  // (nor does one from a menu go on into play)
+    CHECK(told(1u << 9, true) == 1u << 9); // (the left one is as it was)
+}

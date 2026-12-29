@@ -24,12 +24,13 @@ struct Comfort {
     bool things = true;      // loose things taken in the hand, and thrown
     bool wheel = true;       // what she carries is chosen at the hand (viewer/wheel.h); off: on the game's own screen
     bool creaks = true;      // levers and doors are heard as a hand moves them (creak.h)
+    float creak_loud = 0.4f; // and how loud, of the recordings as they are
     bool wheel_ray = true;   // the ray from the hand to it is seen
     bool wheel_to_hand = true; // it faces the hand; else the eyes
     bool ladder_shift = false; // off a ladder's top: the eyes go there, quick and straight; off: a blink
     bool ladder_solid = true; // an open hand stops at a ladder's rungs and rails (viewer/rung_grip.h)
     bool ladders = true;     // ladders climbed hand over hand (viewer/ladder.h); off: by the button, as the game has it
-    bool vents = true;       // vents gone into and through by hand (viewer/crawl.h); off: she walks
+    bool vents = false;      // vents gone into and through by hand (viewer/crawl.h), tried and left; off: she walks, up a slope and down it
     bool vent_stick = false; // and by the stick as well
     float crawling = 0.62f;  // metres, her eyes over a vent's floor, by hand: so that an arm reaches it
     bool knows_vents = false; // the floor's silhouettes were done as shown

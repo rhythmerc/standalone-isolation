@@ -313,7 +313,7 @@ public:
         if (heard_) {
             const gr::Vec3 right = gr::cross({0, 1, 0}, level_look);
             const auto side = [&](const gr::Vec3& at) { const gr::Vec3 d = at - eye; return gr::dot(d, right) / std::max(gr::length(d), 0.2f); };
-            heard_->on = comfort.creaks;
+            heard_->on = comfort.creaks, heard_->loud = comfort.creak_loud;
             goes_[0].frame(heard_->lever, lever_.moved(), lever_.angle(), shape_.rest, shape_.end, lever_.holder(), side(shape_.hinge), dt);
             goes_[1].frame(heard_->door, door_.on(), door_.angle(), Swing::kAjar, Swing::kMost, door_.holder(), door_.on() ? side(door_.edge()) : 0, dt);
             goes_[2].frame(heard_->pump, pump_.moved(), pump_.angle(), 0, kPumpEnd, pump_.holder(), side(pumped_.hinge), dt);
@@ -442,6 +442,9 @@ public:
     const ScreenHands& screen() const { return screen_; }
     bool at_screen() const { return screen_.state() > 0 && terminal_.state; }        // the buttons and the stick are the terminal's
     const gr::Vec3& touched_at() const { return touched_at_; }
+    // The lever of a generator or a door that she is at, for a hand: its hinge.
+    bool at_bar() const { return at_bar_; }
+    const gr::Vec3& bar_at() const { return bar_at_; }
     // The door's keypad that she is at: the middle of its numbers; how many have been pressed so far, and the last.
     bool at_keypad() const { return pad_ >= 0; }
     const gr::Vec3& keypad_at() const { return pad_at_; }
@@ -628,23 +631,25 @@ private:
         const float strength = by_door ? door_.strength() : lever_.strength();
         return {by_door ? door_.ticks() : lever_.ticks(), strength, strength > 0.9f ? 0.09f : 0.035f};
     }
-    // The generator nearest to her. The game counts the strokes (tools/recomp/runtime/terminal.c), and what it has counted is what lamps it has lit: so nothing here has to be remembered,
+    // The generator nearest to her, or the door with such a lever, which is pulled once. The game counts the strokes (tools/recomp/runtime/terminal.c), and what it has counted is what lamps it has lit: so nothing here has to be remembered,
     // whether she walks off or a save is loaded.
     Buzz pump(LevelRenderer& level, float dt, const Hand (&hand)[2], const gr::Vec3& eye, bool free) {
         level.lamps.clear(), level.dark.clear();
         const LevelRenderer::Generator* best = nullptr;
         float nearest = 3;
-        for (const auto& g : level.generators()) if (const float away = gr::length(g.hinge - eye); away < nearest && level.place_shown(g.bar)) nearest = away, best = &g;
-        if (const int bar = best ? best->bar : -1; bar != std::exchange(pumped_bar_, bar)) pump_.clear(), called_ = true, counts_ = 0, told_ = -1;
+        for (const auto& g : level.generators()) if (const float away = gr::length(g.hinge - eye); away < nearest && level.place_shown(g.bar) && !level.covered(g) && gr::dot(eye - g.hinge, g.out) > 0) nearest = away, best = &g;
+        if (const int bar = best ? best->bar : -1; bar != std::exchange(pumped_bar_, bar)) pump_.clear(), called_ = true, counts_ = 0, told_ = -1, opened_ = false;
+        at_bar_ = best != nullptr && free, bar_at_ = best ? best->hinge : gr::Vec3{};
         starter_ = best ? best->button : -1, charged_ = false;
         counts_ = std::max(counts_ - dt, 0.0f);
         if (!best) { pump_cue_.frame(dt, false, 1e9f), try_pump_ = -1; return {}; }
         pumped_ = {best->hinge, best->along, best->down, best->out, kPumpEnd};
         int lit = 0;
-        while (lit < 3 && level.place_lit(best->lamps[size_t(lit)])) lit++;
+        while (!best->door() && lit < 3 && level.place_lit(best->lamps[size_t(lit)])) lit++;
         if (lit != std::exchange(told_, lit) && lit) std::printf("moment: %d of the generator's lamps\n", lit), counts_ = std::min(counts_, 0.3f);
         const bool offered = presses_ && gr::length(icon_ - best->hinge) < 0.3f, there = free && (offered || counts_ > 0);
-        charged_ = lit == 3;
+        if (opened_ && offered && counts_ <= 0) opened_ = false; // (it is locked again)
+        charged_ = lit == 3 || opened_;
         Pump::Hand hands[2];
         for (int h = 0; h < 2; h++) hands[h] = {hand[h].is, things_.held(h) < 0 && things_.near(h) < 0 && card_.holder() != h, hand[h].at.at, hand[h].from, hand[h].along, gr::cross(hand[h].at.y, hand[h].at.z) * (h ? 1.0f : -1.0f), hand[h].grip};
         if (try_pump_ >= 0) { // --orders "lever": a hand does a stroke, and lets go
@@ -653,15 +658,15 @@ private:
             if (t > 2.5f) try_pump_ = -1;
         } else if (std::exchange(pulls_, false)) try_pump_ = 0;
         const bool done = pump_.frame(dt, there, charged_, pumped_, hands);
-        if (done) touched_++, touched_at_ = best->hinge, kept_ = counts_ = 1.5f, std::printf("moment: a stroke of the generator's lever\n");
+        if (done) touched_++, touched_at_ = best->hinge, kept_ = counts_ = 1.5f, opened_ = best->door(), std::printf(best->door() ? "moment: a door's lever pulled\n" : "moment: a stroke of the generator's lever\n");
         const bool shines = there && !charged_ && pump_.holder() < 0;
         float away = 1e9f;
         for (int h = 0; h < 2; h++) if (hands[h].is) away = std::min(away, pump_.takes(h) ? 0.0f : gr::length(pump_.grip() - hands[h].at));
         pump_cue_.frame(dt, shines, away);
         // The green lamp calls from across the room, until a hand has the lever; then the next of the three tells how far a stroke is, and blinks between them.
         if (pump_.holder() >= 0) called_ = false;
-        if (!called_) level.lamps.push_back({best->pilot, 0.0f}), level.dark.push_back(best->pilot_at);
-        if (there && lit < 3) {
+        if (!called_ && !best->door()) level.lamps.push_back({best->pilot, 0.0f}), level.dark.push_back(best->pilot_at);
+        if (there && lit < 3 && !best->door()) {
             if (pump_.holder() < 0) blinks_ = std::fmod(blinks_ + dt, 1.1f); else blinks_ = 0.5f;
             const float beat = std::clamp(std::min(blinks_ / 0.05f, (0.45f - blinks_) / 0.05f), 0.0f, 1.0f);
             level.lamps.push_back({best->lamps[size_t(lit)], counts_ > 0.3f ? 1.0f : pump_.holder() < 0 ? 0.6f * beat : pump_.share() * 0.8f});
@@ -1376,7 +1381,8 @@ private:
     Stand pump_at_[2];
     Cue pump_cue_;
     int try_hand_ = 1, pumped_bar_ = -1, starter_ = -1, told_ = -1;
-    bool charged_ = false, called_ = true;
+    bool charged_ = false, called_ = true, opened_ = false, at_bar_ = false; // opened_: a door's, that was pulled
+    gr::Vec3 bar_at_{};
     float counts_ = 0, blinks_ = 0, try_pump_ = -1;
     int lets_ = -1; // the door that it lets go
     std::vector<int> lever_places_;

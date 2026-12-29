@@ -62,13 +62,14 @@ public:
     DebugPanel& operator=(const DebugPanel&) = delete;
 
     struct Pointer { bool on = false, pressed = false; float u = 0, v = 0; }; // (from the panel's top left, 0..1)
-    struct Facts { std::string times; int width = 0, height = 0; std::vector<int> msaa, rates; bool qsr = false, half_rate = true; float now = 1; std::vector<int> starts; }; // now: the scale drawn at; width, height: an eye's at scale 1; starts: those of kLevelStarts there are
+    struct Facts { std::string times; int width = 0, height = 0; std::vector<int> msaa, rates; bool qsr = false, half_rate = true; float now = 1; std::vector<int> starts; bool dev_room = false; }; // now: the scale drawn at; width, height: an eye's at scale 1; starts: those of kLevelStarts there are
     // Draws into the renderer's target, w x h. True: `display` changed.
     bool draw(Display& display, const Facts& facts, const Pointer& pointer, int w, int h, float dt);
 
     // A level that was just chosen, of kLevelStarts, once; -1: none. And whether its opening scene is to be seen.
     int jump() { return std::exchange(jump_, -1); }
     bool flare() { return std::exchange(flare_, false); } // one more is wanted, and in her hand
+    bool entrance() { return std::exchange(entrance_, false); } // of the dev room: she is to be there
     bool with_intro() const { return intro_; }
 
     // For its check: filled with where each thing of the page shown is ("Picture/MSAA/4x": left, top, right, bottom); and whether that page needs no scrolling and none of its words are cut.
@@ -77,7 +78,7 @@ public:
 
 private:
     int jump_ = -1;
-    bool flare_ = false;
+    bool flare_ = false, entrance_ = false;
     bool intro_ = true;
     SDL_Renderer* renderer_;
     int tab_ = 0;

@@ -16,6 +16,7 @@ public:
     enum State : uint32_t { None, Waits, Takes, Wrong, Granted, Weak }; // LiveFrame::keypad: it has not been begun; it hears numbers; what was put in is wrong; it is open; it has no power
     // Where the numbers are in the film's picture: 1 2 3, 4 5 6, 7 8 9, and 0 under the 8.
     static constexpr float kBeat = 2.4f, kLeast = 0.2f; // seconds, a share of its light: as TouchButton's
+    static constexpr float kFrom = 0.32f, kBeside = 0.07f; // metres: the finger is out from so far off, and so far beside its pane
     static constexpr float kLeft = 0.262f, kTop = 0.117f, kAcross = 0.2305f, kDown = 0.2385f;
 
     static int key_at(float u, float v) {
@@ -45,7 +46,7 @@ public:
     V back(int hand) const { return fingers_.back(hand); }
 
 private:
-    ScreenHands fingers_{0.009f}; // (the next number is close by: a finger need not go far off the last)
+    ScreenHands fingers_{0.009f, kFrom, kBeside}; // (the next number is close by: a finger need not go far off the last)
     float glow_ = 0, since_ = 0;
     int key_ = -1;
 };

@@ -28,6 +28,10 @@ enum { GEN = (int)0xA493A82B, GEN_ICON = 0x65FD8C1C, GEN_BUSY = (int)0xCEDDCC0B,
 enum { UP = 0x539D4314, UNDER = (int)0xBACA1CEE, AT_LIMIT = 0x39BE64DA, OVER = 0x369A29E8, AGAIN = 0x3AC0B851, TRIGGER = (int)0xD9D0CA29, STARTED = (int)0xFBB3171D, ENDED = 0x050A8E4E, SUCCESS = (int)0xDE4F553F };
 // A door's keypad, or what takes a card there: ARCHETYPES\GAMEPLAY\KEYPADKEYCARD. (Only the numbers' way through it is changed: a card goes as it did.)
 enum { PAD = 0x2B7753F2, PAD_FILM = (int)0xCC0BFD4F, PAD_USED = 0x08CB14C9, PAD_ENDS = (int)0xC23513AC, PAD_HUD = (int)0x95B2B3C7, ON_TRUE = (int)0x91D86A0D, STOP_USE = 0x04004FE5 };
+// The generator that stands on the floor, a script of its own that does the same: AYZ\_PROPS_\INTERACTIVE\GENERIC\POWER_GENERATOR_CONTROL.
+enum { GEN2 = 0x1A410713, GEN2_ICON = (int)0xA887855F, GEN2_BUSY = 0x294AD1E7, GEN2_COUNT = (int)0xCBF16A45, GEN2_STEP = (int)0x8D5F9CE9, GEN2_PUSH = 0x055E8B03, GEN2_FIRST = (int)0xFADC6FBC };
+// What a door is opened by: ARCHETYPES\MISC_SUBARCHETYPES\DOOR_MECHANISM. Which of its two levers it has picks what is told to be pulled: the second, AYZ\CONTROLS\LEVER_2, is the generators'.
+enum { MECH = 0x143A5B75, MECH_LEVERS = 0x69AE453D, MECH_SECOND = 0x5A253B9E, MECH_LEVER_2 = (int)0xE0AF976F, MECH_LOCKED = 0x09DE34AE };
 typedef struct { uint32_t to, kind, what; } End; // (to 0: as it was)
 static const struct { uint32_t script, from, when, to; End instead; uint32_t of, at; } links[] = { // (of, at: from whom and when instead, if not 0)
     // As its icon is used: not the animation (an "Interaction" with its two switches, and the character's part), nor the camera, nor what follows her aim. A flag is put down once more instead.
@@ -53,6 +57,15 @@ static const struct { uint32_t script, from, when, to; End instead; uint32_t of,
     {(uint32_t)GEN, GEN_PUSH, 0x762336A0, GEN_PILOT, {0}, (uint32_t)GEN_FIRST, (uint32_t)SUCCESS}, {(uint32_t)GEN, GEN_PUSH, ENDED, GEN_ACT, {GEN_BEEPS, 0, FALSE}, (uint32_t)GEN_FIRST, (uint32_t)SUCCESS},
     {(uint32_t)GEN, GEN_PUSH, (uint32_t)STARTED, 0x52AC66B1, {0}, GEN_COUNT, OVER}, {(uint32_t)GEN, GEN_PUSH, ENDED, 0x6CBC209E, {0}, GEN_COUNT, OVER}, {(uint32_t)GEN, GEN_PUSH, ENDED, 0x68DD0133, {0}, GEN_COUNT, OVER},
     {(uint32_t)GEN, GEN_PUSH, ENDED, 0xA283DBE3, {0}, GEN_COUNT, OVER}, {(uint32_t)GEN, GEN_PUSH, ENDED, 0x658B4187, {0}, GEN_COUNT, OVER},
+    // The other generator, link by link the same. (Its counter is not set back at its limit by itself.)
+    {GEN2, (uint32_t)GEN2_ICON, SHOWER_USED, GEN2_BUSY, {(uint32_t)GEN2_COUNT, 0, UP}}, {GEN2, (uint32_t)GEN2_COUNT, (uint32_t)UNDER, (uint32_t)GEN2_STEP, {(uint32_t)GEN2_ICON, 0, AGAIN}},
+    {GEN2, (uint32_t)GEN2_COUNT, AT_LIMIT, (uint32_t)GEN2_STEP, {(uint32_t)GEN2_ICON, 0, AGAIN}},
+    {GEN2, GEN2_PUSH, 0x762336A0, 0x5D70F6D6, {0}, (uint32_t)GEN2_FIRST, (uint32_t)SUCCESS}, {GEN2, GEN2_PUSH, ENDED, 0x0DC09F7B, {0xCA851174, 0, FALSE}, (uint32_t)GEN2_FIRST, (uint32_t)SUCCESS},
+    {GEN2, GEN2_PUSH, (uint32_t)STARTED, 0x05F1C8B2, {0}, (uint32_t)GEN2_COUNT, OVER}, {GEN2, GEN2_PUSH, (uint32_t)STARTED, 0xB1100C07, {0}, (uint32_t)GEN2_COUNT, OVER},
+    {GEN2, GEN2_PUSH, ENDED, 0x6D8A6D6E, {0}, (uint32_t)GEN2_COUNT, OVER}, {GEN2, GEN2_PUSH, ENDED, 0x015B27F0, {0}, (uint32_t)GEN2_COUNT, OVER}, {GEN2, GEN2_PUSH, ENDED, 0xE567F97A, {0}, (uint32_t)GEN2_COUNT, OVER},
+    {GEN2, GEN2_PUSH, ENDED, 0xB4D0757F, {0}, (uint32_t)GEN2_COUNT, OVER}, {GEN2, GEN2_PUSH, 0x762336A0, 0xCA51C839, {0}, (uint32_t)GEN2_COUNT, OVER},
+    // A door with that lever: as it is used it is unlocked, as at the end of the animation of pulling it.
+    {MECH, MECH_LEVERS, MECH_SECOND, (uint32_t)MECH_LEVER_2, {MECH_LOCKED, 0, FALSE}},
 };
 enum { LINKS = sizeof links / sizeof *links };
 static uint32_t word(const uint8_t* at) { uint32_t v; memcpy(&v, at, 4); return v; }
@@ -65,7 +78,7 @@ static int script_by(uint8_t* data, size_t size, size_t step, int* loose) {
     for (int pass = 0; pass < 2; pass++)
         for (size_t at = 0; at + 32 <= size; at += step) {
             const uint32_t script = word(data + at);
-            if (script != SCRIPT && script != SHOWER && script != (uint32_t)VENT && script != (uint32_t)GEN && script != PAD && !(fence && script == PUSH)) continue;
+            if (script != SCRIPT && script != SHOWER && script != (uint32_t)VENT && script != (uint32_t)GEN && script != GEN2 && script != MECH && script != PAD && !(fence && script == PUSH)) continue;
             uint8_t* const d = data + at;
             const uint32_t from = word(d + 8), when = word(d + 16), to = word(d + 20), kind = word(d + 24), what = word(d + 28);
             for (int i = 0; i < LINKS; i++) {
@@ -333,8 +346,15 @@ int by_hand(const LiveHead* h, uint64_t record, int which) {
     if (h->on && is_pickup(record)) for (int k = 0; k < LIVE_PICKUPS; k++) if (h->picks[k] == (uint32_t)which + 1) return 1;
     return 0;
 }
+// A lever for a hand that she is at (src/viewer/pump.h), of a generator or a door: whatever is used right there is used by it.
+enum { SWITCH_ICON = (int)0xD95EAF5A }; // (of ARCHETYPES\MISC_SUBARCHETYPES\WALL_CONTROL_PACKAGE, which has a door's lever or button on a wall)
+static struct { uint32_t is; float at[3]; } bar;
+static int at_bar(uint64_t record) {
+    const uint32_t is = AT(uint32_t, record + 0x58);
+    return bar.is && (is == BUTTON_ICON || is == (uint32_t)SWITCH_ICON) && apart((const float*)(uintptr_t)(record + 0x40), bar.at) < .35f;
+}
 int is_locker(uint64_t record) { return AT(uint32_t, record + 0x58) == SUIT_ICON; }
-int by_touch(uint64_t record) { return !vanilla && (is_fence(record) || AT(uint32_t, record + 0x58) == SUIT_ICON || (AT(uint32_t, record + 0x58) == BUTTON_ICON && (AT(uint32_t, record + 0x5C) == (uint32_t)SHOWER_WHERE || AT(uint32_t, record + 0x5C) == (uint32_t)DOCUMENTS_WHERE || is_radio(AT(uint32_t, record + 0x5C)) || is_recorder(AT(uint32_t, record + 0x5C)) || is_generator(AT(uint32_t, record + 0x5C))))); }
+int by_touch(uint64_t record) { return !vanilla && (is_fence(record) || at_bar(record) || AT(uint32_t, record + 0x58) == SUIT_ICON || (AT(uint32_t, record + 0x58) == BUTTON_ICON && (AT(uint32_t, record + 0x5C) == (uint32_t)SHOWER_WHERE || AT(uint32_t, record + 0x5C) == (uint32_t)DOCUMENTS_WHERE || is_radio(AT(uint32_t, record + 0x5C)) || is_recorder(AT(uint32_t, record + 0x5C)) || is_generator(AT(uint32_t, record + 0x5C))))); }
 // (ARCHETYPES\TRAVERSAL\VENT_Y075: to climb in once its iris is open, and what it says while it has no power or is locked. The game shows the first only
 // as she stands on the floor before it, open; used, a scripted animation takes her in, and until then a barrier keeps her out. Here there is neither: see its links above.)
 enum { VENT_ICON = 0x046A82A5, VENT_POWER = 0x50096612, VENT_LOCK = (int)0xE8767FC5 };
@@ -473,6 +493,7 @@ static uint64_t pad_film(const char* name) {
 }
 static void shine_key(const Value* film, int key, const char* how) { const double n = key; invoke(film, how, &n, NULL); }
 void keypad_step(const LiveHead* h, const float eye[3]) {
+    bar.is = h->bar, memcpy(bar.at, h->bar_at, 12);
     const uint64_t shows = call && eye && (h->pad || pad.begun) ? pad_film("keypad_display") : 0, takes = shows ? pad_film("keypad_control") : 0;
     const int fresh = h->pad && h->keyed != pad.heard;
     if (h->pad) pad.heard = h->keyed, memcpy(pad.at, h->pad_at, 12);
@@ -487,8 +508,8 @@ void keypad_step(const LiveHead* h, const float eye[3]) {
         if (pad.state == 2) pad.lit = 5, pad.shone = 0; // (the film lights that one as it begins)
     }
     if (fresh && pad.count < KEYS_MOST && h->key < 10 && (pad.state == 1 || pad.state == 2)) pad.keys[pad.count++] = (int)h->key;
-    if (pad.state == 1 && pad.count && !pad.begun) {
-        // The first number begins it, as its icon being used would: also if she has not found the numbers yet, for which the game would refuse her.
+    if (pad.state == 1 && !pad.begun && h->pad && (pad.count || (apart(eye, pad.at) < 1.4f && h->at - pad.asked > 1.5))) {
+        // As she comes to it, or by its first number, it begins, as its icon being used would have it: also if she has not found the numbers yet, for which the game would refuse her.
         const uint64_t uses = AT(uint64_t, USES), player = own_player(), over = run(LAYER_CALLED, AT(uint64_t, LAYERS), P("pickupOverlay"), 0);
         uint64_t one = 0;
         float least = .4f;

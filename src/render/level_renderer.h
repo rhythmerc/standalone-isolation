@@ -199,9 +199,13 @@ public:
     // The levers that a hand pulls (viewer/lever.h): what moves of each, and the middle of its hinge; side: along the bar; out: towards who pulls it.
     struct Pull { std::vector<int> places; gr::Vec3 hinge, side, up, out; std::vector<int> doors; std::vector<float> middles = {}; }; // doors: which of doors() it lets go; middles: how far along `side` each of places is
     const std::vector<Pull>& levers() const { return levers_; }
-    // The generators in walls (viewer/pump.h): the bar of its lever, from the hinge along it, down as it goes, out to who pulls it; its three lamps, in turn; the green one, that calls.
-    struct Generator { int bar; gr::Vec3 hinge, along, down, out; std::vector<int> lamps; int pilot = -1; gr::Vec3 pilot_at; int button = -1; };
+    // The generators, and the doors with a lever like theirs, which have no lamps (viewer/pump.h): the bar of its lever, from the hinge along it, down as it goes, out to who pulls it; its three lamps, in turn; the green one, that calls.
+    struct Generator { int bar; gr::Vec3 hinge, along, down, out; std::vector<int> lamps; int pilot = -1; gr::Vec3 pilot_at; int button = -1; std::vector<int> behind; std::vector<gr::Vec3> panel_at; bool door() const { return lamps.empty(); } };
     const std::vector<Generator>& generators() const { return generators_; }
+    bool covered(const Generator& g) const { // the panel before it, to be cut away, is where it was
+        for (size_t i = 0; i < g.behind.size(); i++) if (const float* r = places_[size_t(g.behind[i])].rows; place_shown(g.behind[i]) && gr::length(gr::Vec3{r[3], r[7], r[11]} - g.panel_at[i]) < 0.02f) return true;
+        return false;
+    }
     bool place_lit(int place) const { const Emits& e = places_[size_t(place)].emits; return e.flags & Emits::Known && !(e.flags & Emits::Off) && e.strength > 0.02f; }
     // Lamps that shine otherwise than the game has them now: how bright, of all they can (0: they are out). And where none does, nor a light or fog of its own.
     std::vector<std::pair<int, float>> lamps;

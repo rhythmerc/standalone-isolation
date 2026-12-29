@@ -38,16 +38,25 @@ static void jump_start(void) {
         run(START_AT, state, i), printf("jump: begins at %s\n", name), pending[0] = 0;
         return;
     }
-    printf("jump: of %u starts none is %s\n", count, pending), pending[0] = 0;
+    printf("jump: of %u starts none is %s:", count, pending), pending[0] = 0;
+    for (uint32_t i = 0; i < count; i++) { const char* const name = (const char*)(uintptr_t)run(START_NAME, state, i); printf(" %s", name ? name : "?"); }
+    printf("\n");
 }
 void jump_frame(void) {
     static char to[64]; // (the game may keep the name)
     pthread_mutex_lock(&lock);
     const int now = asked && call && AT(uint64_t, GAME);
     const int plain = start[0] == '!'; // (what is used is left as the game has it there)
-    if (now) asked = 0, memcpy(to, level, sizeof to), snprintf(pending, sizeof pending, "%s", start + plain), terminal_vanilla(plain);
+    if (now) asked = 0, memcpy(to, level, sizeof to), snprintf(pending, sizeof pending, "%s", start + plain);
+    const int here = now && !strcmp(to, "Production\\"); // (no level: another start of the one that is there, without loading it: all in it as it was)
+    if (now && !here) terminal_vanilla(plain);
     pthread_mutex_unlock(&lock);
     if (!now) { jump_start(); return; }
+    if (here) {
+        if (!saves_aside || !saves_aside()) pending[0] = 0;
+        printf("jump: again from %s\n", pending), jump_start();
+        return;
+    }
     const uint64_t game = AT(uint64_t, GAME), levels = AT(uint64_t, game + 0x78), one = levels ? run(LEVEL_BY_NAME, levels, P(to)) : 0;
     if (!one || !AT(uint64_t, game + 0x90)) { pending[0] = 0, printf("jump: there is no %s\n", to); return; }
     if (!saves_aside || !saves_aside()) { pending[0] = 0, printf("jump: the saves could not be copied, so nothing is done\n"); return; }

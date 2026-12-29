@@ -102,7 +102,7 @@ pressed. X is passed on as A only while the left hand has something; else it is 
 
 ## Keypads
 
-`viewer/keypad.h`, `keypad_step` in `terminal.c`. The numbers of a door's keypad pulse green, all together, until the first one is pressed; after that this one stays dark until the level is loaded again. Each is
+`viewer/keypad.h`, `keypad_step` in `terminal.c`. The numbers of a door's keypad pulse green, all together, until the first one is pressed; after that this one stays dark until the level is loaded again. It is ready for the code as she comes within 1.4 m of it. The finger stretches out from 32 cm before the keys, and up to 7 cm beside them. Each is
 pressed with a finger where it is seen, with a buzz and the game's own sound, and only the one pressed lights up. Her own eyes and steps are kept. A wrong code can be tried again at once; walking away
 (1.75 m) ends it. The keypad has no prompt and no A.
 
@@ -228,9 +228,9 @@ A lever's bar shines blue all the while it can be used (see What has to be found
 the hand is seen round the bar wherever the real one is. Let go of early it goes back by itself. 43 degrees before its end it is pulled, and goes the rest alone, as a wrist does not: the hand feels it, and the game is told that the thing was used (`src/viewer/lever.h`).
 A hand feels it, too, as it comes within reach of a lever or a door, as it takes hold, every 15 degrees, and at a door's stop. And it is heard, by recordings that are played
 as it goes (`src/viewer/creak.h`; where they are from: `src/viewer/sounds/README.md`; the game's own for its animation of the same are whole ones, a second and more long, and did not go with a hand): nothing is heard
-while nothing moves, and the faster the louder and a little higher. A lever is one short recording: its middle goes on by grains for as long as it moves, its end is the blow at the lever's; the generator's bar is the same, lower. Each clicks as a hand takes it. A
+while nothing moves, and the faster the louder and a little higher. A lever is one short recording: its middle goes on by grains for as long as it moves, its end is the blow at the lever's; the generator's bar is the same, lower. Only a door clicks as a hand takes it. A
 locker's door runs through longer ones, another for each move, and strikes its stop as hard as it was thrown. Sounds made by calculation came first and were far off. They go to a stream of the viewer's own beside the game's sound
-(`hand_sounds.h`), so the game's volume settings do not reach them yet. "Creaks" on the panel's page Hands, `--no-creaks`.
+(`hand_sounds.h`), so the game's volume settings do not reach them yet. "Creaks" on the panel's page Hands, `--no-creaks`; "How loud" there, `--creak-loud`, 0.4 of the recordings' own unless it is set.
 
 The lockers for a space suit have one: CLOSE at the top, OPEN at the bottom. It is two half bars on one hinge, one for each bay, and only one of them is asked for: the one on the side of the door that this pull opens
 (in a suit the bay that has none, else the one that has). That half alone shines, is taken and moves. Getting out of a suit takes two steps, as it does in the game's own animation: the lever down lets go the door on the side where no suit hangs, which springs
@@ -256,6 +256,10 @@ short lever, by a camera and an animation, and ends with one of her pressing the
 
 The script (`tools/recomp/runtime/terminal.c`): being used counts as a stroke in the generator's own counter of three, and makes it usable again; once more after the third does what her pressing the button began and ended with.
 How many are done is never kept by us: it is how many lamps the game has lit. Without hands (a pad alone) A does the same, four times. That the bar goes 55 degrees is taken from its slot (its lower edge meets the bar at 54), not from the game's animation.
+
+**Two more with the same lever.** The generator that stands on the floor (`AYZ\_PROPS_\INTERACTIVE\GENERIC\POWER_GENERATOR_CONTROL`; in `eng_reactorcore`, `hab_corporatepent`, `sci_hospitallower`) has a script of its own that does the same, and is used the same. A door with that lever
+(`DOOR_MECHANISM`, its second one) opens by one pull, and has no lamps or button; where a panel is before the lever, that has to be cut away first. Both tried in the dev room on the PC, not in the game's own levels yet.
+
 For tests: `--orders "lever"` (or `"lever left"`) near one does a stroke, `poke` presses the button.
 
 ## Ladders
@@ -296,7 +300,7 @@ Tried in the running game on the PC with hands moved by the program (`--orders "
 - **How the hands lie** (`viewer/crawl_grip.h`): each finger is bent joint by joint, for the skin of her hands, to a flat floor and to the front's edge, a box with a round bar 10 cm thick before it.
 - An open hand stops at the floor. A grip is felt, and heard as a ladder's rung or step: stand-ins, a vent has sounds of its own that are not looked for yet.
 
-On the panel's Places page, Vents: "Pulled along" (`--no-crawl`: walked into, as before), "Stick too", "Show the floor", "Eyes in one". Open: no momentum after letting go; vents in floors; what others hear of it.
+On the panel's Places page, Vents: "Pulled along" (`--crawl`; off since 2026-12-29, after it was tried on the headset: she walks in, up a slope and down it, by the stick), "Stick too", "Show the floor", "Eyes in one". Open: no momentum after letting go; vents in floors; what others hear of it.
 
 Tried in the running game on the PC with hands moved by the program (`--orders "crawl 240 5"`: which way, how many pulls; `push`: pressing on the floor): into the second level's first vent, along its duct both ways, against its ends, and out
 again. 0.45 m a pull, the eyes 0.61 to 0.73 m over the floor.
@@ -345,7 +349,7 @@ missions that come back here later). Nothing past the first room has been played
 | Levers, one and two hands | 7 | A button, an animation | Blue: take hold and pull; at its end the game is told. A camera animation goes away with it |
 | Braces on doors | 4 | Animation, with a tool | Blue at the brace: grip and turn. Until then orange, with a blink |
 | Vents in walls and floors | 9 and 4 | Animated in and out, then crawling | Orange and a blink to go in and out. Crawling is hers already; the eyes' height has to follow, whether one sits or stands |
-| **Done: vents in walls** | | | By hand, first version: above, "Vents". With "Pulled along" off she walks in, and out, like through any door (docs/SCENE.md). The way into vents in floors is still the game's animation |
+| **Done: vents in walls** | | | By hand, first version: above, "Vents". With "Pulled along" off, as it is unless set, she walks in, and out, like through any door (docs/SCENE.md). The way into vents in floors is still the game's animation |
 | **Done: ladders** | | | Hand over hand: below, "Ladders" |
 | Lifts, wall switches, the transit's call boxes | 8, 3, 2 | A button, some with an animation | Green, by finger, as the shower's |
 | Keypads | 2 | A screen of its own, by pad | Built: green, by finger, on the keys ("Keypads" below) |

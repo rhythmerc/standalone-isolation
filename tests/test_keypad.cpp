@@ -47,3 +47,20 @@ TEST(keypad_calls_until_it_has_been_pressed) {
     pad.frame(1 / 72.0f, Keypad::Weak, true, on, {0, 0, 1}, none); // (without power there is nothing to press)
     CHECK(pad.glow() == 0.0f);
 }
+
+TEST(keypad_has_the_finger_out_early_and_a_little_beside_it) {
+    const auto on = pane();
+    const auto out = [&](V tip) {
+        Keypad pad;
+        const ScreenHands::Hand hands[2] = {{}, {true, true, tip}};
+        for (int i = 0; i < 30; i++) CHECK(!pad.frame(1 / 72.0f, Keypad::Waits, true, on, {0.04f, 0.05f, 0.5f}, hands));
+        return pad.points(1);
+    };
+    CHECK(out({0.04f, 0.05f, 0.3f}) == 1.0f);   // 30 cm before it
+    CHECK(out({-0.05f, 0.05f, 0.1f}) == 1.0f);  // 5 cm beside it, over it, under it
+    CHECK(out({0.04f, 0.17f, 0.1f}) == 1.0f);
+    CHECK(out({0.04f, -0.06f, 0.1f}) == 1.0f);
+    CHECK(out({0.04f, 0.05f, 0.4f}) == 0.0f);   // but not from anywhere
+    CHECK(out({-0.1f, 0.05f, 0.1f}) == 0.0f);
+    CHECK(out({0.04f, 0.05f, -0.1f}) == 0.0f);
+}

@@ -138,4 +138,6 @@ typedef struct LiveHead {
     float pad_at[3];  // the middle of its numbers;
     uint32_t keyed, key; // how many have been pressed so far, and the last of them
     uint32_t crawls;  // 1: vents are gone into and through by hand (src/viewer/crawl.h): she does not walk in; and 2: a hand has hold of one now
+    uint32_t bar;     // 1: the turned lever nearest to her, of a generator or a door, is pulled down by a hand: what is used there is not for A;
+    float bar_at[3];  // its hinge
 } LiveHead;

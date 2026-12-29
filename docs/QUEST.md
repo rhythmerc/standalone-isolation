@@ -106,7 +106,7 @@ The Touch controllers are the gamepad the game expects (`src/viewer/touch_pad.h`
 | Left stick; its click | left stick; click | walk; in the main and pause menus, the questions over them, brightness and the end screen the D-pad (`tools/recomp/runtime/menu_stick.h`); sprint |
 | Right stick; its click | right stick; click | turn (sideways alone, below); crouch |
 | Triggers | triggers | left aims, right fires, throws, strikes |
-| Grips | shoulders | left peeks, right the motion tracker |
+| Grips | shoulders | left peeks; the right one is the hand's alone, a shoulder button only in menus (it brought up the motion tracker each time something was taken hold of; how that comes up is open) |
 | A, B, X, Y | the same | use, back, reload, torch |
 | B or Y, held in play | B, left stick | the wheel of what she carries, at the right or the left hand (`docs/VR_MOMENTS.md`, "The wheel") |
 | Menu, tapped | Start | pause |

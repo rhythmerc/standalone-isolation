@@ -66,6 +66,7 @@ const ButtonShape kButtons[] = {{"CUBICLE_SHOWER\\CUBICLE_SHOWER_DISPLAY", {-0.5
                                 {"PUSHBUTTON_A\\PUSHBUTTON_A_DISPLAY", {0, 0.0125f, 0}, {0, 1, 0}, 0.0172f, 0.013f, 100},
                                 {"HABITATION\\BOOMBOX\\BOOMBOX_DISPLAY", {0.0027f, 0.3595f, -0.028f}, {0, 1, 0}, 0.026f, 0.0125f, 1, 0.048f, true},   // (a radio's: a key on its top, with a sign on it)
                                 {"WALL_GENERATOR\\WALL_GENERATOR_DISPLAY", {0, 0, 0}, {0, 1, 0}, 0.024f, 0.03f, 1, 0.045f, true}, // (what starts a generator)
+                                {"POWER_GENERATOR_CONTROL\\POWER_GENERATOR_CONTROL_DISPLAY", {0.3215f, 1.1374f, -0.1294f}, {1, 0, 0}, 0.0266f, 0.0135f, 100, 0.03f}, // (and one that stands on the floor)
                                 {"GENERIC\\AUDIO_RECORDER\\AUDIO_RECORDER_DISPLAY", {-0.1198f, 0.1008f, 0.0341f}, {-0.37f, 0.929f, 0}, 0.0122f, 0.02f, 2, 0, false, {-0.1318f, 0.0830f, 0.0215f}, {-0.0948f, 0.1095f, 0.0467f}}}; // (a tape recorder's PLAY, beside the red one)
 
 // A surface's tints and where its pictures start, from its placement's constants.
@@ -948,18 +949,20 @@ bool LevelRenderer::box_of(const std::vector<int>& places, gr::Vec3& low, gr::Ve
 // The generators in walls: the bar is a mesh of its own, made at its hinge; what else belongs to it is the nearest of each kind, by its size.
 void LevelRenderer::find_generators(const Level& level) {
     struct Piece { int place; gr::Vec3 at; };
-    std::vector<Piece> lamps, pilots;
+    std::vector<Piece> lamps, pilots, panels;
+    const auto axis = [](const float* r, int k) { return gr::normalize({r[k], r[4 + k], r[8 + k]}); };
     for (size_t i = 0; i < level.placements.size(); i++) {
         const Placement& p = level.placements[i];
         if (p.count <= 0 || level.renderables[size_t(p.first)].model < 0 || places_[i].parts.empty()) continue;
         const std::string& model = level.submeshes[size_t(level.renderables[size_t(p.first)].model)].model;
-        const bool lever = model.find("LEVER_2\\LEVER_2_DISPLAY") != std::string::npos;
+        const bool lever = model.find("LEVER_2\\LEVER_2_DISPLAY") != std::string::npos, panel = model.find("CUTTINGPANEL") != std::string::npos;
         gr::Vec3 low, high;
-        if ((!lever && model.find("WALL_GENERATOR\\WALL_GENERATOR_DISPLAY") == std::string::npos) || !box_of({int(i)}, low, high)) continue;
+        if ((!lever && model.find("WALL_GENERATOR\\WALL_GENERATOR_DISPLAY") == std::string::npos && model.find("POWER_GENERATOR_CONTROL_DISPLAY") == std::string::npos && !panel) || !box_of({int(i)}, low, high)) continue;
         const float* r = places_[i].rows;
         const auto near = [](float a, float b) { return std::abs(a - b) < 0.002f; };
         const gr::Vec3 at{r[3], r[7], r[11]};
-        if (lever && near(low.x, -0.135f) && near(high.x, 0.011f)) generators_.push_back({int(i), at, gr::normalize({r[0], r[4], r[8]}) * -1.0f, gr::normalize({r[1], r[5], r[9]}) * -1.0f, gr::normalize({r[2], r[6], r[10]}) * -1.0f, {}});
+        if (panel) panels.push_back({int(i), at + axis(r, 0) * ((low.x + high.x) / 2) + axis(r, 1) * ((low.y + high.y) / 2) + axis(r, 2) * ((low.z + high.z) / 2)});
+        else if (lever && near(low.x, -0.135f) && near(high.x, 0.011f)) generators_.push_back({int(i), at, gr::normalize({r[0], r[4], r[8]}) * -1.0f, gr::normalize({r[1], r[5], r[9]}) * -1.0f, gr::normalize({r[2], r[6], r[10]}) * -1.0f, {}});
         else if (!lever && near(high.x, 0.009f) && near(high.y, 0.012f)) lamps.push_back({int(i), at});
         else if (!lever && near(high.x, 0.006f) && near(high.y, 0.017f)) pilots.push_back({int(i), at});
     }
@@ -969,7 +972,9 @@ void LevelRenderer::find_generators(const Level& level) {
         for (const Piece& l : pilots) if (gr::length(l.at - g.hinge) < 0.4f) g.pilot = l.place, g.pilot_at = l.at;
         for (size_t k = 0; k < buttons_.size(); k++) if (gr::length(buttons_[k].at - g.hinge) < 0.4f) g.button = int(k);
     }
-    std::erase_if(generators_, [](const Generator& g) { return g.lamps.size() != 3 || g.pilot < 0 || g.button < 0; }); // (the same lever opens doors, too)
+    // The same lever opens doors, once, and has nothing beside it. One that a panel is before, which has to be cut away, is not there until that is gone.
+    std::erase_if(generators_, [](const Generator& g) { return !g.lamps.empty() && (g.lamps.size() != 3 || g.pilot < 0 || g.button < 0); });
+    for (Generator& g : generators_) if (g.lamps.empty()) for (const Piece& c : panels) if (gr::length(c.at - g.hinge) < 0.3f && gr::dot(c.at - g.hinge, g.out) > -0.05f) g.behind.push_back(c.place), g.panel_at.push_back({places_[size_t(c.place)].rows[3], places_[size_t(c.place)].rows[7], places_[size_t(c.place)].rows[11]});
 }
 
 // The lockers for a space suit: a bar on two arms, which go through their own middle, its hinge. It is of two halves, side by side, one for the suit on either side: each is a lever of its own.
