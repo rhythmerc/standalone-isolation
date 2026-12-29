@@ -502,6 +502,7 @@ private:
     double watch_at_ = 0; // beats
     Uint64 watch_last_ = 0;
     bool watch_heart_ = true;
+    std::map<int, float> glowed_; // places that our glow was on in the last frame, and how much
     float watch_new_ = 0; // as a mover's `through`: how much of the new frame the smoothing over time wants there, as the picture is another than in the last
     SDL_GPUTransferBuffer* watch_staging_ = nullptr;
     int watch_shows_ = -2; // steps of the bar, as WatchFace::picture has it; -2: nothing yet

@@ -677,6 +677,10 @@ Trails came from places where a mover's pixel did not find its motion and was ta
   `--try-moves throw,CUP,1.5,3,1.3,1.53` and `table,0.45,0.78,0.5` picture them, off by more than 30 of 255: 169 to 33, and 871 to 22 pixels. A mover's own history must be as deep within about 1%: an arm passes close before a coat.
 - The same where what is uncovered moves too: a palm as the fingers leave it, a hand behind the card. The card's blade is seen through and has no
   depth of its own, so only the movers' picture tells that it was there; without that its print stayed on the hand.
+- **What was just uncovered counts its frames** (`aged`, `temporal.frag`): the first is one coarse sample, and with a tenth of each new one its steps stayed for half a second, a rough wake in the hand's shape. Now each
+  of the first seven weighs as much as those before it. The count is in the history's depth: its sign and its half float's last two bits (0.2% of it at most). Only what a mover uncovers is ever young: the still world is as it was.
+- **What glows by our doing** (a button's green, a keypad's numbers, a generator's lamps) is drawn among the movers, as a terminal's screen, wanting 0.3 of the new frame, in frames in which its glow changes. It pulses, the history lagged behind,
+  and what the finger uncovered had the brightness of now: a finger's print stayed on the button. The blue of levers and the orange of what is pointed at are not treated so yet.
 - The faster a thing moves by itself, the less its history is trusted (`OWN_MOVES`): its light changes as well.
 
 - What is seen through and moves (the nodding bird's glass, the ID card, hair; the card also as it waits, or it smears as the head moves) is in that picture too, its depth below 0 and behind all that is
@@ -686,6 +690,10 @@ All of it only where something moves or just did; a still view is as before (5 o
 test before a wall in the first room, pixels off by more than 12 of 255 from the same moment held still: a character walking 1536 to 881,
 slowly 954 to 382, turning 2221 to 1504; the bird rocking 4573 (solid parts' motion alone) to 1111. On the Quest: 15.55 to 15.76 million cycles a
 frame where nothing moves.
+
+`--try-moves prod,FRAMES A SECOND,M/S`: a finger pushes the nearest button and goes back out, pictured at nine moments as it moves and held still. The generator's button in the dev room at 36 a second and 0.6 m/s, drawn at 0.7, off by more than 12 of 255 in
+1000 x 1000, the seven moments from 28 ms on together: 94614 to 43484 by the two above (72555 by the first alone); the radio's 18243 to 11681; `wave` 34471 to 26423, `over` 28527 to 26447. `--check-shimmer` is the same to 0.01 of crawl. What is left is the edge of the hand itself.
+Not timed on the Quest yet (2026-12-29).
 
 `--try-moves grip|wave|over` moves the hands before the eyes, and `grip,held` is how that ends, held still. Off by more than 12 in 900 x 900 when
 the two rules for movers came: fingers opening 5979 to 3944, the card taken past the other hand 22793 to 16715.

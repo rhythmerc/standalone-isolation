@@ -2672,6 +2672,46 @@ int main(int argc, char** argv) try {
                     level.elsewhere.push_back(e);
                 }
             }
+            if (float hz = 72, fast = 0.6f; std::sscanf(o.try_moves.c_str(), "prod,%f,%f", &hz, &fast) >= 1) { // "prod,FRAMES A SECOND,M/S": a finger pushes the nearest button in, waits 0.1 s and goes back out; at moments of it (.NN: milliseconds from where it turns back) a picture as it moves, and one of the same held still
+                const LevelRenderer::Button* b = nullptr;
+                for (const auto& i : level.buttons()) if (!b || gr::length(i.at - o.at) < gr::length(b->at - o.at)) b = &i;
+                if (!b) throw std::runtime_error("no button");
+                const gr::Vec3 front = b->at, out = b->out;
+                LiveFrame said{};
+                LiveLists none{};
+                said.flags = LIVE_FIRST_PERSON, said.button = 1;
+                said.button_at[0] = front.x, said.button_at[1] = front.y + 0.12f, said.button_at[2] = front.z;
+                Comfort comfort = o.comfort;
+                comfort.hand_lean = 0;
+                const gr::Vec3 up = std::abs(out.y) > 0.7f ? gr::normalize(gr::Vec3{b->at.x - o.at.x, 0, b->at.z - o.at.z}) : gr::Vec3{0, 1, 0};
+                HandPose as;
+                as.is = true, as.size = comfort.hand_size, as.ahead = out * -1.0f, as.thumb = up;
+                const gr::Vec3 tip = level.hand_rig().tip(1, as, 1);
+                const float in = 0.2f / fast, turns = in + 0.1f;
+                const auto draws = [&] {
+                    SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(gpu->device());
+                    stats = frame(cmd, views);
+                    SDL_SubmitGPUCommandBuffer(cmd);
+                    SDL_WaitForGPUIdle(gpu->device());
+                };
+                for (const int ms : {-150, 0, 28, 56, 83, 111, 167, 250, 333}) {
+                    Moments moments;
+                    for (auto& i : level.buttons()) i.in = i.glow = 0;
+                    const int last = int(std::lround((turns + float(ms) / 1000) * hz));
+                    for (int k = -30; k <= last; k++) {
+                        const float t = float(k) / hz, off = t < in ? 0.2f - std::max(t, 0.0f) * fast : t < turns ? 0 : (t - turns) * fast;
+                        Moments::Hand hands[2];
+                        hands[1] = {true, {front + out * (off - 0.004f) - tip, gr::cross(as.ahead, as.thumb), as.ahead * -1.0f, as.thumb * -1.0f}};
+                        hands[1].from = hands[1].at.at, hands[1].along = as.ahead;
+                        moments.scene(said, none, comfort), moments.hands(level, 1 / hz, hands, o.at, out * -1.0f, true, true, comfort);
+                        draws();
+                    }
+                    const std::string name = o.shot + "." + std::to_string(ms);
+                    write_picture(*gpu, target, name + ".moves.ppm");
+                    for (int k = 0; k < 48; k++) draws();
+                    write_picture(*gpu, target, name + ".held.ppm");
+                }
+            }
             const int frames = o.live_run ? -1 : std::max(o.frames, 1);
             const bool held = o.try_moves.ends_with(",held"); // (the same moment, held still: what the picture should be)
             Uint64 start = 0;

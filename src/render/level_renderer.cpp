@@ -1520,6 +1520,7 @@ void LevelRenderer::film(int source, int index, int width, int height, const uin
 }
 
 constexpr float kInHelmet = 0.4f; // how much of the light that goes round gets to the inside of a helmet that is worn: by eye, against the original, which darkens what lies deep
+constexpr float kGlowing = 0.3f; // how much of the new frame the smoothing over time wants where our glow changes (more leaves edges rough, less a print)
 constexpr Sint32 kGlows = 1 << 16; // added to an instance's room: it glows, as something to use; twice: to take (level.frag)
 static Sint32 room_of(Sint32 room) { return room - ((room + kGlows / 2) & -kGlows); }
 
@@ -2204,6 +2205,17 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views) {
     if (movers) for (const Screen& s : screens_) if (screen_shown(s) && gr::length(screen_at(s) - eye) < 8) {
         const auto film = films_.find(screen_film(s));
         if (film != films_.end()) fresh[s.part] = SDL_GetTicksNS() - film->second.changed < 120'000'000 ? 1.0f : 0.3f;
+    }
+    // What glows by our doing, as it grows brighter or darker: smoothed as if it stood still it lagged behind, and a finger that left a button left its own shape there, in the brightness of now.
+    std::map<int, float> glows;
+    if (movers) {
+        for (const Button& b : buttons_) if (b.glow > 0) glows[b.place] = b.glow;
+        if (keypad_calls >= 0 && keypad_glow > 0) glows[parts_[size_t(keypads_[size_t(keypad_calls)].part)].place] = keypad_glow;
+        for (const auto& [place, much] : lamps) glows[place] = 1 + much; // (0: it is held dark)
+        const auto differs = [&](int place, float much) { if (const auto was = glowed_.find(place); was == glowed_.end() ? much > 0 : was->second != much) for (const int k : places_[size_t(place)].parts) fresh.try_emplace(k, kGlowing); };
+        for (const auto& [place, much] : glows) differs(place, much);
+        for (const auto& [place, much] : glowed_) if (!glows.contains(place)) differs(place, 0);
+        glowed_ = std::move(glows);
     }
     auto by_strips = [&](const Part& p) {
         for (const auto& s : strips_) if (const gr::Vec3 d = p.center - gr::Vec3{s[0], s[1], s[2]}; gr::dot(d, d) < (s[3] + p.radius) * (s[3] + p.radius)) return true;
