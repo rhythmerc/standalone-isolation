@@ -1,11 +1,11 @@
 #version 450
 // Particles drawn smaller than what is shown (LevelRenderer::draw_over). DEPTH: first the frame's depths into that picture's own, so
-// that what is hidden is never shaded; else the picture, added to a sharpened one (temporal.frag adds it by itself).
+// that what is hidden is never shaded; else the picture, added to a sharpened one (temporal_added.glsl adds it by itself).
 #extension GL_GOOGLE_include_directive : require
 layout(location = 0) flat in int v_layer;
 layout(set = 3, binding = 0) uniform Where { vec4 drawn, one; }; // DEPTH: where in the frame it was drawn: top left, size; one over this picture's size. Else the part of the picture that is used; one over the target's; z: 1 if that encodes sRGB itself
 #if defined(LAY)
-// Smoke and fog onto the frame's own samples, before those are smoothed over time (TemporalOptions::smoke_first): where they end at a thing is then as smooth as the thing's edge.
+// Smoke and fog onto the frame's own samples, before those are smoothed over time (SmoothingOptions::smoke_first): where they end at a thing is then as smooth as the thing's edge.
 layout(set = 2, binding = 0) uniform highp sampler2DArray u_color; // the frame; alpha: its depth
 layout(set = 2, binding = 1) uniform highp sampler2DArray u_added; // light, not toned; how much it hides
 layout(set = 3, binding = 1) uniform Lay { vec4 part, added; };    // where in the frame it was drawn, its top left, its bottom right pixel; the part of u_added that is used; 1: mixed as light
@@ -25,7 +25,7 @@ void main() {
 #elif defined(DEPTH) || defined(DEPTHS)
 layout(set = 2, binding = 0) uniform highp sampler2DArray u_color; // the frame; alpha: its depth
 #ifdef DEPTHS
-// The frame's depths alone, as small as that picture (TemporalOptions::small_depths). Each pixel of smoke, layer over layer, looked into the frame for what is behind it:
+// The frame's depths alone, as small as that picture (SmoothingOptions::depths). Each pixel of smoke, layer over layer, looked into the frame for what is behind it:
 // four times as many pixels of four numbers each, and that, not the shading, was what the smoke's pass took its time for.
 layout(location = 0) out highp float o_depth;
 void main() { o_depth = textureLod(u_color, vec3(drawn.xy + gl_FragCoord.xy * one.xy * drawn.zw, float(v_layer)), 0.0).a; }

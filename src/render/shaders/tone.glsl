@@ -9,5 +9,5 @@ TONE vec3 toned(TONE vec3 x) {
     return s * s;
 }
 // What glows brighter than white keeps by how much, as a little over 1: smoke is laid over the picture once it is toned, and a lamp
-// that is ten times white is still white behind it (LevelRenderer::draw_over; temporal.frag, ADDED). In the game smoke lies on the light itself.
+// that is ten times white is still white behind it (LevelRenderer::draw_over; temporal_added.glsl). In the game smoke lies on the light itself.
 const mediump float BEYOND = 0.06, BEYOND_WHITE = 4.0; // for each doubling; the light that comes out as about white

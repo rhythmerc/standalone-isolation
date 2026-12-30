@@ -10,7 +10,7 @@ layout(location = 0) in vec4 v_color;
 layout(location = 1) in vec4 v_uv;
 layout(location = 2) in vec2 v_mix;
 layout(location = 0) out vec4 o_color;
-#ifdef FIRST // smoke, onto the frame before that is smoothed over time (TemporalOptions::smoke_first): into the second picture; of the first it hides what is there, a flame behind it
+#ifdef FIRST // smoke, onto the frame before that is smoothed over time (SmoothingOptions::smoke_first): into the second picture; of the first it hides what is there, a flame behind it
 layout(location = 1) out vec4 o_first;
 #endif
 layout(set = 2, binding = 0) uniform mediump sampler2D t_picture;

@@ -23,7 +23,7 @@ enum class Sharpening { Off, Rcas, Qsr };
 struct Display {
     int msaa = 1;
     bool taa = true;
-    float fall = 12, blend = 0.1f; // TemporalOptions'
+    float fall = 12, blend = 0.1f; // SmoothingOptions'
     float scale = 1.2f;              // of the size the headset recommends, a side; with dynamic, at most (1.2 is enough to the eye; 1.3 cost 7% more)
     bool dynamic = true;             // smaller when the GPU is short of time (render/dynamic_resolution.h)
     bool upscale = true;             // what is shown stays that size then, TAA filling it from the smaller frames (else it is stretched)
@@ -41,12 +41,12 @@ struct Display {
     bool bounce = true;              // light that goes round (render/bounce_light.h)
     Effects effects;                 // what is drawn at all, to see what it costs (render/level_renderer.h)
     bool lenses = true;              // only what the lenses show is drawn (render/lenses.h)
-    bool mixed = true;               // smoke and fog mixed as light (render/temporal.h)
+    bool mixed = true;               // smoke and fog mixed as light (render/smoothing.h)
     int forms = 0;                   // Culling::forms
-    int sparks = 1;                  // TemporalOptions::sparks
-    bool fog_first = true;           // fog and beams go into the frame before it is smoothed over time (TemporalOptions::fog_first)
-    bool smoke_first = true;         // and smoke (TemporalOptions::smoke_first)
-    int depths = 1;                  // and where they find what is behind them (TemporalOptions::depths)
+    int sparks = 1;                  // SmoothingOptions::sparks
+    bool fog_first = true;           // fog and beams go into the frame before it is smoothed over time (SmoothingOptions::fog_first)
+    bool smoke_first = true;         // and smoke (SmoothingOptions::smoke_first)
+    int depths = 1;                  // and where they find what is behind them (SmoothingOptions::depths)
     ShadowOptions shadows;           // the lamps' and the torch's
     bool torch = false;              // the player's torch lit in the right hand, until the game's own is there
     Comfort comfort;         // turning and walking, in the running game

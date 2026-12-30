@@ -16,8 +16,6 @@
 #include "render/shaders/spirv/level_vert_multiview.h"
 #include "render/shaders/spirv/level_vert_skinned.h"
 #include "render/shaders/spirv/level_vert_skinned_multiview.h"
-#include "render/shaders/generated/lenses_vert.h"
-#include "render/shaders/generated/lenses_vert_multiview.h"
 #include "render/shaders/generated/movers_frag.h"
 #include "render/shaders/spirv/movers_vert.h"
 #include "render/shaders/spirv/movers_vert_multiview.h"
@@ -691,6 +689,7 @@ LevelRenderer::LevelRenderer(gr::GpuContext& gpu, const std::filesystem::path& f
         if (bent) for (size_t v = 0; v < m.bones.size(); v++) skins.push_back({m.bones[v], m.weights[v]});
         indices.insert(indices.end(), m.indices.begin(), m.indices.end());
         g.skinned = bent;
+        if (bent && live) bone_balls_[int(i)] = bone_balls(m);
         if (bent && HandRig::of_hands(m)) {
             of_hands_.resize(geometry_.size()), of_hands_[i] = 1;
         }
@@ -1937,8 +1936,7 @@ void LevelRenderer::make_pipelines(SDL_GPUTextureFormat color, SDL_GPUTextureFor
         SDL_ReleaseGPUShader(gpu_.device(), inside);
     }
     { // what the lenses do not show: a depth nearer than all, and no colour
-        SDL_GPUShader* const around = gpu_.create_shader(views > 1 ? gr::ShaderCode{gr::shaders::lenses_vert_multiview_spv, sizeof gr::shaders::lenses_vert_multiview_spv, "", "", "", ""}
-                                                                 : gr::ShaderCode{gr::shaders::lenses_vert_spv, sizeof gr::shaders::lenses_vert_spv, "", "", "", ""}, true, 0, 1);
+        SDL_GPUShader* const around = gr::Temporal::lenses_shader(gpu_, views);
         SDL_GPUShader* const nothing = gpu_.create_shader({shaders::nothing_frag_spv, sizeof shaders::nothing_frag_spv, "", "", "", ""}, false, 0, 0);
         if (!around || !nothing) fail("a shader");
         SDL_GPUColorTargetDescription target{};
@@ -1964,6 +1962,24 @@ void LevelRenderer::make_pipelines(SDL_GPUTextureFormat color, SDL_GPUTextureFor
     make_particle_pipeline(0, color, depth, samples, views, foveated);
     make_planet_pipelines(samples);
     if (live_ && !mover_pipelines_[0]) make_mover_pipelines(views);
+}
+
+std::vector<LevelRenderer::BoneBall> LevelRenderer::bone_balls(const Mesh& mesh) {
+    std::map<int, std::array<gr::Vec3, 2>> boxes;
+    const auto each = [&](auto&& of) {
+        for (size_t v = 0; v < std::min({mesh.positions.size(), mesh.bones.size(), mesh.weights.size()}); v++) for (size_t k = 0; k < 4; k++)
+            if (mesh.weights[v][k]) of(int(mesh.bones[v][k]), gr::Vec3{mesh.positions[v][0], mesh.positions[v][1], mesh.positions[v][2]});
+    };
+    each([&](int bone, const gr::Vec3& p) {
+        auto& [low, high] = boxes.try_emplace(bone, std::array<gr::Vec3, 2>{p, p}).first->second;
+        low = {std::min(low.x, p.x), std::min(low.y, p.y), std::min(low.z, p.z)}, high = {std::max(high.x, p.x), std::max(high.y, p.y), std::max(high.z, p.z)};
+    });
+    std::map<int, BoneBall> balls;
+    for (const auto& [bone, box] : boxes) balls[bone] = {bone, (box[0] + box[1]) * 0.5f, 0};
+    each([&](int bone, const gr::Vec3& p) { BoneBall& b = balls[bone]; b.radius = std::max(b.radius, gr::length(p - b.middle)); });
+    std::vector<BoneBall> out;
+    for (const auto& [bone, b] : balls) out.push_back(b);
+    return out;
 }
 
 void LevelRenderer::make_mover_pipelines(int views) {
@@ -2106,7 +2122,7 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views, const
             for (int c = 0; c < 4; c++) p[c] /= len;
         }
     drawn_.clear();
-    moved_.clear();
+    moved_.clear(), moving_balls_.clear();
     const Uint64 began = SDL_GetTicksNS();
     const gr::Vec3 eye = views.count > 1 ? (views.eye[0] + views.eye[1]) * 0.5f : views.eye[0];
     burn();
@@ -2192,9 +2208,25 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views, const
     auto* out = static_cast<Instance*>(SDL_MapGPUTransferBuffer(gpu_.device(), staging_, true));
     if (!out) return;
     auto* movers = live_ ? static_cast<Mover*>(SDL_MapGPUTransferBuffer(gpu_.device(), mover_staging_, true)) : nullptr;
-    auto mover = [&](int geometry, bool skinned) -> Mover* {
+    std::map<int, BoneBall> figure_balls; // of the figure whose meshes are being gone through, by bone
+    auto mover = [&](int geometry, bool skinned, const gr::Vec3& middle = {}, float radius = 0) -> Mover* {
         if (!movers || moved_.size() >= kMostMovers) return nullptr;
         moved_.push_back({geometry, skinned});
+        if (skinned) { // (a ball a bone: one about all of a character was all of the view, with her a quarter of it)
+            if (const auto of = bone_balls_.find(geometry); of != bone_balls_.end()) for (const BoneBall& b : of->second) {
+                const auto [is, first] = figure_balls.try_emplace(b.bone, b);
+                if (first) continue;
+                BoneBall& o = is->second; // (of all its meshes that this bone moves)
+                const gr::Vec3 way = b.middle - o.middle;
+                const float apart = gr::length(way);
+                if (apart + b.radius <= o.radius) continue;
+                if (apart + o.radius <= b.radius) { o = b; continue; }
+                const float all = (apart + o.radius + b.radius) / 2;
+                o.middle = o.middle + way * ((all - o.radius) / apart), o.radius = all;
+            }
+            return &movers[moved_.size() - 1];
+        }
+        if (moving_balls_.empty() || moving_balls_.back().radius != radius || gr::length(moving_balls_.back().middle - middle) > 0) moving_balls_.push_back({middle, radius});
         return &movers[moved_.size() - 1];
     };
     for (const int k : taken_) places_[size_t(k)].taken = false;
@@ -2259,11 +2291,11 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views, const
         }
         if (!rows_before_.empty())
             if (const auto was = rows_before_.find(int(i)); was != rows_before_.end())
-                if (Mover* m = mover(p.geometry, false)) std::copy_n(p.instance.rows, 12, m->now), std::copy_n(was->second.data(), 12, m->was), m->through = blended;
+                if (Mover* m = mover(p.geometry, false, p.center, p.radius)) std::copy_n(p.instance.rows, 12, m->now), std::copy_n(was->second.data(), 12, m->was), m->through = blended;
         if (!fresh.empty()) if (const auto is = fresh.find(int(i)); is != fresh.end())
-            if (Mover* m = mover(p.geometry, false)) std::copy_n(p.instance.rows, 12, m->now), std::copy_n(p.instance.rows, 12, m->was), m->through = -is->second;
+            if (Mover* m = mover(p.geometry, false, p.center, p.radius)) std::copy_n(p.instance.rows, 12, m->now), std::copy_n(p.instance.rows, 12, m->was), m->through = -is->second;
         if (orange && !blended && away < 6 && out[at - 1].room - room_of(out[at - 1].room) == kGlows && !rows_before_.contains(int(i)) && !fresh.contains(int(i)))
-            if (Mover* m = mover(p.geometry, false)) std::copy_n(p.instance.rows, 12, m->now), std::copy_n(p.instance.rows, 12, m->was), m->through = flares_up ? 4.0f : -kGlowing;
+            if (Mover* m = mover(p.geometry, false, p.center, p.radius)) std::copy_n(p.instance.rows, 12, m->now), std::copy_n(p.instance.rows, 12, m->was), m->through = flares_up ? 4.0f : -kGlowing;
         nearest = std::min(nearest, away);
         return true;
     };
@@ -2318,9 +2350,9 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views, const
             if (!effects.probes && out[at].lightmap[0] == 0) out[at].lightmap[2] = -1;
             const bool moves = was != elsewhere_before_.end() && was->second != went[e.place];
             if (was != elsewhere_before_.end() && !moves && !blended && relit > 0 && relit < 0.02f && gr::length(p.center - eye) < 6) {
-                if (Mover* m = mover(p.geometry, false)) std::copy_n(e.rows, 12, m->now), std::copy_n(e.rows, 12, m->was), m->through = -kGlowing;
+                if (Mover* m = mover(p.geometry, false, p.center, p.radius)) std::copy_n(e.rows, 12, m->now), std::copy_n(e.rows, 12, m->was), m->through = -kGlowing;
             } else if (was != elsewhere_before_.end() && (blended || moves || relit > 0)) // (what is seen through, standing still too: as the head turns, the frame has only the depth of what is behind it)
-                if (Mover* m = mover(p.geometry, false)) std::copy_n(e.rows, 12, m->now), std::copy_n(was->second.data(), 12, m->was), m->through = float(blended) + (relit > 0 ? 4.0f : 0.0f);
+                if (Mover* m = mover(p.geometry, false, p.center, p.radius)) std::copy_n(e.rows, 12, m->now), std::copy_n(was->second.data(), 12, m->was), m->through = float(blended) + (relit > 0 ? 4.0f : 0.0f);
             drawn_.push_back({p.geometry, as, at++, 1, gr::length(p.center - eye), false, by_strips(p), e.worn && effects.helmet && suit_helmets_.contains(e.place)});
         }
     }
@@ -2391,6 +2423,15 @@ void LevelRenderer::prepare(SDL_GPUCommandBuffer* cmd, const Views& views, const
                 for (const int g : {geometry, cut == cut_of_.end() ? -1 : cut->second[1]}) // (the hollow of her wrist goes along)
                     if (Mover* m = g < 0 ? nullptr : mover(g, true)) *m = went;
         }
+        for (const auto& [bone, b] : figure_balls) {
+            if ((size_t(first_bone) + size_t(bone) + 1) * 12 > posed_.size()) continue;
+            const float* const r = pose + size_t(bone) * 12;
+            float most = 0; // how much it is stretched
+            for (int k = 0; k < 3; k++) most = std::max(most, r[k] * r[k] + r[4 + k] * r[4 + k] + r[8 + k] * r[8 + k]);
+            const auto row = [&](int k) { return r[k * 4] * b.middle.x + r[k * 4 + 1] * b.middle.y + r[k * 4 + 2] * b.middle.z + r[k * 4 + 3]; };
+            if (most > 0) moving_balls_.push_back({{row(0), row(1), row(2)}, b.radius * std::sqrt(most)});
+        }
+        figure_balls.clear();
     }
     SDL_UnmapGPUTransferBuffer(gpu_.device(), staging_);
     if (movers) SDL_UnmapGPUTransferBuffer(gpu_.device(), mover_staging_);

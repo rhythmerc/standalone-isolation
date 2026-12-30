@@ -106,7 +106,7 @@ its random number, age, life, 1, where it began. The step dynamic_effects_update
 (40 bytes each); about 1,700 as the second level opens.
 
 To work on it without the headset: `ISO_SCENE=<file>` with `quest_run` records a run, and
-`viewer <level> --live <file> --live-at <frame> --shot <picture>` draws a moment of it from the game's own camera. `--live-run <n>` draws its last n frames one after
+`viewer <level> --live <file> --live-at <frame> --shot <picture>` draws a moment of it from the game's own camera. `--live-run <n>` (also with `--xr`, one with each frame) draws its last n frames one after
 another, for what moves.
 
 On the headset, `--go "x,z x,z*seconds"` walks by itself, `--press "own+2:a*0.5"` presses from when the player has control, and

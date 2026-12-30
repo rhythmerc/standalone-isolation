@@ -9,7 +9,7 @@
 - **Dear ImGui** (https://github.com/ocornut/imgui) by Omar Cornut, MIT (fetched at build time): the headset's debug
   panel.
 - **AMD FidelityFX Super Resolution 1.0** (https://github.com/GPUOpen-Effects/FidelityFX-FSR), MIT, Copyright (c) 2021
-  Advanced Micro Devices, Inc.: `src/render/shaders/temporal_sharpen.frag` follows its RCAS.
+  Advanced Micro Devices, Inc.: the engine's `src/render/shaders/temporal_sharpen.frag` follows its RCAS.
 - **open-ac** (https://github.com/rhythmerc/open-ac), MIT, Copyright (c) 2026 the open-ac contributors: `src/steam`'s
   connection, sign-in, depots and downloads.
 - **Mbed TLS** (https://www.trustedfirmware.org/projects/mbed-tls/), Apache 2.0 (fetched at build time): Steam's TLS, AES

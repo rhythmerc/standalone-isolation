@@ -10,6 +10,8 @@
 #include "render/steady_clock.h"
 #include "render/bounce_light.h"
 #include "render/lenses.h"
+#include "render/moving_parts.h"
+#include "render/temporal.h"
 #include "render/effects.h"
 #include "render/flare_fire.h"
 #include "render/gpu_context.h"
@@ -33,11 +35,7 @@ namespace iso {
 namespace gr = gt3r::render;
 using gr::Lenses;
 
-struct Views {
-    gr::Mat4 view_proj[2]; // the game's world -> clip
-    gr::Vec3 eye[2];
-    int count = 1;
-};
+using Views = gr::EyeViews; // (of the game's world)
 
 enum class Reflections { Off, AsGame, InRoom }; // the rooms' cubes: none, as if far away (the game's way), as if on the room's walls
 struct Look { float exposure = 5.6f, ambient = 0.02f; bool graded = true; bool srgb_target = false, albedo = false, depth_in_alpha = false; float bias = 0; Reflections reflections = Reflections::InRoom; float bounce = 1, bounce_ambient = 0, cue = 0, calls = 0, glow = 0.2f; }; // (exposure: render/grade.h's Exposure; graded: the game's curve and colours, else a plain curve; glow: how much what is to be used or taken glows now; depth_in_alpha, bias: temporal.h's; bounce: how strong the light that goes round is, 0 none; the ambient beside it)
@@ -90,8 +88,10 @@ public:
     DrawStats draw(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Views& views, const Look& look);
     // What moved by itself since the last frame prepared, and is in view: drawn again with how far it moved (movers.frag), in a
     // pass of `views` over kMoved and a depth of its own cleared to 0. `now`, `last`: the views, without jitter.
-    static constexpr SDL_GPUTextureFormat kMoved = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, kMovedDepth = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+    static constexpr SDL_GPUTextureFormat kMoved = gr::Temporal::kMoved, kMovedDepth = gr::Temporal::kMovedDepth;
     size_t movers() const { return moved_.size(); }
+    // Balls that hold all of those, where they are now: only there, and where they were, does the smoothing need its dearer shader.
+    const std::vector<gr::Ball>& moving_balls() const { return moving_balls_; }
     void draw_movers(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Views& now, const Views& last);
     // What the smoothing over time would only make a haze of (falling drops), drawn onto what it has made, if draw() was to leave the depth
     // in the frame's alpha. part, size: movers.frag's; history: the format of a second target, which gets nothing.
@@ -108,7 +108,7 @@ public:
     static constexpr SDL_GPUTextureFormat kSmall = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT /* (alpha: how much it hides) */, kSmallDepth = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
     float covered() const { return covered_; }
     bool has_over() const { return (!shown_particles_.empty() || !shown_visors_.empty() || landing.much > 0 || stash.much > 0 || ghosts.any() || has_haze() || has_labels()) && !look_.albedo; }
-    // Of that, what goes onto the frame before it is smoothed over time (TemporalOptions::smoke_first): smoke, fog and beams that no hand has; and what does not: flames, water, visors, marks.
+    // Of that, what goes onto the frame before it is smoothed over time (SmoothingOptions::smoke_first): smoke, fog and beams that no hand has; and what does not: flames, water, visors, marks.
     bool has_first(bool smoke, bool haze) const;
     bool has_after(bool smoke, bool haze) const;
     bool has_haze() const { return !shown_fog_.empty() || !shown_shafts_.empty() || !shown_air_.empty(); }
@@ -419,6 +419,9 @@ private:
     std::unique_ptr<BounceLight> bounce_; // none: the level has no table for it
     std::vector<SDL_GPUTexture*> textures_;
     std::vector<Geometry> geometry_;
+    struct BoneBall { int bone; gr::Vec3 middle; float radius; }; // at rest: all that this bone moves some of is in it
+    std::map<int, std::vector<BoneBall>> bone_balls_;              // by geometry, of the skinned ones
+    static std::vector<BoneBall> bone_balls(const Mesh& mesh);
     std::vector<Surface> surfaces_;
     Materials materials_;
     TexturePack own_, shared_;          // the level's textures, and those all levels share
@@ -518,6 +521,7 @@ private:
     std::unordered_map<uint64_t, Uint32> pose_before_; // a character's part -> its first bone in those
     std::unordered_map<int, std::array<float, 12>> rows_before_; // the parts moved since the last frame drawn: where they were in it
     std::vector<Moved> moved_;
+    std::vector<gr::Ball> moving_balls_;
     SDL_GPUBuffer* movers_ = nullptr;
     SDL_GPUTransferBuffer* mover_staging_ = nullptr;
     SDL_GPUGraphicsPipeline* mover_pipelines_[2] = {}; // placed, skinned

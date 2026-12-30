@@ -224,7 +224,7 @@ the surfaces have; `--no-smoke-shadows`, or "In shadow" in the panel: without) a
 (`kLight`) was set by eye against the original.
 
 They are kept out of the temporal smoothing, which turned falling water to haze. Drawn onto the finished picture they were far too dear on the Quest: always as
-large as what is shown, so that dynamic resolution fell to its least and gained nothing by it. So they have a picture of their own (`TemporalOptions::particles`, of
+large as what is shown, so that dynamic resolution fell to its least and gained nothing by it. So they have a picture of their own (`SmoothingOptions::particles`, of
 the size shown, a side; the panel's "Water"), whose depths are first filled from the frame's, so that what is hidden is not shaded; the smoothing's
 shader adds it to what is shown and not to the history. The original draws these small as well (its shaders' LowRes), and looks as coarse. At 1 they go right onto the picture.
 
@@ -440,7 +440,7 @@ be thought through for the second, which only the headset has.
 What a lit flare did to the frame rate in that room was three things (2026-12-26, builds 67 to 69, the headset at 599 MHz, walks of 14 s to and fro):
 
 - Lighting it stood still for about a third of a second (22 to 26 frames a second over the two seconds about it, three runs of three). The pipeline that draws sparks onto the finished picture was made with the first
-  spark there was. All those for smoke, sparks, fog and visors are now made as a level begins (`Temporal::make_ready`; half a second to one), and lighting a flare stayed at 35.6 and 36.0 (two builds, once each). A frame that
+  spark there was. All those for smoke, sparks, fog and visors are now made as a level begins (`Smoothing::make_ready`; half a second to one), and lighting a flare stayed at 35.6 and 36.0 (two builds, once each). A frame that
   takes over 50 ms to record says so in `viewer.log`, and which part of it did.
 - Its sparks, few and small, cost 1.3 ms in every frame. The pass that enlarges the frame is drawn straight into memory by the Quest's driver as long as it is one triangle; with anything drawn over that, it goes by
   tiles, 35 of them, each copied out at the end. In a pass of their own after it (`--sparks 1`) they take 0.1 ms, as sharp as before; into the smoke's small picture (`--sparks 2`) would be no cheaper. All passes together,
@@ -478,13 +478,13 @@ The panel's pages "Light", "Smoke, fog" and "Speed", to see what each costs (`re
 | The part of the view the lenses show, alone | `--no-lenses`: all of it |
 | Smoke as soft balls (off to begin with) | `--round-smoke` |
 
-Where smoke and fog find what is behind them (`--smoke-depths`, `TemporalOptions::depths`; the same picture each way, to the pixel for 0 and 1): 0 in the frame, before all else, as it was;
+Where smoke and fog find what is behind them (`--smoke-depths`, `SmoothingOptions::depths`; the same picture each way, to the pixel for 0 and 1): 0 in the frame, before all else, as it was;
 1, what is used, there too, but only once a card's own picture has something to show at that pixel; 2 in a picture of the frame's depths alone that is as small as the smoke's;
 3 ("Depths at hand" in the panel) in the depths the smoke's pass has itself: the frame's are laid there first anyway, to test by, and with the engine's patch to SDL the same pass then reads them
 as an input attachment, from the tile (`depth_input.h`). No look into memory and no pass more: what 2 saved, without what it cost, was the hope. Timed on the headset it saves nothing, so it stays off.
 On the PC 0, 1 and 3 are the same to the byte in four still views with smoke, and Vulkan's validation has nothing on it, for one eye or two. "The heavy room, pass by pass" has what each takes.
 
-**Where fog and beams end at a thing** (`--fog-first 1`, `TemporalOptions::fog_first`; "Fog smoothed" in the panel). They are drawn in the smoke's pass, into a second picture of their own
+**Where fog and beams end at a thing** (`--fog-first 1`, `SmoothingOptions::fog_first`; "Fog smoothed" in the panel). They are drawn in the smoke's pass, into a second picture of their own
 (`haze.glsl`, LAID), and go onto each of the frame's samples before those are blended with the last frames'. Laid over what the smoothing had made, as the smoke is, they ended
 in the frame's own steps: on the Quest that is drawn at 0.5 to 0.65 and shown at 1.2, so steps two pixels large and more along an edge that is smooth without fog. (Seen best at the lit
 window high up in the second level's hall, behind the door by the ladder's top.) Two cheaper ways were not enough: the depths of five samples weighed by how near they were taken, and
@@ -504,7 +504,7 @@ alone, so they are a little too bright together. Worked out for random colours, 
 Fog in the room's own pass, reading colour and depth out of the tile's memory, was looked into first: what lies over each other would have to be read and written in order, and the headset's driver has no
 VK_EXT_rasterization_order_attachment_access (nor has NVIDIA's on the PC).
 
-**Where smoke ends at a thing** (`--smoke-first 1`, `TemporalOptions::smoke_first`; "Smoke smoothed" in the panel). Smoke had the same steps as the fog above, for the same reason. Too many of its cards lie over each other to mix
+**Where smoke ends at a thing** (`--smoke-first 1`, `SmoothingOptions::smoke_first`; "Smoke smoothed" in the panel). Smoke had the same steps as the fog above, for the same reason. Too many of its cards lie over each other to mix
 each with the frame alone. So smoke, fog and beams are kept as light in the small picture's second one, and a pass of its own (`particles_under.frag`, LAY), as large as the frame is drawn, lays all of it onto the frame's
 samples at once, exactly mixed. What smooths then reads that picture instead of the frame and has nothing of theirs to do; where nothing else lies over the view it is the plain shader again.
 
@@ -620,8 +620,18 @@ What changes, looked at in pictures:
 
 ## Temporal antialiasing
 
-`render/temporal.*`, after open-ac's (MIT), at the picture's own size: `--taa`. Each frame is drawn a part of a pixel off
-the last and blended into the frames before it.
+The engine's `render/temporal.*` (its `docs/dev/RENDERING.md`, "Temporal upscaling"), at the picture's own size: `--taa`. Each frame is drawn a part of a pixel off
+the last and blended into the frames before it. It began as open-ac's (MIT), then ours; now there is one, and what is made better there comes with the submodule.
+
+**What is ours** is `render/smoothing.*`, over it: the small pictures of smoke, fog, sparks and water, and how they go onto the frame or onto what is shown. For the last of these the engine's
+pass takes code of an app's own, `shaders/temporal_added.glsl`; `compile_shaders.py` makes the two into `spirv/temporal_added.h`, which does not build once the engine's shader is another: run it again then.
+The engine's too: `render/lenses.*`, `dynamic_resolution.*`, `gpu_timer.*`, `moving_parts.*`, and the shaders `movers.frag`, `temporal_motion.frag` and `temporal_sharpen.frag`.
+
+- **Only where something moves** does the pass look for things that move: the view is in 24 x 24 cells, and those that a ball around a mover touches, now or in the last frame, get that shader (`LevelRenderer::moving_balls`,
+  `Temporal::moving_share`), the others a cheaper one. A thing has one ball, a character one for each bone: a single one about all of them was the whole view where they were a quarter of it. The viewer says what share it was;
+  `--moves-everywhere` takes all of the view to move, for comparison: 26 pictures of hands, thrown things, characters and the bird are the same both ways, but for single steps of 255 (both eyes at once too, but for the very edge of what the lenses show). Not timed on the Quest yet.
+- **Where smoke was in the last frame and is not now**, the engine has the new frame count for more, so that sparks drawn into a frame leave no trail (`laid_goes`). Ours are drawn after it, and the faint edges of
+  smoke come and go with the jitter: there the picture changed about twice as much from frame to frame. So it is off here.
 
 - **Where a pixel was** follows from its depth, since the world stands still: the frame is drawn in half floats with the
   depth in its alpha (what is blended leaves the depth behind it). No motion pass. Things that move on their own
@@ -706,7 +716,7 @@ the two rules for movers came: fingers opening 5979 to 3944, the card taken past
 
 ## Dynamic resolution
 
-`render/dynamic_resolution.*` and `gpu_timer.*` are open-ac's: each frame's own time on the GPU says how large the next may
+The engine's `render/dynamic_resolution.*` and `gpu_timer.*` (after open-ac's): each frame's own time on the GPU says how large the next may
 be, between the panel's least and the resolution chosen. Nothing is made again; a part of the same pictures is drawn
 (`SDL_UseGPURenderPassArea`), and the history carries over.
 
@@ -716,7 +726,7 @@ gets less foveation. What is shown and the history are at the top left, as the c
 
 Drawing a part adds next to nothing of its own: `--part 0.7` in a whole picture against a plain 0.7 one differs by 0.03 of
 255 on average, a few edge pixels by up to 45 (`--made-head`, the simulated headset, which caps the eyes at 100%).
-`iso_tests` has the controller's tests.
+The engine's tests have the controller's.
 
 ## Quality
 

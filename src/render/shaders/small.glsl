@@ -1,6 +1,6 @@
-// What is drawn small (smoke, fog, flames), laid over the picture: for temporal.frag and particles_under.frag (LAY). Whoever takes it has u_added, u_color, v_layer, and `part` and `added` among its
+// What is drawn small (smoke, fog, flames), laid over the picture: for temporal_added.glsl and particles_under.frag (LAY). Whoever takes it has u_added, u_color, v_layer, and `part` and `added` among its
 // numbers; OWN_DEPTHS: u_depths, too.
-// Smoke over the picture. It is kept as light, the picture is toned (TemporalOptions::mixed).
+// Smoke over the picture. It is kept as light, the picture is toned (SmoothingOptions::mixed).
 vec3 through(vec3 c, vec4 s) {
     const vec4 o = over_toned(c, s, added.z > 0.5);
     return c * (1.0 - o.a) + o.rgb;
