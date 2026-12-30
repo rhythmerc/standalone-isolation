@@ -88,7 +88,7 @@ static void some_wait(int first) {
         const uint32_t which = *(const uint32_t*)(list + 0x5564 + 8ul * i + 4);
         uint32_t* const state = (uint32_t*)(list + 0x460 + 0x240ul * which);
         if (*state != IS_THERE) continue;
-        const uint64_t handle = *(const uint64_t*)((uint64_t)state + 0x190), who = handle ? *(const uint64_t*)handle : 0;
+        const uint64_t who = *(const uint64_t*)((uint64_t)state + 0x190); // (the person itself, as own_player() gives her: its place is at +0x70)
         if (!who || who == her) continue;
         const float* const is = (const float*)(who + 0x70);
         const float x = is[0] - at[0], y = is[1] - at[1], z = is[2] - at[2];
