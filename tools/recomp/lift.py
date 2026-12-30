@@ -10,6 +10,8 @@ RUNTIME = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'pcreco
 REGISTERS = 'rax rcx rdx rbx rsp rbp rsi rdi r8 r9 r10 r11 r12 r13 r14 r15'.split()
 ARGUMENTS = 'rdi rsi rdx rcx r8 r9 rax r10 rsp'.split() # (rax: how many vectors a variadic call has; r10: a nested function's)
 RESULTS = ['rax', 'rdx']
+# The register form (registers(), below): what goes in the processor's own registers. rax and r10 still go through the CPU struct.
+PASSED, PASSED_VECTORS, BESIDE = 'rdi rsi rdx rcx r8 r9'.split(), 8, ('rax', 'r10')
 OUTSIDE = ('syscall', 'cpuid', 'rdtsc', 'int', 'hlt', 'ud2', 'xgetbv')
 PLAIN_HELPERS = re.compile(r'^(flags_\w+|op_(shl|shr|sar|rol|ror|inc|dec|neg|bsf|bsr|imul\w*|bt\w?|shld|shrd|adc|sbb)|push64|pop64|sse_compare|dispatch|guest_(trap|rdtsc|cpuid|mxcsr))$')
 
@@ -270,6 +272,135 @@ class GameLifter(Lifter):
                 % (copy('cpu->', 'own.', ARGUMENTS, range(8)), copy('own.', 'cpu->', RESULTS, range(2)), va,
                    copy('own.', 'cpu->', ARGUMENTS, range(8)), body, copy('cpu->', 'own.', RESULTS + ['rsp'], range(2))))
 
+    # ---- the register form ----
+    # N_: a function called straight by another gets its arguments and gives its results in the processor's own registers, in
+    # place of a store and a load of each. M_ is then a small way in from the CPU struct, for calls through pointers, hooks,
+    # callbacks and the tests. What cannot be known to need less (a call through a pointer, an import) still gets everything.
+
+    def after(self, to, state):
+        """What of its arguments a function may still count on after a call: nothing, by the System V convention."""
+        return frozenset()
+
+    def summary(self, va, body, imports={}, whole=False):
+        """What the form needs to know of a function: (what it may read of what it was passed, the calls it makes: whom, or None if that is not
+        known, and what of what it was passed may still be there then, and whether it touches the vectors that come back)."""
+        lines, at = body.split('\n'), {}
+        for n, line in enumerate(lines):
+            m = re.match(r'L_([0-9A-F]+):;$', line)
+            if m: at[m[1]] = n
+        everything = frozenset([*PASSED, *BESIDE, *range(PASSED_VECTORS)])
+        seen, todo, reads, calls = {}, [(0, everything)], set(), {}
+        while todo:
+            n, state = todo.pop()
+            while n < len(lines):
+                had = seen.get(n)
+                if had is not None and state <= had: break
+                state = seen[n] = state | had if had else state
+                line = lines[n]
+                n += 1
+                if not state and not ('goto' in line or 'dispatch' in line or 'return' in line): continue
+                d = line.find('dispatch(c, ')
+                known = line if d < 0 else line[:d]
+                # a whole register written, by what does not read it
+                w = re.match(r' *SET(?:64|32)\(c->(r\w+), (.*)\);$', known) or re.match(r' *c->xmm\[(\d+)\] = (.*);$', known)
+                gone = None
+                if w:
+                    k = int(w[1]) if w[1].isdigit() else w[1]
+                    zero = re.fullmatch(r'flags_logicz\(c, R32\(c->(\w+)\) \^ R32\(c->(\w+)\), 4\)', w[2]) or re.fullmatch(r'v_p?xor\w*\(c->xmm\[(\d+)\], c->xmm\[(\d+)\]\)', w[2])
+                    if zero and zero[1] == zero[2] == w[1]: known = ''
+                    elif not re.search(r'c->%s\b' % k if isinstance(k, str) else r'xmm\[%d\]' % k, w[2]): known = w[2]
+                    gone = k
+                reads |= state & ({r for r in re.findall(r'c->(r\w+)', known)} | {int(x) for x in re.findall(r'xmm\[(\d+)\]', known)})
+                if any(not PLAIN_HELPERS.match(h) for h in re.findall(r'(\w+)\(c[,)]', known)): reads |= state
+                if gone is not None: state = state - {gone}
+                for t in re.findall(r'goto L_([0-9A-F]+);', line): todo.append((at[t], state))
+                if d >= 0:
+                    m = re.match(r'dispatch\(c, 0x([0-9A-F]+)ull\);', line[d:])
+                    to = self.straight(int(m[1], 16), line, imports, whole) if m else None
+                    calls[to] = calls.get(to, frozenset()) | state
+                    if 'return;' in line[d:]: break
+                    state = self.after(to, state)
+                elif re.match(r' *(goto L_\w+|return|c->rsp \+= \d+; return);', line) or 'abort()' in line: break
+        return frozenset(reads), calls, bool(re.search(r'xmm\[[01]\]', body))
+
+    def straight(self, to, line, imports, whole):
+        """The function a call is to, if it can go straight there."""
+        if to in imports or (whole and to not in self.sizes): return None
+        if not self.image.base and any('push64(c, 0x%Xull);' % back in line and to == whom for back, whom in SEEN): return None
+        return to
+
+    @staticmethod
+    def signatures(summaries, struct=()):
+        """{function: (what it is passed, whether vectors come back)}, from everyone's summary. `struct`: those kept in the old form."""
+        everything = frozenset([*PASSED, *range(PASSED_VECTORS)])
+        passed, vectors, callers = {}, {}, {}
+        for va, (reads, calls, back) in summaries.items():
+            passed[va] = everything | set(BESIDE) if va in struct else set(reads) | set(calls.get(None, ()))
+            vectors[va] = back or None in calls or va in struct
+            for to in calls:
+                if to is not None: callers.setdefault(to, []).append(va)
+        todo = list(summaries)
+        while todo:
+            to = todo.pop()
+            for va in callers.get(to, ()):
+                more = passed[to] & summaries[va][1][to]
+                if more <= passed[va] and vectors[to] <= vectors[va]: continue
+                passed[va] = passed[va] | more
+                vectors[va] = vectors[va] or vectors[to]
+                todo.append(va)
+        return {va: (frozenset(p), vectors[va]) for va, p in passed.items()}
+
+    @staticmethod
+    def head(va, signature):
+        passed, vectors = signature
+        return 'PASSING %s N_%X(CPU *cpu, uint64_t rsp%s%s)' % ('Vectors' if vectors else 'Numbers', va, ''.join(', uint64_t ' + r for r in PASSED if r in passed),
+                                                              ''.join(', VF x%d' % n for n in range(PASSED_VECTORS) if n in passed))
+
+    def way_in(self, va, signature, keep=False):
+        """M_, for a function in the register form; or for one kept in the old form N_, around its M_."""
+        passed, vectors = signature
+        if keep:
+            return ('%s\n{\n    cpu->rsp = rsp; %s\n    M_%X(cpu);\n    return (Vectors){cpu->rax, cpu->rdx, as_vf(cpu->xmm[0]), as_vf(cpu->xmm[1])};\n}\n'
+                    % (self.head(va, signature), ' '.join(['cpu->%s = %s;' % (r, r) for r in PASSED] + ['cpu->xmm[%d] = as_xmm(x%d);' % (n, n) for n in range(PASSED_VECTORS)]), va))
+        return ('void M_%X(CPU *cpu)\n{\n    const uint64_t rsp = cpu->rsp;\n    const %s b = N_%X(cpu, rsp%s%s);\n    cpu->rax = b.rax; cpu->rdx = b.rdx;%s cpu->rsp = rsp + 8;\n}\n'
+                % (va, 'Vectors' if vectors else 'Numbers', va, ''.join(', cpu->' + r for r in PASSED if r in passed), ''.join(', as_vf(cpu->xmm[%d])' % n for n in range(PASSED_VECTORS) if n in passed),
+                   ' cpu->xmm[0] = as_xmm(b.x0); cpu->xmm[1] = as_xmm(b.x1);' if vectors else ''))
+
+    def registers(self, va, body, signatures, imports={}, whole=False):
+        """(N_ and M_, the functions it names)."""
+        passed, vectors = signatures[va]
+        called = {va}
+        has = set(re.findall(r'c->(r\w+)', body)) & {*PASSED, *BESIDE} | {r for r in passed if isinstance(r, str)}
+        if any(not PLAIN_HELPERS.match(h) for h in re.findall(r'(\w+)\(c[,)]', body)): has = {*PASSED, *BESIDE}
+        lanes = {int(n) for n in re.findall(r'xmm\[(\d+)\]', body)} | {n for n in passed if isinstance(n, int)}
+        out = ' '.join(['cpu->%s = own.%s;' % (r, r) for r in (*PASSED, *BESIDE) if r in has] + ['cpu->rsp = own.rsp;'] + ['cpu->xmm[%d] = own.xmm[%d];' % (n, n) for n in range(PASSED_VECTORS) if n in lanes])
+        back = 'own.rax = cpu->rax; own.rdx = cpu->rdx; own.xmm[0] = cpu->xmm[0]; own.xmm[1] = cpu->xmm[1];'
+        def call(m):
+            to, line = int(m['to'], 16), (m['push'] or '') + m[0]
+            leave = 'goto done;' if m['leave'] else 'own.rsp += 8;'
+            push = m['push'] or ''
+            if self.straight(to, line, imports, whole) is None:
+                how = 'call_import(cpu, 0x%X)' % imports[to][0] if to in imports else 'dispatch(cpu, 0x%X)' % to
+                return '%s{ %s %s; %s %s }' % (push, out, how, back, leave)
+            called.add(to)
+            takes, gives = signatures[to]
+            beside = ''.join('cpu->%s = own.%s; ' % (r, r) for r in BESIDE if r in takes and r in has)
+            args = ''.join(', own.' + r for r in PASSED if r in takes) + ''.join(', as_vf(own.xmm[%d])' % n for n in range(PASSED_VECTORS) if n in takes)
+            return ('%s{ %sconst %s _b = N_%X(cpu, own.rsp%s); own.rax = _b.rax; own.rdx = _b.rdx;%s %s }'
+                    % (push, beside, 'Vectors' if gives else 'Numbers', to, args, ' own.xmm[0] = as_xmm(_b.x0); own.xmm[1] = as_xmm(_b.x1);' if gives else '', leave))
+        body = re.sub(r'(?P<push>push64\(c, 0x[0-9A-F]+ull\); ?)?dispatch\(c, 0x(?P<to>[0-9A-F]+)ull\);(?P<leave> return;)?', call, body)
+        body = re.sub(r'dispatch\(c, _ct\); return;', lambda m: '{ %s dispatch(cpu, _ct); %s goto done; }' % (out, back), body)
+        body = re.sub(r'dispatch\(c, _ct\);', lambda m: '{ %s dispatch(cpu, _ct); %s own.rsp += 8; }' % (out, back), body)
+        body = re.sub(r'\breturn;', 'goto done;', body)
+        begin = ' '.join(['own.%s = %s;' % (r, r) for r in PASSED if r in passed] + ['own.%s = cpu->%s;' % (r, r) for r in BESIDE if r in passed] + ['own.xmm[%d] = as_xmm(x%d);' % (n, n) for n in range(PASSED_VECTORS) if n in passed])
+        give = 'return (Vectors){own.rax, own.rdx, as_vf(own.xmm[0]), as_vf(own.xmm[1])};' if vectors else 'return (Numbers){own.rax, own.rdx};'
+        return ('%s\n{\n    CPU own = {0}; CPU *const c = &own;\n    own.mxcsr = cpu->mxcsr; own.rsp = rsp; %s\n%s\ndone:;\n    %s\n}\n%s'
+                % (self.head(va, signatures[va]), begin, body, give, self.way_in(va, signatures[va]))), called
+
+    def keeps_struct(self, body, imports):
+        """Whether a function stays in the old form: it calls setjmp, which keeps its registers in the CPU struct."""
+        return any('dispatch(c, 0x%Xull);' % s in body for s, (_, name) in imports.items() if name == '_setjmp')
+
     def for_whole(self, va, body, imports):
         """(the fast form, the functions it names) for all of the program: imports called through their slots, and what is not a
         function's start by its address. A function that calls setjmp keeps its registers in the CPU struct throughout."""
@@ -304,4 +435,13 @@ PRELUDE = '''#include <math.h>
 #include "x87.h"
 #include "mmx.h"
 static inline int16_t clamp16(int v) { return (int16_t)(v < -32768 ? -32768 : v > 32767 ? 32767 : v); }
+'''
+
+# The register form's: up to two numbers and two vectors come back in registers, which C's own convention does for one kind at a time only. Swift's
+# convention, as clang has it for C, does it for both, on x86-64 and ARM64.
+PASSING = '''#define PASSING __attribute__((swiftcall))
+typedef struct { uint64_t rax, rdx; } Numbers;
+typedef struct { uint64_t rax, rdx; VF x0, x1; } Vectors;
+static inline __attribute__((always_inline)) VF as_vf(XMM x) { VF v; memcpy(&v, &x, 16); return v; }
+static inline __attribute__((always_inline)) XMM as_xmm(VF v) { XMM x; memcpy(&x, &v, 16); return x; }
 '''

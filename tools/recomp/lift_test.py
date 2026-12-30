@@ -8,7 +8,7 @@ Everything written is derived from the game: it goes to an ignored folder and st
 import argparse, collections, concurrent.futures, os, random, re, subprocess, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from image import Image
-from lift import GameLifter, Unsupported, PRELUDE, RUNTIME
+from lift import GameLifter, Unsupported, PRELUDE, PASSING, RUNTIME
 
 ap = argparse.ArgumentParser()
 ap.add_argument('binary'); ap.add_argument('out')
@@ -21,6 +21,8 @@ ap.add_argument('--arm64', help="the NDK's clang for it: builds lift_test_arm64 
 ap.add_argument('--unlisted', action='store_true', help='the hand-written functions, which the unwind tables leave out')
 ap.add_argument('--having', help='only functions with x87 instructions that start with one of these (fprem,...)')
 ap.add_argument('--part', default='1/1', help='k/n: the k-th of n parts of the sample, each its own out folder')
+ap.add_argument('--form', choices=['struct', 'registers', 'leftovers'], default='leftovers', help='how the fast form passes values. leftovers: registers, and what a function without a result happens to leave is handed on as well, so that it compares; to time it: registers')
+ap.add_argument('--cc', default='clang', help='for the PC (gcc leaves the vector registers in memory, which the headset\'s build does not: it made the fast form look 1.5 times slower)')
 a = ap.parse_args()
 
 image = Image(a.binary)
@@ -81,12 +83,18 @@ if not a.exact_reciprocals:
              'static inline float cpu_rsqrt(float v) { return _mm_cvtss_f32(_mm_rsqrt_ss(_mm_set_ss(v))); }\n'
              '#define sse_rcp cpu_rcp\n#define sse_rsqrt cpu_rsqrt\n#endif\n\n')
 head += ''.join('void L_%X(CPU*); void M_%X(CPU*);\n' % (v, v) for v in needed)
+if a.form != 'struct':
+    summaries = {va: lifter.summary(va, bodies[va]) for va in needed}
+    if a.form == 'leftovers': summaries = {va: (reads | {'rax', 'rdx', 0, 1}, calls, True) for va, (reads, calls, _) in summaries.items()}
+    signatures = lifter.signatures(summaries)
+    head += PASSING + ''.join(lifter.head(va, signatures[va]) + ';\n' for va in needed)
+def fast(va): return lifter.local(va, bodies[va]) if a.form == 'struct' else lifter.registers(va, bodies[va], signatures)[0]
 FILES = 6 # compiled at once
 sources = [os.path.join(a.out, 'lifted%d.c' % k) for k in range(FILES)]
 for k, path in enumerate(sources):
     with open(path, 'w') as f:
         f.write(head)
-        for va in needed[k::FILES]: f.write(lifter.plain(va, bodies[va]) + '\n' + lifter.local(va, bodies[va]) + '\n')
+        for va in needed[k::FILES]: f.write(lifter.plain(va, bodies[va]) + '\n' + fast(va) + '\n')
 sources.append(os.path.join(a.out, 'cases.c'))
 with open(sources[-1], 'w') as f:
     f.write(head + 'typedef struct { uint64_t va; void (*lifted)(CPU*); void (*local)(CPU*); int rough; } Case;\nconst Case cases[] = {\n')
@@ -102,7 +110,7 @@ FLAGS = os.environ.get('ISO_CFLAGS', '').split() + '-O2 -fPIE -fwrapv -fno-stric
 def compile_one(job):
     compiler, source, to = job
     return subprocess.run([compiler, *FLAGS, '-I', RUNTIME, '-I', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'runtime'), '-c', source, '-o', to]).returncode
-targets = [('gcc', exe)] + ([(a.arm64, exe + '_arm64')] if a.arm64 else [])
+targets = [(a.cc, exe)] + ([(a.arm64, exe + '_arm64')] if a.arm64 else [])
 jobs = [(cc, s, '%s.%d.o' % (to, k)) for cc, to in targets for k, s in enumerate(sources)]
 with concurrent.futures.ThreadPoolExecutor(FILES) as pool:
     if any(list(pool.map(compile_one, jobs))): sys.exit('a build failed')

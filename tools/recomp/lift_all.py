@@ -6,15 +6,15 @@ Or, for the headset, one of the libraries it comes with (image.py: LIBRARIES).
 
 Everything written is derived from the game: it goes to an ignored folder and stays there.
 """
-import argparse, bisect, collections, concurrent.futures, multiprocessing, os, re, struct, subprocess, sys, time
+import argparse, bisect, collections, concurrent.futures, multiprocessing, os, pickle, re, shutil, struct, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from capstone.x86 import X86_OP_IMM
 from image import Image
-from lift import GameLifter, PRELUDE, RUNTIME
+from lift import GameLifter, PASSING, PRELUDE, RUNTIME
 HERE = os.path.dirname(os.path.abspath(__file__))
 PC_OWN = ('pc_own.c', 'pc_probe.c', 'pc_films.c', 'own_view.c', 'terminal.c', 'ladder.c', 'carried.c', 'scene.c', 'steps.c', 'jump.c', 'sounds.c') # (the headset's side of it, for work without one)
 EACH = 32768 # bytes of the original's code a file: by address, so that a function more or less leaves the others' files as they are
-FLAGS = '-O1 -fPIC -fvisibility=hidden -fwrapv -fno-strict-aliasing -ffp-contract=off -fno-stack-protector -w'.split()
+FLAGS = '-O2 -fPIC -fvisibility=hidden -fwrapv -fno-strict-aliasing -ffp-contract=off -fno-stack-protector -w'.split()
 
 def add_unlisted(lifter):
     """Code without unwind entries, all of it hand-written: from each address it is known by (a symbol, a call or jump to it) to the next."""
@@ -58,30 +58,56 @@ def add_unlisted(lifter):
         if len(starts) == len(order): break
     return len(order)
 
-def begin(args, by_file, sizes):
+def begin(args, by_file, sizes, by_hand):
     """In each process that writes: what it works from (they are started afresh, as Windows has no other way)."""
-    global a, groups, lifter, imports, CLAMP
-    a, groups = args, by_file
+    global a, groups, lifter, imports, CLAMP, unlisted
+    a, groups, unlisted = args, by_file, by_hand
     lifter = GameLifter(Image(a.binary))
     lifter.whole, lifter.sizes = True, sizes
     imports = lifter.image.imports()
     CLAMP = PRELUDE.splitlines()[-1] + '\n'
 
-def write(k):
-    out = [], collections.Counter(), []
-    needed = set()
+def bodies_at(k): return os.path.join(a.out, 'bodies', '%04d' % k)
+
+def lift(k):
+    """First, each function's statements, left in a file; what those that call it have to know of it is handed back."""
+    bodies, traps, summaries, struct = [], collections.Counter(), {}, []
     for va in groups[k]:
         body = lifter.body(va)
-        for t in lifter.traps: out[1][t.split()[0]] += 1
-        text, called = lifter.for_whole(va, body, imports)
-        needed |= called
-        out[0].append(text)
+        for trap in lifter.traps: traps[trap.split()[0]] += 1
+        bodies.append((va, body))
+        summaries[va] = lifter.summary(va, body, imports, True)
+        if va in unlisted or lifter.keeps_struct(body, imports): struct.append(va)
+    with open(bodies_at(k), 'wb') as f: pickle.dump(bodies, f)
+    return traps, summaries, struct
+
+def write(k):
+    """Then the C, once it is known what every function is passed."""
+    with open(os.path.join(a.out, 'bodies', 'signatures'), 'rb') as f: signatures, struct = cached(f)
+    with open(bodies_at(k), 'rb') as f: bodies = pickle.load(f)
+    out, needed, old = [], set(), set()
+    for va, body in bodies:
+        if va in struct:
+            text, called = lifter.for_whole(va, body, imports)
+            old |= called
+            needed.add(va)
+            text += lifter.way_in(va, signatures[va], keep=True)
+        else:
+            text, called = lifter.registers(va, body, signatures, imports, True)
+            needed |= called
+            old.add(va)
+        out.append(text)
     path = os.path.join(a.out, 'src', 'part%04d.c' % k)
-    uses = any(w in t for t in out[0] for w in ('mm64[', 'sse_psadbw', 'sse_palignr', 'sse_mpsadbw'))
-    text = '#include "guest.h"\n' + ('#include "mmx.h"\n' if uses else '') + CLAMP + ''.join('void M_%X(CPU*);\n' % v for v in sorted(needed)) + '\n'.join(out[0])
+    uses = any(w in t for t in out for w in ('mm64[', 'sse_psadbw', 'sse_palignr', 'sse_mpsadbw'))
+    text = '#include "guest.h"\n' + ('#include "mmx.h"\n' if uses else '') + CLAMP + PASSING + ''.join('void M_%X(CPU*);\n' % v for v in sorted(old)) + ''.join(lifter.head(v, signatures[v]) + ';\n' for v in sorted(needed)) + '\n'.join(out)
     if not os.path.exists(path) or open(path).read() != text: # (else its object stands)
         with open(path, 'w') as f: f.write(text)
-    return out[1]
+
+known = None
+def cached(f):
+    global known
+    if known is None: known = pickle.load(f)
+    return known
 
 def compile_one(k):
     source, to = os.path.join(a.out, 'src', 'part%04d.c' % k), os.path.join(a.out, 'obj', 'part%04d.o' % k)
@@ -90,7 +116,7 @@ def compile_one(k):
     newest = max(os.path.getmtime(p) for p in [source, *(os.path.join(HERE, 'runtime', h) for h in includes)])
     if os.path.exists(to) and os.path.getmtime(to) > newest: return 0
     if not a.count: print('.', end='', flush=True)
-    return subprocess.run([a.cc, *TARGET, *FLAGS, *(['-O2'] if 'mmx.h' in includes else []), '-I', RUNTIME, '-I', os.path.join(HERE, 'runtime'), '-c', source, '-o', to]).returncode
+    return subprocess.run([a.cc, *TARGET, *FLAGS, '-I', RUNTIME, '-I', os.path.join(HERE, 'runtime'), '-c', source, '-o', to]).returncode
 
 if __name__ == '__main__':
     ap = argparse.ArgumentParser()
@@ -104,11 +130,13 @@ if __name__ == '__main__':
     arm64 = 'aarch64' in (a.target or os.path.basename(a.cc)) # for the headset: its CPU has cheap ordered reads and writes, and atomics
     if arm64: FLAGS += ['-march=armv8.4-a']
     began = time.time()
-    for d in ('src', 'obj'): os.makedirs(os.path.join(a.out, d), exist_ok=True)
+    for d in ('src', 'obj', 'bodies'): os.makedirs(os.path.join(a.out, d), exist_ok=True)
     lifter = GameLifter(Image(a.binary))
     lifter.whole = True
     imports = lifter.image.imports()
+    listed = set(lifter.sizes)
     extra = add_unlisted(lifter)
+    by_hand = frozenset(lifter.sizes) - listed
     order = sorted(lifter.sizes)
     first = lifter.image.base // EACH
     groups = [[] for _ in range(order[-1] // EACH - first + 1)]
@@ -116,12 +144,23 @@ if __name__ == '__main__':
     files = [k for k, g in enumerate(groups) if g][:a.only_files]
     largest = sorted(files, key=lambda k: -max(lifter.sizes[v] for v in groups[k])) # (these first: the others fill in beside them)
     print('%d functions (%d not in the unwind tables), %d files, %.0f s' % (len(order), extra, len(files), time.time() - began), flush=True)
-    def counted(results, what):
-        for n, one in enumerate(results, 1):
-            if a.count: print('%s %d %d' % (what, n, len(files)), flush=True)
+    def counted(results, what, before=0, of=len(files)):
+        for n, one in enumerate(results, before + 1):
+            if a.count: print('%s %d %d' % (what, n, of), flush=True)
             yield one
-    with multiprocessing.get_context('spawn').Pool(a.jobs, begin, (a, groups, lifter.sizes)) as pool:
-        traps = sum(counted(pool.imap_unordered(write, largest), 'lifted'), collections.Counter())
+    with multiprocessing.get_context('spawn').Pool(a.jobs, begin, (a, groups, lifter.sizes, by_hand)) as pool:
+        traps, summaries, struct = collections.Counter(), {}, set()
+        everything = largest if not a.only_files else sorted((k for k, g in enumerate(groups) if g), key=lambda k: -max(lifter.sizes[v] for v in groups[k]))
+        for some, theirs, kept in counted(pool.imap_unordered(lift, everything), 'lifted', of=len(everything) + len(largest)): # (and written, below)
+            traps += some
+            summaries.update(theirs)
+            struct.update(kept)
+        signatures = lifter.signatures(summaries, struct)
+        with open(os.path.join(a.out, 'bodies', 'signatures'), 'wb') as f: pickle.dump((signatures, struct), f)
+        print('%d functions keep the old form, %.0f s' % (len(struct), time.time() - began), flush=True)
+        del summaries
+        for _ in counted(pool.imap_unordered(write, largest), 'lifted', len(everything), len(everything) + len(largest)): pass
+    shutil.rmtree(os.path.join(a.out, 'bodies'))
     print('lifted, %.0f s; not translated (each traps if it is reached): %s' % (time.time() - began, dict(traps.most_common())), flush=True)
     table = os.path.join(a.out, 'src', 'table.c')
     with open(table, 'w') as f:

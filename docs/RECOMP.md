@@ -23,14 +23,45 @@ About a minute each: `lift_test.py <binary> out/leaf$k --count 5000 --part $k/2`
   memory (not flags).
 - **`M_`, the fast one**: registers in locals. Only what the System V convention passes goes through the struct. Compared on
   what the convention promises: results, saved registers, and memory but for the stack given back. A bool's bits above its
-  byte may differ, and are counted.
+  byte may differ, and are counted. Since 2026-12-29 its body is `N_` (next), and `M_` the way into it from the struct.
 
 The helpers must all be inlined (`PRELUDE`): one that is not keeps every register in memory, and made calls 2 to 6 times
 slower.
 
 Not covered by the fast form yet: hand-written assembly that passes values in other registers (OpenSSL's, if it is there).
 
+### Calls in the processor's registers (2026-12-29)
+
+A function called straight by another, `N_<address>`, gets its arguments and gives its results in the processor's own registers, not through the
+struct. `M_<address>` stays as a small way in for what has only the struct: calls through pointers, imports' callbacks, hooks (`SEEN`), the tests.
+
+- `lift_all.py` goes over the program twice: first each function's statements and what it may read of what it was passed (`summary`), then, once
+  everyone's is known (`signatures`), the C. A call that cannot be followed (a pointer, an import) still gets everything.
+- Up to two numbers and two vectors come back: Swift's calling convention, which clang has for C on x86-64 and ARM64. So clang alone builds it.
+- 233 of the 135,191 functions keep the old form: those that call `setjmp`, and the hand-written ones.
+- The build is with -O2. With the old form -O2 alone was 3% slower than -O1 on the PC (single functions); with this one -O1 made two long functions 30% slower.
+- `lift_test.py --form struct|registers|leftovers`: the old form, this one, and this one with what a function without a result happens to leave
+  handed on as well, so that it compares. Times are to be taken with clang (`--cc`): gcc leaves the vector registers in memory.
+
+Checked: 1,200 more functions, 830 of which ran: all the same on the PC. On the Quest the same but for 15 rough reciprocals and a NaN's sign; for those that call
+nothing the old form gave the very same list. The whole game from its start to the second level's first vent, on the PC and on the Quest: no crash.
+
+On the Quest 3, standing at that vent for 40 s, the same clocks and temperature in all runs, ms of CPU a frame (medians of 5 s; new, old, new, old, new; one more
+run of the old was left out, as its walk had stopped in another room):
+
+| | old | new |
+|---|---|---|
+| The game's main thread | 20.3, 20.1 | 19.8, 19.4, 19.7 |
+| Its busiest worker | 6.6, 6.8 | 5.9, 5.8, 5.9 |
+| All threads, ours too | 48.3, 48.0 | 47.3, 46.4, 47.3 |
+| Frames begun late, of some 1,440 | 59, 60 | 32, 25, 34 |
+
+On the PC there was no sure difference (main thread 6.9 to 7.7 against 7.2 to 7.3). The code is larger: 111 MB against 80 for the Quest, `lifted.so` 144 MB against 103 on the PC;
+of one file looked at, half of that was the ways in. The Quest's build of the game took 8.5 minutes, 5 jobs at low priority on a busy PC.
+
 ## Results (2026-12-23)
+
+(The old form's, and the PC's times with gcc: slower than clang's, above.)
 
 Seed 1, up to 20 random states a function. The rest never ran from a random state (they fault, write a global, or do not
 end) and so are not checked.
