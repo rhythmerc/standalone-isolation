@@ -427,7 +427,7 @@ int LevelRenderer::surface(gr::Uploader& up, int material) {
     Uint32 flags = 0;
     if (f.family == 21 && number(10, 1) < 0.25f) normal = nullptr; // (how strong it is: only on fingernails, 0.15, which have a ribbed pipe's)
     if (normal) flags |= Normal;
-    if (feature(f.plastic) || !feature(f.specular) || (f.family >= 21 && f.family <= 23)) flags |= Dielectric;
+    if (feature(f.plastic) || !feature(f.specular) || (f.family >= 21 && f.family <= 23) || f.family == 60) flags |= Dielectric; // (60: a picture says where it is metal, on buttons and buckles, a hundredth of it; from 8 m off we leave that)
     if (feature(f.metal)) flags |= MetalMask;
     if (alpha && f.family != 23) flags |= AlphaMap;
     // (CathodeLib calls it the green channel; the shaders read red. A decal's picture has an alpha for each thing it covers: red its color, green the normal, blue the shine; but with 14 it is one, in the fourth.)
@@ -437,6 +437,7 @@ int LevelRenderer::surface(gr::Uploader& up, int material) {
     const bool colored = feature(f.vertex_color) && !feature(f.no_vertex_color); // (elsewhere it weighs layers)
     if (colored && !layered && (s.kind != Blended || f.family == 17)) flags |= VertexColor;
     if (colored && f.family == 17 && !feature(52) && s.kind == Blended) flags |= VertexAlpha;
+    if (colored && f.family == 20 && !layered && s.kind == Blended) flags |= VertexColor | VertexAlpha; // (as its shaders do: a neck Taylor has beside her own, over her collar, is at 0)
     if (f.family == 24) flags |= VertexColor | VertexAlpha;
     if (s.kind == Blended) flags |= IsBlended;
     if (feature(f.emissive)) {
@@ -478,6 +479,7 @@ int LevelRenderer::surface(gr::Uploader& up, int material) {
     }
     if (f.family == 20) { // clothes, suits and gear: dirt as above, dimming; and what follows is theirs alone
         s.clothes = true;
+        if (feature(16)) std::fill_n(s.tint, 3, 1.0f); // (whoever wears it has the color, in place of the material's: overalls, work trousers)
         dirt = feature(18) ? picture(0) : nullptr;
         noise = feature(21) ? picture(1) : nullptr;
         if (dirt) flags |= Dirt;
@@ -490,6 +492,11 @@ int LevelRenderer::surface(gr::Uploader& up, int material) {
         if (!specular && !feature(f.glass) && feature(27) && (specular = picture(4))) flags |= Worn, rgb(18, s.glass, 1), s.shine[1] = number(17, 1);
         if (feature(39)) flags |= Fuzz, s.dirt[3] = feature(40) ? -number(32, 0) : number(32, 0); // (below 0: seen from straight ahead, too)
         if (feature(50)) flags |= Domed | Coated;
+    }
+    if (f.family == 60) { // the same clothes from afar, all in one picture: what is theirs of the above
+        s.clothes = true, flags |= Coated;
+        if (feature(19)) flags |= Fuzz, s.dirt[3] = feature(20) ? -number(12, 0) : number(12, 0);
+        if (feature(28)) flags |= Domed;
     }
     if (const TextureRef* t = f.family == 17 && feature(31) ? materials_.texture(m, 7) : nullptr) {
         flags |= Mirrors;
@@ -1578,7 +1585,8 @@ void LevelRenderer::follow(const LiveFrame& frame, const LiveLists& lists) {
                     const int model = level_.renderables[size_t(c.renderable)].model;
                     if (not_yet_on(c.renderable)) { bare = true; continue; } // (she puts it on with her clothes)
                     const Geometry& g = geometry_[size_t(model)];
-                    figure.parts.push_back({model, c.renderable, c.head < 0 ? 0 : c.from, c.head < 0 ? 1e9f : c.to, (gr::length(g.center) + g.radius) * 1.3f}); // (limbs reach past the rest pose)
+                    // (Her trousers, shoes and hands have no LODs of their own but an end: farther off the jacket's LOD has them all. Limbs reach past the rest pose.)
+                    figure.parts.push_back({model, c.renderable, c.head < 0 ? 0 : c.from, c.head < 0 && c.to <= 0 ? 1e9f : c.to, (gr::length(g.center) + g.radius) * 1.3f});
                     figure.reach = std::max(figure.reach, figure.parts.back().reach);
                 }
             if (!figure.parts.empty() || bare) { figures_.emplace(o.id, std::move(figure)), live_stats_.figures++; continue; }

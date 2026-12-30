@@ -66,6 +66,7 @@ and parameters: `kFamilies` in `level_renderer.cpp`. Beside that:
 - **Eyes**: the iris lies on the white where the UVs are near their middle; parameter 1 is its size, 3 its edge. Its picture's red,
   green and blue are the shares of three tints (7, 8, 9).
 - **Hair** is cut out at half its alpha, both sides drawn.
+- **Clothes** that are blended (20: lashes, brows, the shadow under her watch) have the vertices' color and alpha times their picture's. A neck of Taylor's that lies over her collar is hidden by that alone: its alpha is 0.
 - **Skin**: the specular picture says where it shines. How much (4% reflected) is our choice, as are the eyes' 4% and gloss.
 
 Fingernails have a ribbed pipe's normal map, at 0.15 of its strength (skin's parameter 10, 1 or so elsewhere): left out, as all that weak are.

@@ -8,7 +8,7 @@
 namespace iso {
 
 // What an object draws: its parts, and which of them at what distance from its models that have LODs (`heads`: each one's first).
-struct Chosen { int renderable; float from, to; int head; };
+struct Chosen { int renderable; float from, to; int head; }; // (head -1: a model without LODs; `to` is then how far off it is to be seen, 0: from everywhere)
 struct Chain { std::vector<Chosen> parts; std::vector<const Submesh*> heads; };
 template <typename Usable> Chain chain(const Level& level, int first_part, int count, Usable usable) {
     Chain out;
@@ -18,10 +18,17 @@ template <typename Usable> Chain chain(const Level& level, int first_part, int c
         out.parts.push_back({renderable, from, to, head});
         return true;
     };
+    float until = 0;
+    int goes_on = -1; // the next part of the same model without LODs
     for (int k = 0; k < count; k++) {
         const Renderable& r = level.renderables[size_t(first_part + k)];
         const Submesh* s = submesh(r);
-        if (!r.lod_count || !s) { place(first_part + k, -1, 0, 0); continue; }
+        if (!r.lod_count || !s) {
+            if (!s || r.model != goes_on) until = s && s->lod_max < 1000 && s->name != "HEAD" ? s->lod_max : 0; // (only the first says it; Foster's head has its LOD beside it, tied to nothing: it stays)
+            goes_on = s ? s->next_model : -1;
+            place(first_part + k, -1, 0, until);
+            continue;
+        }
         // The first part of a model with LODs, the nearest LOD's others after it; its list has the other LODs' parts
         // one LOD after another. A LOD's first part has its range, and each leads to the next until the last.
         const int head = int(out.heads.size());
