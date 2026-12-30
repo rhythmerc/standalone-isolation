@@ -766,8 +766,9 @@ int run_headset(Options& o) {
     SDL_GPUTexture *samples = nullptr, *depth = nullptr, *shot = nullptr;
     int w = 0, h = 0;
     float full = 1; // the scale the pictures are made at
-    DynamicResolution dynamic;
-    GpuTimer timer;
+    gr::DynamicResolution dynamic;
+    gr::GpuTimer timer;
+    constexpr float kSizeTag = 10000; // (a frame's size goes along with its command buffer as a whole number)
     double gpu_ms = 0;
     int timed = 0;
     auto release = [&] {
@@ -1177,7 +1178,7 @@ int run_headset(Options& o) {
             const double budget = 1000 * session->frame_interval() * session->refreshes_per_frame();
             dynamic.set_most(full, std::min(display.least / full, 1.0f)), dynamic.set_room(display.room);
             const float before_size = dynamic.size();
-            for (const GpuFrame& f : timer.take(device)) dynamic.drawn(f.ms, f.size, f.taa), gpu_ms += f.ms, timed++;
+            for (const gr::GpuTimer::Time& t : timer.take(device)) dynamic.drawn(t.ms, float(t.tag) / kSizeTag, false), gpu_ms += t.ms, timed++;
             const float share = last_frame ? dynamic.frame(double(now - last_frame) / 1e6, budget, last_cpu_ms) : dynamic.share();
             last_frame = now;
             if (display.dynamic && dynamic.size() != before_size) std::printf("eyes %.3f to %.3f: %s\n", double(before_size), double(dynamic.size()), dynamic.why());
@@ -1684,7 +1685,7 @@ int run_headset(Options& o) {
                 SDL_EndGPURenderPass(pass);
             };
             SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device);
-            timer.time(cmd, facts.now);
+            timer.time(cmd, Uint64(std::lround(facts.now * kSizeTag)));
             const Views drawn_views = temporal->jittered(views, o.temporal);
             Uint64 at_step[5] = {began};
             if (level) temporal->make_ready(*level, o.temporal);

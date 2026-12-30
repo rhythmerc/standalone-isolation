@@ -2,7 +2,7 @@
 
 #include "render/grade.h"
 #include "render/shaders/spirv/meter_frag.h"
-#include "render/shaders/spirv/temporal_vert.h"
+#include "render/shaders/generated/temporal_vert.h"
 
 #include <stdexcept>
 #include <string>
@@ -22,7 +22,7 @@ Meter::Meter(gr::GpuContext& gpu) : gpu_(gpu) {
     if (!(point_ = SDL_CreateGPUSampler(device, &si))) fail("a sampler");
     const SDL_GPUTransferBufferCreateInfo di{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, kSide * kSide * 4, 0};
     for (auto& d : down_) if (!(d = SDL_CreateGPUTransferBuffer(device, &di))) fail("a buffer");
-    SDL_GPUShader* const vs = gpu.create_shader({shaders::temporal_vert_spv, sizeof shaders::temporal_vert_spv, "", "", "", ""}, true, 0, 0);
+    SDL_GPUShader* const vs = gpu.create_shader({gr::shaders::temporal_vert_spv, sizeof gr::shaders::temporal_vert_spv, "", "", "", ""}, true, 0, 0);
     SDL_GPUShader* const fs = gpu.create_shader({shaders::meter_frag_spv, sizeof shaders::meter_frag_spv, "", "", "", ""}, false, 1, 1);
     if (!vs || !fs) fail("a shader");
     SDL_GPUColorTargetDescription target{};

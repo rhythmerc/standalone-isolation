@@ -31,6 +31,7 @@
 namespace iso {
 
 namespace gr = gt3r::render;
+using gr::Lenses;
 
 struct Views {
     gr::Mat4 view_proj[2]; // the game's world -> clip

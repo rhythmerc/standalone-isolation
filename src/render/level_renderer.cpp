@@ -11,14 +11,14 @@
 #include "render/shaders/spirv/level_frag_whole_cutout.h"
 #include "render/shaders/spirv/level_frag_whole_cutout_multiview.h"
 #include "render/shaders/spirv/level_frag_whole_multiview.h"
-#include "render/shaders/spirv/lenses_vert.h"
-#include "render/shaders/spirv/lenses_vert_multiview.h"
 #include "render/shaders/spirv/level_vert.h"
 #include "render/shaders/spirv/nothing_frag.h"
 #include "render/shaders/spirv/level_vert_multiview.h"
 #include "render/shaders/spirv/level_vert_skinned.h"
 #include "render/shaders/spirv/level_vert_skinned_multiview.h"
-#include "render/shaders/spirv/movers_frag.h"
+#include "render/shaders/generated/lenses_vert.h"
+#include "render/shaders/generated/lenses_vert_multiview.h"
+#include "render/shaders/generated/movers_frag.h"
 #include "render/shaders/spirv/movers_vert.h"
 #include "render/shaders/spirv/movers_vert_multiview.h"
 #include "render/shaders/spirv/movers_vert_skinned.h"
@@ -1937,8 +1937,8 @@ void LevelRenderer::make_pipelines(SDL_GPUTextureFormat color, SDL_GPUTextureFor
         SDL_ReleaseGPUShader(gpu_.device(), inside);
     }
     { // what the lenses do not show: a depth nearer than all, and no colour
-        SDL_GPUShader* const around = views > 1 ? gpu_.create_shader({shaders::lenses_vert_multiview_spv, sizeof shaders::lenses_vert_multiview_spv, "", "", "", ""}, true, 0, 1)
-                                                : gpu_.create_shader({shaders::lenses_vert_spv, sizeof shaders::lenses_vert_spv, "", "", "", ""}, true, 0, 1);
+        SDL_GPUShader* const around = gpu_.create_shader(views > 1 ? gr::ShaderCode{gr::shaders::lenses_vert_multiview_spv, sizeof gr::shaders::lenses_vert_multiview_spv, "", "", "", ""}
+                                                                 : gr::ShaderCode{gr::shaders::lenses_vert_spv, sizeof gr::shaders::lenses_vert_spv, "", "", "", ""}, true, 0, 1);
         SDL_GPUShader* const nothing = gpu_.create_shader({shaders::nothing_frag_spv, sizeof shaders::nothing_frag_spv, "", "", "", ""}, false, 0, 0);
         if (!around || !nothing) fail("a shader");
         SDL_GPUColorTargetDescription target{};
@@ -1973,7 +1973,7 @@ void LevelRenderer::make_mover_pipelines(int views) {
         return s;
     };
 #define ISO_SHADER(name, buffers) (views > 1 ? shader(shaders::name##_multiview_spv, sizeof shaders::name##_multiview_spv, true, buffers) : shader(shaders::name##_spv, sizeof shaders::name##_spv, true, buffers))
-    SDL_GPUShader *const vs[2] = {ISO_SHADER(movers_vert, 0), ISO_SHADER(movers_vert_skinned, 1)}, *const fs = shader(shaders::movers_frag_spv, sizeof shaders::movers_frag_spv, false, 0);
+    SDL_GPUShader *const vs[2] = {ISO_SHADER(movers_vert, 0), ISO_SHADER(movers_vert_skinned, 1)}, *const fs = shader(gr::shaders::movers_frag_spv, sizeof gr::shaders::movers_frag_spv, false, 0);
 #undef ISO_SHADER
     const SDL_GPUVertexBufferDescription buffers[3] = {{0, sizeof(Vertex), SDL_GPU_VERTEXINPUTRATE_VERTEX, 0}, {1, sizeof(Mover), SDL_GPU_VERTEXINPUTRATE_INSTANCE, 0}, {2, sizeof(Skin), SDL_GPU_VERTEXINPUTRATE_VERTEX, 0}};
     SDL_GPUVertexAttribute attributes[10] = {{0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 0}};

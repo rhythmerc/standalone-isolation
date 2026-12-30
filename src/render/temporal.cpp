@@ -1,8 +1,8 @@
 #include "render/temporal.h"
 
 #include "render/depth_input.h"
-#include "render/shaders/spirv/lenses_vert.h"
-#include "render/shaders/spirv/lenses_vert_multiview.h"
+#include "render/shaders/generated/lenses_vert.h"
+#include "render/shaders/generated/lenses_vert_multiview.h"
 #include "render/shaders/spirv/particles_under_frag.h"
 #include "render/shaders/spirv/particles_under_frag_depth.h"
 #include "render/shaders/spirv/particles_under_frag_depths.h"
@@ -10,16 +10,16 @@
 #include "render/shaders/spirv/temporal_frag.h"
 #include "render/shaders/spirv/temporal_frag_added.h"
 #include "render/shaders/spirv/temporal_frag_history.h"
-#include "render/shaders/spirv/temporal_motion_frag.h"
-#include "render/shaders/spirv/temporal_sharpen_frag.h"
+#include "render/shaders/generated/temporal_motion_frag.h"
+#include "render/shaders/generated/temporal_sharpen_frag.h"
 #include "render/shaders/spirv/temporal_upscale_frag.h"
 #include "render/shaders/spirv/temporal_upscale_frag_corners.h"
 #include "render/shaders/spirv/temporal_upscale_frag_corners_added.h"
 #include "render/shaders/spirv/temporal_upscale_frag_corners_history.h"
 #include "render/shaders/spirv/temporal_upscale_frag_added.h"
 #include "render/shaders/spirv/temporal_upscale_frag_history.h"
-#include "render/shaders/spirv/temporal_vert.h"
-#include "render/shaders/spirv/temporal_vert_multiview.h"
+#include "render/shaders/generated/temporal_vert.h"
+#include "render/shaders/generated/temporal_vert_multiview.h"
 
 #include <algorithm>
 #include <cmath>
@@ -40,8 +40,8 @@ float halton(unsigned i, unsigned base) {
 [[noreturn]] void fail(const char* what) { throw std::runtime_error(std::string("temporal antialiasing: ") + what + ": " + SDL_GetError()); }
 
 SDL_GPUShader* lenses_shader(gr::GpuContext& gpu, int views) {
-    SDL_GPUShader* const s = views > 1 ? gpu.create_shader({shaders::lenses_vert_multiview_spv, sizeof shaders::lenses_vert_multiview_spv, "", "", "", ""}, true, 0, 1)
-                                       : gpu.create_shader({shaders::lenses_vert_spv, sizeof shaders::lenses_vert_spv, "", "", "", ""}, true, 0, 1);
+    SDL_GPUShader* const s = views > 1 ? gpu.create_shader({gr::shaders::lenses_vert_multiview_spv, sizeof gr::shaders::lenses_vert_multiview_spv, "", "", "", ""}, true, 0, 1)
+                                       : gpu.create_shader({gr::shaders::lenses_vert_spv, sizeof gr::shaders::lenses_vert_spv, "", "", "", ""}, true, 0, 1);
     if (!s) fail("a shader");
     return s;
 }
@@ -70,8 +70,8 @@ Temporal::Temporal(gr::GpuContext& gpu, SDL_GPUTextureFormat target, bool srgb, 
     point_ = SDL_CreateGPUSampler(device, &si);
     si.min_filter = si.mag_filter = SDL_GPU_FILTER_LINEAR;
     linear_ = SDL_CreateGPUSampler(device, &si);
-    SDL_GPUShader* vs = views_ > 1 ? gpu.create_shader({shaders::temporal_vert_multiview_spv, sizeof shaders::temporal_vert_multiview_spv, "", "", "", ""}, true, 0, 0)
-                                   : gpu.create_shader({shaders::temporal_vert_spv, sizeof shaders::temporal_vert_spv, "", "", "", ""}, true, 0, 0);
+    SDL_GPUShader* vs = views_ > 1 ? gpu.create_shader({gr::shaders::temporal_vert_multiview_spv, sizeof gr::shaders::temporal_vert_multiview_spv, "", "", "", ""}, true, 0, 0)
+                                   : gpu.create_shader({gr::shaders::temporal_vert_spv, sizeof gr::shaders::temporal_vert_spv, "", "", "", ""}, true, 0, 0);
     SDL_GPUShader* const seen = lenses_shader(gpu, views_);
     if (!point_ || !linear_ || !vs) fail("a shader");
     auto pipeline = [&](const unsigned char* code, size_t size, Uint32 pictures, std::initializer_list<SDL_GPUTextureFormat> formats, [[maybe_unused]] bool coarse = false, bool all = false) {
@@ -109,7 +109,7 @@ Temporal::Temporal(gr::GpuContext& gpu, SDL_GPUTextureFormat target, bool srgb, 
     history_alone_[1] = pipeline(shaders::temporal_upscale_frag_history_spv, sizeof shaders::temporal_upscale_frag_history_spv, 4, {kColor});
     history_alone_[2] = pipeline(shaders::temporal_upscale_frag_corners_history_spv, sizeof shaders::temporal_upscale_frag_corners_history_spv, 4, {kColor});
     history_alone_[0] = pipeline(shaders::temporal_frag_history_spv, sizeof shaders::temporal_frag_history_spv, 4, {kColor});
-    sharpen_ = pipeline(shaders::temporal_sharpen_frag_spv, sizeof shaders::temporal_sharpen_frag_spv, 1, {target}, false, true);
+    sharpen_ = pipeline(gr::shaders::temporal_sharpen_frag_spv, sizeof gr::shaders::temporal_sharpen_frag_spv, 1, {target}, false, true);
     SDL_ReleaseGPUShader(device, vs), SDL_ReleaseGPUShader(device, seen);
 }
 
@@ -213,9 +213,9 @@ void Temporal::motion(SDL_GPUCommandBuffer* cmd, const Views& views, SDL_GPUText
 #ifdef SDL_PROP_GPU_GRAPHICSPIPELINE_CREATE_VIEW_COUNT_NUMBER
     SDL_GPUDevice* device = gpu_.device();
     if (!motion_) {
-        SDL_GPUShader* vs = views_ > 1 ? gpu_.create_shader({shaders::temporal_vert_multiview_spv, sizeof shaders::temporal_vert_multiview_spv, "", "", "", ""}, true, 0, 0)
-                                       : gpu_.create_shader({shaders::temporal_vert_spv, sizeof shaders::temporal_vert_spv, "", "", "", ""}, true, 0, 0);
-        SDL_GPUShader* fs = gpu_.create_shader({shaders::temporal_motion_frag_spv, sizeof shaders::temporal_motion_frag_spv, "", "", "", ""}, false, 2, 1);
+        SDL_GPUShader* vs = views_ > 1 ? gpu_.create_shader({gr::shaders::temporal_vert_multiview_spv, sizeof gr::shaders::temporal_vert_multiview_spv, "", "", "", ""}, true, 0, 0)
+                                       : gpu_.create_shader({gr::shaders::temporal_vert_spv, sizeof gr::shaders::temporal_vert_spv, "", "", "", ""}, true, 0, 0);
+        SDL_GPUShader* fs = gpu_.create_shader({gr::shaders::temporal_motion_frag_spv, sizeof gr::shaders::temporal_motion_frag_spv, "", "", "", ""}, false, 2, 1);
         if (!vs || !fs) fail("the motion's shader");
         SDL_GPUColorTargetDescription target{};
         target.format = motion_format;
@@ -288,8 +288,8 @@ void Temporal::make_small(float share) {
         if (!small_ || !haze_ || !small_depth_ || !small_depths_) fail("the particles' picture");
     }
     if (small_fill_) return;
-    SDL_GPUShader* const vs = views_ > 1 ? gpu_.create_shader({shaders::temporal_vert_multiview_spv, sizeof shaders::temporal_vert_multiview_spv, "", "", "", ""}, true, 0, 0)
-                                         : gpu_.create_shader({shaders::temporal_vert_spv, sizeof shaders::temporal_vert_spv, "", "", "", ""}, true, 0, 0);
+    SDL_GPUShader* const vs = views_ > 1 ? gpu_.create_shader({gr::shaders::temporal_vert_multiview_spv, sizeof gr::shaders::temporal_vert_multiview_spv, "", "", "", ""}, true, 0, 0)
+                                         : gpu_.create_shader({gr::shaders::temporal_vert_spv, sizeof gr::shaders::temporal_vert_spv, "", "", "", ""}, true, 0, 0);
     SDL_GPUShader* const seen = lenses_shader(gpu_, views_);
     SDL_GPUShader* const fill = gpu_.create_shader({shaders::particles_under_frag_depth_spv, sizeof shaders::particles_under_frag_depth_spv, "", "", "", ""}, false, 1, 1);
     SDL_GPUShader* const depths = gpu_.create_shader({shaders::particles_under_frag_depths_spv, sizeof shaders::particles_under_frag_depths_spv, "", "", "", ""}, false, 1, 1);
