@@ -464,7 +464,7 @@ Looked at for this game (2026-12-30; four levels: tech_hub, hab_airport, bsp_tor
 
 - `render/weld.h` (an index buffer for a mesh without one): no use. The game's meshes are indexed, and only 5 to 6% of their vertices are there twice.
 - `render/simplify.h` (fewer triangles for what is far off): there is something to be had. Only 18 to 23% of the placed triangles are of things with coarser models of the game's own. Of the others, meshes of over 300
-  triangles have 58 to 62% of all; in cells of 1% of their radius those come to about three quarters, of 3% to under half. What that is worth on the Quest after culling is not known: time it first.
+  triangles have 55 to 62% of all; in cells of 1% of their radius those come to about three quarters, of 3% to under half. What that is worth on the Quest after culling is not known: time it first.
 - `render/density.*` (density maps for the part of a picture that is drawn): would have foveation follow dynamic resolution exactly, where a smaller part now gets less of it. To be timed on the Quest.
 - Ambient occlusion: on hold.
 
