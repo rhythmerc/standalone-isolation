@@ -19,9 +19,10 @@ static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t came = PTHREAD_COND_INITIALIZER;
 static LiveHead given;
 static int news;
+static double spoke; // when the headset last said something
 void game_head(const LiveHead* head) {
     pthread_mutex_lock(&lock);
-    given = *head, news = 1;
+    given = *head, news = 1, spoke = own_clock();
     pthread_cond_signal(&came);
     pthread_mutex_unlock(&lock);
 }
@@ -38,7 +39,9 @@ void own_drawn(double seconds) {
     was = player, last = seconds;
 }
 // The game begins a frame as the headset has something new to say, so that it is acted on at once and shown in the headset's
-// next frame. Without a headset that speaks (it is off, or a level loads) the game goes on by itself, slower.
+// next frame. While a level loads the headset is quiet for a while (2 s or so), and the game goes on by itself, slower. If it is taken off with her in the
+// world, that stands still until it is put on again: the sound card does as well, and all that the game would go on to start waits for it. Once, after
+// four minutes of that, its mixer took more than half a core and the game stood for good, with a black picture.
 void own_wait(void) {
     static int ready;
     if (!ready) {
@@ -51,6 +54,12 @@ void own_wait(void) {
     if ((until.tv_nsec += 42000000) >= 1000000000) until.tv_nsec -= 1000000000, until.tv_sec++;
     pthread_mutex_lock(&lock);
     while (!news && !pthread_cond_timedwait(&came, &lock, &until)) {}
+    const double from = own_clock();
+    if (!news && spoke > 0 && from - spoke > 3 && own_player()) {
+        dprintf(2, "game: the headset is off, it waits\n");
+        while (!news) pthread_cond_wait(&came, &lock);
+        dprintf(2, "game: the headset is back after %.0f s\n", own_clock() - from); // (after more than a quarter of a second the game takes a step like any other: 0xbb7dd0)
+    }
     news = 0;
     pthread_mutex_unlock(&lock);
 }
