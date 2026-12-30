@@ -361,3 +361,6 @@ hand's (docs/VR_MOMENTS.md, "Flares", "The wheel"). The functions were found wit
 Wwise 2013 is in the game. An event is begun by its name with `0xCA36E0` (at the ears), its number is FNV-1 of the name in small letters. `0x1BEFC30(event, what, object, ms, curve, 0)` does something to all that an event has
 begun (what: 0 stop, 1 pause, 2 resume; object -1: any; curve 4: evenly): the game stops its own by that. `0x1BEFF90` goes to another place in a recording; 0.8 s pass until it is heard. What plays is listed at `*0x478F750`
 (31 chains; `sounds.c`, `tell`): `ISO_SOUNDS=1` tells each event's number as it begins, and `ISO_AUDIO=disk` has a run on the PC (`tools/recomp/run_pc.sh`) keep all that is heard.
+
+An event is heard only if the bank it is in is loaded, and a mission's script loads its own (`SoundLoadBank`). The epilogue leaves out `M01_Torrens`, where the medical bed's are, so the bed is silent there in the game
+itself; `sounds.c` (`bed`) loads it as the game opens `dialogue_m3401.bnk`, which only the epilogue has. All the game's banks are at `*(*0x4099EA0 + 0xC8)`: `0x12D3DD0(banks, number, &bank)` finds one, `0x12D4430(banks, bank, 0, 0, -1)` loads it.

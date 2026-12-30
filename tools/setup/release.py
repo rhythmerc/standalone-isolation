@@ -24,19 +24,61 @@ DATA = 'share/data/data/'
 BINARIES = ['bin/AlienIsolation', 'lib/x86_64/libCoreFoundation.so.476', 'lib/x86_64/libicudata.so.51', 'lib/x86_64/libicui18n.so.51', 'lib/x86_64/libicuuc.so.51']
 FILMS = r'(cutscene_0[01]|[a-z_]*ident|kgcrop|ls_intro)\.'          # the companies', the two around the level
 BEHIND_MENU = r'(.*(ex|in)terior.*|landing.*|shuttle.*|nostromo.*|derelict.*)\.webm'  # one of 47 by chance: 6 of them, by all the names
-# What of the sounds: the banks but those of other levels; the streams that these banks name.
-OTHERS = r'(dynamicload_(?!bsp_torrens)|m(?!01_)\d\d_|dialogue_m(?!01)|mission_dlc|challengemap|dlc|nostromo|bsp_(?!torrens)|ms_(?!1\.|\d*_)|(eng|hab|sci|tech)_|ambient_(eng|hab|sci|tech)|amb_nostromo|solace|p01)'
+# What of the sounds: the banks but those of other levels; the streams that these banks name. The level has the epilogue as well, which shares a bank with the
+# mission before it: of that one's streams only those of the events that the level's script names. The music, too: of its cues the epilogue has 16 and 10.
+SHARED = 'm33_showdown.bnk'
+MUSIC = {'ms_10.bnk': {134626816, 131745092}}
+OTHERS = r'(dynamicload_(?!bsp_torrens)|m(?!01_|33_showdown)\d\d_|dialogue_m(?!01|3401)|mission_dlc|challengemap|dlc|nostromo|bsp_(?!torrens)|ms_(?!10?\.|\d*_)|(eng|hab|sci|tech)_|ambient_(eng|hab|sci|tech)|amb_nostromo|solace|p01)'
 LANGUAGES = r'(french|german|italian|spanish|portuguese|russian|polish|czech)'
 DLC = r'(^|.*/)(dlc[^/]*(/.*)?)$'                                   # (in depots of their own; the app has none, whoever makes it)
 
 
-def banks_and_streams(folder):
+def objects(path):
+    """what is in a bank: number -> (kind, the rest of it)"""
+    d, at, found = open(path, 'rb').read(), 0, {}
+    while at + 8 <= len(d):
+        size = struct.unpack_from('<I', d, at + 4)[0]
+        if d[at:at + 4] == b'HIRC':
+            o = at + 12
+            for _ in range(struct.unpack_from('<I', d, at + 8)[0]):
+                kind, long, number = struct.unpack_from('<BII', d, o)
+                found[number] = kind, d[o + 9:o + 5 + long]
+                o += 5 + long
+        at += 8 + size
+    return found
+
+
+def numbers(b): return {struct.unpack_from('<I', b, o)[0] for o in range(len(b) - 3)}
+
+
+def streams_of_script(path, script):
+    """what the events in a bank that a level's script names may play, as numbers"""
+    SOUND, ACTION, EVENT = 2, 3, 4
+    all_of, named, seen, found = objects(path), set(), set(), set()
+    for word in set(re.findall(rb'[A-Za-z][A-Za-z0-9_]{3,70}', open(script, 'rb').read())):
+        n = 2166136261
+        for c in word.lower(): n = n * 16777619 & 0xffffffff ^ c
+        if all_of.get(n, (0,))[0] == EVENT: named.add(n)
+    while named:
+        one = named.pop()
+        seen.add(one)
+        kind, b = all_of[one]
+        if kind == SOUND: found |= numbers(b); continue
+        for n in numbers(b) & all_of.keys() - seen:
+            if kind in (ACTION, EVENT) or one in numbers(all_of[n][1]): named.add(n)  # (what is in another names it, and is named by it)
+    return found
+
+
+def banks_and_streams(folder, script):
     names = os.listdir(folder)
     streams = {int(n[:-4]): n for n in names if re.fullmatch(r'\d+\.wem', n)}
     banks = [n for n in names if n.endswith('.bnk') and not re.match(OTHERS, n)]
     found = set()
     for n in banks:
-        d = open(os.path.join(folder, n), 'rb').read()
+        path = os.path.join(folder, n)
+        if n in MUSIC: found |= MUSIC[n]; continue
+        if n == SHARED: found |= streams_of_script(path, script) & streams.keys(); continue
+        d = open(path, 'rb').read()
         at = 0
         while at + 8 <= len(d):
             size = struct.unpack_from('<I', d, at + 4)[0]
@@ -50,7 +92,7 @@ def banks_and_streams(folder):
 def chosen(install):
     """(the files the app takes, the films that are links to others)"""
     files, links, behind = [], [], []
-    banks, streams = banks_and_streams(os.path.join(install, DATA + 'sound'))
+    banks, streams = banks_and_streams(os.path.join(install, DATA + 'sound'), os.path.join(install, DATA + 'env/production', LEVEL, 'world/commands.bin'))
     for folder, _, names in os.walk(install):
         for n in names:
             path = os.path.relpath(os.path.join(folder, n), install)

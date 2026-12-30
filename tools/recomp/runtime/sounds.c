@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 // (ON_EVENT is Wwise's own: for all that an event has begun, by its number. Its other one, 0x1BEFF90, which goes to another place in a recording, is no use: it is
 // 0.8 s until that is heard, and then the recording may not end when told to.)
@@ -50,8 +51,21 @@ static void tell(void) {
         }
     last = newest;
 }
+// The Torrens' medical bed makes no sound in the epilogue, in the game itself: its script plays it there as well, but only the first mission's loads the bank it
+// is in. So as the game opens a bank that only the epilogue loads, this one is loaded too, once and by the game's own functions; it goes with the level, as all do.
+enum { BANKS = 0xC8, FIND = 0x12D3DD0, LOAD = 0x12D4430 };
+static int epilogue;
+void sounds_file(const char* name) { if (!strcasecmp(name, "dialogue_m3401.bnk")) __atomic_store_n(&epilogue, 1, __ATOMIC_RELEASE); }
+static void bed(void) {
+    const uint64_t banks = *(const uint64_t*)(uintptr_t)(*(const uint64_t*)(uintptr_t)SOUNDS + BANKS);
+    uint64_t bank = 0;
+    if (banks) call(FIND, (const uint64_t[8]){banks, number("M01_Torrens", 11), (uint64_t)(uintptr_t)&bank});
+    printf("sounds: the epilogue: the bed's are %s\n", bank ? "loaded too" : "not here");
+    if (bank) call(LOAD, (const uint64_t[8]){banks, bank, 0, 0, 0xFFFFFFFF});
+}
 void sounds_frame(void) {
     tell();
+    if (call && *(const uint64_t*)(uintptr_t)SOUNDS && __atomic_exchange_n(&epilogue, 0, __ATOMIC_ACQUIRE)) bed();
     const char* now[MOST];
     pthread_mutex_lock(&lock);
     const int many = count;

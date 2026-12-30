@@ -124,7 +124,7 @@ static void level_there(void) {
     for (char* c = path + start; *c; c++) *c = *c == '\\' ? '/' : (char)tolower(*c);
     if (access(path, F_OK)) SAY("%s is not here: the end\n", was), _exit(0);
 }
-static void name_file(const char* path) { level_there(); if (player_opened) player_opened(path); if (files_named) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); SAY("%ld.%ld opens %s\n", (long)t.tv_sec % 10000, t.tv_nsec / 100000000, path); } }
+static void name_file(const char* path) { level_there(); sounds_file(strrchr(path, '/') ? strrchr(path, '/') + 1 : path); if (player_opened) player_opened(path); if (files_named) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); SAY("%ld.%ld opens %s\n", (long)t.tv_sec % 10000, t.tv_nsec / 100000000, path); } }
 // The companies' films at the start, which the game has no way past: once a button is pressed in one, the picture it is at becomes its
 // last, and the game goes on as it does after that. (Its own scenes have a way: A, held.)
 static unsigned (*player_presses)(void);

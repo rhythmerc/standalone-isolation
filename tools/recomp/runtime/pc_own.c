@@ -94,6 +94,7 @@ static FILE* scripts[4], *logo;
     if (!real) real = (FILE* (*)(const char*, const char*))dlsym(RTLD_NEXT, #name); \
     FILE* const f = real(path, how); \
     const char* const last = strrchr(path, '/'); \
+    if (f && viewer >= 0 && last) sounds_file(last + 1); \
     if (f && viewer >= 0 && last && !strcasecmp(last + 1, "commands.bin")) for (int i = 0; i < 4; i++) if (!scripts[i]) { scripts[i] = f; break; } \
     if (f && viewer >= 0 && last && (!strcasecmp(last + 1, "loading_ident.webm") || !strcasecmp(last + 1, "fox_ident.webm") || !strcasecmp(last + 1, "ca_feral_ident.webm"))) logo = f; \
     return f; \
